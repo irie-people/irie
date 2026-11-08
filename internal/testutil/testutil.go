@@ -226,6 +226,9 @@ func NewEnv(t *testing.T) *Env {
 	// Nor does it look over the machine, or restart itself, for Raphael
 	// (DESIGN §4.11): the user's own core does that once.
 	t.Setenv("IRIE_RAPHAEL", "off")
+	// And it takes the machine to have 16 GiB free, so that a test of a
+	// local model does not turn on what the machine it runs on has free.
+	t.Setenv("IRIE_MEMORY_FREE", "17179869184")
 	// Nor does it turn the Mac's sleep off and on for a closed lid (DESIGN
 	// §4.12): that would be the user's own Mac, and its lid.
 	t.Setenv("IRIE_LID", "off")

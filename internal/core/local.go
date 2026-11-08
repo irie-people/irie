@@ -283,6 +283,11 @@ func (c *Core) startRuntime(o localmodel.Ollama) error {
 // cannot.
 func (c *Core) readMachine() localmodel.Machine {
 	m, err := localmodel.ReadMachine()
+	// A test core takes the memory free from IRIE_MEMORY_FREE, in bytes
+	// (internal/testutil).
+	if n, perr := strconv.ParseInt(os.Getenv("IRIE_MEMORY_FREE"), 10, 64); err == nil && perr == nil && n > 0 {
+		m.Available = n
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
