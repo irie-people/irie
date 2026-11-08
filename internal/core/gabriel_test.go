@@ -40,13 +40,13 @@ func TestBusyNextHasRoomToCalmDown(t *testing.T) {
 		{"room again, for long enough", l(4, 1), true, now, now.Add(gabrielCalm), false},
 		{"no reading", sysload.Load{}, true, time.Time{}, now, false},
 	} {
-		busy, _ := busyNext(tc.load, tc.was, tc.calmSince, tc.at)
+		busy, _ := busyNext(tc.load, tc.was, tc.calmSince, tc.at, gabLines{gabBusyStart, gabCalmStart})
 		if busy != tc.busy {
 			t.Errorf("%s: busy = %v, want %v", tc.name, busy, tc.busy)
 		}
 	}
 	// The calm is timed from when the room came back.
-	busy, since := busyNext(l(4, 1), true, time.Time{}, now)
+	busy, since := busyNext(l(4, 1), true, time.Time{}, now, gabLines{gabBusyStart, gabCalmStart})
 	if !busy || !since.Equal(now) {
 		t.Errorf("first calm reading: %v, %v", busy, since)
 	}

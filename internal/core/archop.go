@@ -55,6 +55,7 @@ var archTable = map[string]archEntry{
 			{Key: "arch.gabriel.boost", Kind: ipc.ArchDuration, Label: "A boost lasts", Help: "Your focus first at once, busy or not; it changes only what runs first, never a clock or a fan."},
 			{Key: "arch.gabriel.heavy", Kind: ipc.ArchNumber, Label: "An app outside Irie is heavy from (percent of a CPU)"},
 			{Key: "arch.gabriel.spare", Kind: ipc.ArchLines, Label: "Apps Gabriel never slows", Help: "Calls, music, video and recording; an app that plays sound or holds a call is spared too."},
+			{Key: "arch.gabriel.tune", Kind: ipc.ArchBool, Label: "Tune his lines each night", Help: "While you’re away at night he replays the day and moves where the machine counts as busy and calm a small step at most, so your window stays fast. Undo takes a night back; a line you set by hand stays yours."},
 		},
 		now: (*Core).gabrielNow,
 	},
@@ -130,6 +131,7 @@ func (c *Core) gabrielNow() archNow {
 	on := g.On && proc.CanBackground && !gabrielOff()
 	c.mu.Lock()
 	st := c.gab
+	note := c.tune.Note
 	held := 0
 	for id, x := range c.sessions {
 		if st.holding && x.demoted && x.track.priority == 0 && !st.focus[id] {
@@ -173,6 +175,11 @@ func (c *Core) gabrielNow() archNow {
 		} else {
 			n.actions = []ipc.ArchAction{{Label: "Boost for " + spokenFor(g.Boost), Op: ipc.OpGabriel, Args: json.RawMessage(`{"boost":true}`), Done: "Boosting your focus: the rest runs on the efficiency cores."}}
 		}
+	}
+	// The morning note: what his night's tuning moved, and why.
+	if on && g.Tune && note != "" {
+		n.items = append(n.items, ipc.ArchItem{Text: note, Level: ipc.ArchNote,
+			Detail: "Each night he replays the day and moves his lines a step at most; Edit > Undo takes a night back while it is the latest step, and arch.gabriel.busy or calm set by hand win."})
 	}
 	return n
 }

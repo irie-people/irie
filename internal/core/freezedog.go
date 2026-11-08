@@ -89,6 +89,7 @@ type freezeDog struct {
 	next     uint64                 // the last ping's number
 	last     time.Time              // the dog's last look
 	restarts map[string][]time.Time // its restarts in the last freezeWindow, by the windows' kind
+	answers  gabAnswers             // the Mac app's answers while in front, for Gabriel's records (gabtune.go)
 
 	// What it does to a window, which tests replace.
 	lookup func(pid int) (proc.Proc, bool)
@@ -160,6 +161,11 @@ func (c *Core) Hear(frames <-chan ipc.Frame, line []byte) {
 	if w := d.watches[frames]; w != nil && w.waiting && p.Pong == w.ping {
 		w.waiting, w.spared = false, false
 		w.front, w.hidden = p.Front, p.Hidden
+		// How long the window in front took to answer is how long its
+		// user waited on it.
+		if w.kind == "app" && p.Front {
+			d.answers.add(time.Since(w.sent))
+		}
 	}
 }
 

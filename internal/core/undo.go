@@ -467,15 +467,19 @@ func (c *Core) undo(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 	}
 	c.mu.Lock()
 	unlock := func() { c.mu.Unlock() }
-	// The checks read the registry as tmux has it now. Should tmux not
-	// answer, they read it as last seen, and the effect itself fails.
-	if err := c.refresh(); err != nil {
-		c.log.Warn("history: poll", "err", err)
-	}
 	top, ok := c.steps.hist.top(dir)
 	if !ok {
 		unlock()
 		return ipc.UndoResult{}, ipc.Errorf(ipc.CodeNotFound, "nothing to %s", dir)
+	}
+	// The checks of a session's step read the registry as tmux has it
+	// now. Should tmux not answer, they read it as last seen, and the
+	// effect itself fails. A step of Irie's own, such as Gabriel's night
+	// tuning, names no session.
+	if top.Session != "" {
+		if err := c.refresh(); err != nil {
+			c.log.Warn("history: poll", "err", err)
+		}
 	}
 	res := ipc.UndoResult{Label: top.Label}
 	var accepted []string
@@ -588,6 +592,11 @@ func (c *Core) journalStep(dir string, a action, before, after, choice string) {
 	}}
 	if choice != "" {
 		e.Data["choice"] = choice
+	}
+	if a.Session == "" {
+		// The journal is the sessions'; a step of Irie's own goes in its log.
+		c.log.Info("history: "+kind, "action", a.Kind, "label", a.Label)
+		return
 	}
 	if x := c.sessions[a.Session]; x != nil {
 		c.record(x, e)

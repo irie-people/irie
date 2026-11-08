@@ -63,6 +63,8 @@ type Core struct {
 	http        *http.Client // for local servers
 	sampling    atomic.Bool  // a memory sample is running
 	gabSweeping atomic.Bool  // Gabriel's sweep is running (gabriel.go)
+	gabTuning   atomic.Bool  // Gabriel's night tuning is running (gabtune.go)
+	gabWarned   atomic.Bool  // Gabriel has warned that he cannot keep his records
 	sweeping    atomic.Bool  // the jot dog looks at the finished jots (dog.go)
 	fdog        *freezeDog   // the freeze dog, Raphael's watch of Irie's own windows (freezedog.go); it has a lock of its own
 	raph        raphState    // what Raphael knows of the computer and does for it (raphael.go); it has a lock of its own
@@ -123,6 +125,7 @@ type Core struct {
 	hues       map[string]int        // the colours the core gave the sessions, the closed ones' too (hue.go)
 	bg         map[int]bgProc        // the processes Irie put in the background, by pid (priority.go)
 	gab        gabState              // what Gabriel sees and holds back (gabriel.go)
+	tune       gabTune               // Gabriel's nights: his own lines and the last note (gabtune.go)
 	closes     closes                // closed sessions, and agents still ending (close.go)
 	steps      stateFile             // state.json: the undo and redo stacks (undo.go)
 	selected   string                // the session you picked, whose conversation or terminal the slot shows (view.go)
@@ -313,6 +316,7 @@ func Run(o Options) error {
 	}
 	c.mu.Unlock()
 	c.releaseOutside()
+	c.loadTune()
 	c.tick()
 	c.pruneSkills()
 	go c.sample()

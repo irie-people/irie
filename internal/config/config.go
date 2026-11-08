@@ -163,6 +163,9 @@ type Gabriel struct {
 	Spare   []string      `toml:"spare"`   // apps never slowed, by name, such as zoom.us or Music
 	Boost   time.Duration `toml:"boost"`   // how long a boost lasts: your focus gets the machine first whether it is busy or not
 	Guard   bool          `toml:"guard"`   // turn away an agent's call that would bring an app or a page to the front while you look elsewhere
+	Busy    float64       `toml:"busy"`    // busy with this many CPUs free or fewer; 0 = his own line, which he tunes (1 to start)
+	Calm    float64       `toml:"calm"`    // calm again once this many CPUs are free for 30s; 0 = his own line, which he tunes (2 to start)
+	Tune    bool          `toml:"tune"`    // each night while you are away, replay the day and move his own lines a small step at most
 }
 
 // Raphael is the arch agent who heals. He restarts a part of Irie that
@@ -678,7 +681,7 @@ func Default() Config {
 		Lid: Lid{Awake: LidWork, Grace: 2 * time.Minute, Battery: 10},
 		Arch: Arch{
 			Mikael:  Mikael{On: true, Door: true, Good: []string{}},
-			Gabriel: Gabriel{On: true, Outside: true, Away: 5 * time.Minute, Word: 10 * time.Minute, Heavy: 50, Spare: GabrielSpare(), Boost: time.Hour, Guard: true},
+			Gabriel: Gabriel{On: true, Outside: true, Away: 5 * time.Minute, Word: 10 * time.Minute, Heavy: 50, Spare: GabrielSpare(), Boost: time.Hour, Guard: true, Tune: true},
 			Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}},
 		},
 		Remote: Remote{Port: DefaultRemotePort},
@@ -1228,6 +1231,11 @@ func (c Config) Validate() error {
 	}
 	if g.Heavy <= 0 {
 		bad("arch.gabriel.heavy = %v: must be above 0, a percent of one CPU", g.Heavy)
+	}
+	if g.Busy < 0 || g.Calm < 0 {
+		bad("arch.gabriel.busy and arch.gabriel.calm must not be negative: give CPUs, or 0 for his own lines")
+	} else if g.Busy > 0 && g.Calm > 0 && g.Calm <= g.Busy {
+		bad("arch.gabriel.calm = %v: must be above arch.gabriel.busy = %v, so that nothing flaps", g.Calm, g.Busy)
 	}
 	if g.Boost < time.Minute || g.Boost > MaxBoost {
 		bad("arch.gabriel.boost = %v: must be from 1m to %v", g.Boost, MaxBoost)

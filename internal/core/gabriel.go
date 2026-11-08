@@ -40,7 +40,8 @@ import (
 const gabrielIdleEvery = 10 * time.Second
 
 // gabrielCalm is how long the machine must have room to spare before it
-// counts as calm again, so that trees do not flap.
+// counts as calm again, so that trees do not flap. Where it is busy and
+// where calm again are Gabriel's lines (gabtune.go).
 const gabrielCalm = 30 * time.Second
 
 // gabrielMostOutside is the most apps outside Irie Gabriel slows at once,
@@ -64,6 +65,7 @@ type gabState struct {
 	present   bool            // the user is at the computer
 	idle      time.Duration   // since their last keyboard or mouse input
 	idleRead  time.Time       // when idle was read
+	idleKnown bool            // idle was read, rather than taken for 0
 	busy      bool            // the machine is busy
 	calmSince time.Time       // since when it has had room to spare, while busy
 	front     focus.App       // the app in front, when read
@@ -90,21 +92,21 @@ type outProc struct {
 func gabrielOff() bool { return os.Getenv("IRIE_GABRIEL") == "off" }
 
 // busyNext says whether the machine is busy now, given whether it was:
-// busy as soon as the work waiting to run leaves less than a CPU free or
-// memory is under pressure; calm again only after gabrielCalm with two
-// CPUs free and no pressure.
-func busyNext(l sysload.Load, was bool, calmSince, now time.Time) (bool, time.Time) {
+// busy as soon as the work waiting to run leaves no more than lines.Busy
+// CPUs free (one, to start) or memory is under pressure; calm again only
+// after gabrielCalm with lines.Calm CPUs free (two) and no pressure.
+func busyNext(l sysload.Load, was bool, calmSince, now time.Time, lines gabLines) (bool, time.Time) {
 	if l.CPUs == 0 {
 		return false, time.Time{}
 	}
 	cpus := float64(l.CPUs)
-	if l.RunQueue >= cpus-1 || l.Pressure >= sysload.PressureWarn {
+	if l.RunQueue >= cpus-lines.Busy || l.Pressure >= sysload.PressureWarn {
 		return true, time.Time{}
 	}
 	if !was {
 		return false, time.Time{}
 	}
-	if l.RunQueue > cpus-2 {
+	if l.RunQueue > cpus-lines.Calm {
 		return true, time.Time{}
 	}
 	if calmSince.IsZero() {
@@ -178,20 +180,21 @@ func (c *Core) gabrielSweep() {
 	c.mu.Lock()
 	st := c.gab
 	load := c.load
+	lines := c.linesNow(g)
 	c.mu.Unlock()
 
 	on := g.On && proc.CanBackground && !gabrielOff()
 	if on {
 		if now.Sub(st.idleRead) >= gabrielIdleEvery {
 			if idle, ok := machineIdle(); ok {
-				st.idle = idle
+				st.idle, st.idleKnown = idle, true
 			} else {
-				st.idle = 0 // no reading: take the user to be at the computer
+				st.idle, st.idleKnown = 0, false // no reading: take the user to be at the computer
 			}
 			st.idleRead = now
 		}
 		st.present = g.Away == 0 || st.idle < g.Away
-		st.busy, st.calmSince = busyNext(load, st.busy, st.calmSince, now)
+		st.busy, st.calmSince = busyNext(load, st.busy, st.calmSince, now, lines)
 	} else {
 		st.present, st.busy, st.calmSince = false, false, time.Time{}
 	}
@@ -234,9 +237,18 @@ func (c *Core) gabrielSweep() {
 		st.boostUntil = time.Time{}
 	}
 	c.gab = st
+	// The sessions out of the focus at work: what holding back slows.
+	work := 0
+	for id, x := range c.sessions {
+		if st.present && !st.focus[id] && !x.dead && x.track.live() == ipc.StateWorking {
+			work++
+		}
+	}
 	frames := c.changes()
 	c.mu.Unlock()
 	c.publish(frames)
+	// His records, and his night's tuning (gabtune.go).
+	c.gabNight(now, st, g, load, work)
 	// A new Irie.app that waits for the user to look away (appswap.go).
 	c.swapApp()
 }
