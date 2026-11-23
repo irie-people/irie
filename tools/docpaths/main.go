@@ -42,7 +42,7 @@ import (
 // roots are the folders at the top of the repository a doc's path may
 // start with, and e2e/, which DESIGN plans. TestRootsAreTheTopFolders
 // keeps the list whole.
-var roots = []string{".github", "cmd", "core", "docs", "e2e", "internal", "ios", "mac", "site", "tools"}
+var roots = []string{".github", "cmd", "core", "docs", "e2e", "internal", "ios", "mac", "nix", "site", "tools"}
 
 // past are the Markdown files at the top that record the past rather than
 // describe the code as it is: a path they name may be long gone.
