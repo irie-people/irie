@@ -19,7 +19,11 @@ import (
 )
 
 func TestWaitRunningContinuesAStoppedChild(t *testing.T) {
-	p, err := os.StartProcess("/bin/sleep", []string{"sleep", "30"}, &os.ProcAttr{})
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := os.StartProcess(sleepBin, []string{"sleep", "30"}, &os.ProcAttr{})
 	if err != nil {
 		t.Fatal(err)
 	}
