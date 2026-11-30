@@ -32,6 +32,9 @@ type InputArgs struct {
 	// Outside is the selected session outside Irie, by its key (its vendor
 	// id, else id:<short id>), which :move with no name brings in.
 	Outside string `json:"outside,omitempty"`
+	// Group is the selected header of one of your groups, by its id, which
+	// :nest and :ungroup act on (DESIGN §4.1).
+	Group string `json:"group,omitempty"`
 	// Repo, InPlace, Profile, Model and Tutor say where, on what and how a
 	// task runs when its words do not: the client's own menus. The words
 	// win. Tutor is off, explain or teach (docs/proposals/learning.md).
@@ -43,6 +46,24 @@ type InputArgs struct {
 	// Apart is the session a task typed before was added to, as more for
 	// its jot: the task is taken back from it and started on its own.
 	Apart string `json:"apart,omitempty"`
+	// Space is the space the client shows, where a task starts ("" for
+	// the first).
+	Space string `json:"space,omitempty"`
+	// Note is the note of the notepad the text came from, sent as if typed
+	// in the task bar: once the input goes through, the note is ticked
+	// off and says when it went, and to which session (DESIGN §4.20).
+	Note string `json:"note,omitempty"`
+	// Unattended starts the task as a session that no one watches
+	// (SpawnArgs.Unattended), as a bench on a peer starts its runs.
+	Unattended bool `json:"unattended,omitempty"`
+	// From starts the task in a copy of this git repo's last commit, in a
+	// scratch folder of its own (SpawnArgs.From), as a bench started with
+	// --from starts its runs on a peer.
+	From string `json:"from,omitempty"`
+	// Top sends a task to the top, first in Pinned and boosted
+	// (SpawnArgs.Top): the Mac app's Send to Top. Words that start no
+	// task, a : command or a question, leave it be.
+	Top bool `json:"top,omitempty"`
 }
 
 // Paste is a long paste that a client shows as Label in what was typed.

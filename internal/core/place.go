@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/sysload"
@@ -78,7 +79,7 @@ func busyWhy(r room, pl config.Place) string {
 // holds c.mu.
 func (c *Core) hooksDiffer(p *peerState) string {
 	if p.header == nil || p.header.Machine == nil {
-		return p.name + " runs an Irie too old to say which Claude Code hooks it runs; install this Irie there"
+		return p.name + " runs an " + brand.Name + " too old to say which Claude Code hooks it runs; install this " + brand.Name + " there"
 	}
 	m := p.header.Machine
 	if len(m.HooksMissing) > 0 {
@@ -107,6 +108,10 @@ func (p *peerState) recent(now time.Time) int {
 func (c *Core) placeAuto(a ipc.SpawnArgs, now time.Time) (*peerState, string) {
 	cfg := c.cfg()
 	if cfg.Place.Mode != config.PlaceAuto || len(c.peers) == 0 || a.Delegate || a.Parent != "" || a.InPlace || a.Continues != "" {
+		return nil, ""
+	}
+	// An agent of your own stays with its folder.
+	if p, ok := cfg.Profiles[a.Profile]; ok && p.Folder != "" {
 		return nil, ""
 	}
 	mem := c.memoryNow()
@@ -166,11 +171,13 @@ func refusedThere(err error) bool {
 
 // placeTask starts a task typed here on the peer the balancer picks, and
 // says whether it did. A task that reads as more for the jot before it
-// stays with that jot's agent, and one the peer refuses starts here.
+// stays with that jot's agent, and one the peer refuses starts here. So
+// does one sent to the top: only this machine's sessions pin here (pin.go),
+// and its boost is to give it this machine first.
 func (c *Core) placeTask(a ipc.InputArgs, sa ipc.SpawnArgs) (ipc.InputResult, bool, error) {
 	now := time.Now()
 	c.mu.Lock()
-	if _, _, follows := c.addable(sa, now); follows || sa.Apart != "" {
+	if _, _, follows := c.addable(sa, now); follows || sa.Apart != "" || sa.Top {
 		c.mu.Unlock()
 		return ipc.InputResult{}, false, nil
 	}

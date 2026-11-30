@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/localmodel"
 )
@@ -71,6 +72,10 @@ type look struct {
 
 func (m Model) look(s ipc.Session) look {
 	p := m.pal
+	if waiting(s) {
+		// Its turn is over, and its helpers or teammates still work.
+		return look{"◉", p.ink, p.ink, false}
+	}
 	switch s.State {
 	case ipc.StateFailed:
 		return look{"✕", p.needs, p.needs, true}
@@ -81,6 +86,9 @@ func (m Model) look(s ipc.Session) look {
 		return look{"·", p.muted, p.muted, false}
 	case ipc.StateFrozen:
 		return look{"◆", p.frozen, p.ink, false}
+	case ipc.StateResting:
+		// Frozen's diamond, empty: its agent ended, and its card stays.
+		return look{"◇", p.muted, p.muted, false}
 	case ipc.StatePaused:
 		return look{"‖", p.paused, p.ink, false}
 	case ipc.StateNeedsYou:
@@ -110,6 +118,12 @@ func (m Model) look(s ipc.Session) look {
 	return look{"◐", p.ink, p.ink, false}
 }
 
+// waiting reports whether a session's own turn is over while its helpers or
+// teammates still work: it waits on them, so it is not to verify yet.
+func waiting(s ipc.Session) bool {
+	return s.Subs != nil && (s.State == ipc.StateDone || s.State == ipc.StateIdle)
+}
+
 // needsYou reports whether a session waits on you: it needs you, stalled or
 // failed. These are red, and counted as needing you.
 func needsYou(s ipc.Session) bool {
@@ -131,7 +145,9 @@ const tagline = "you've got this 🌴"
 func (m Model) header() string {
 	p := m.pal
 	band := func(fg color.Color) lipgloss.Style { return on(p.ground, fg) }
-	title := blank(p.ground, 1) + band(p.sun).Render("☀") + band(p.accentInk).Bold(true).Render(" Irie")
+	// A long name (up to brand.MaxName) takes half the bar at most, so the
+	// counts keep their room.
+	title := blank(p.ground, 1) + band(p.sun).Render("☀") + band(p.accentInk).Bold(true).Render(" "+cut(brand.Name, max(6, (m.width-4)/2)))
 	right := ""
 	switch m.conn {
 	case offline:
@@ -175,14 +191,14 @@ func (m Model) header() string {
 		}
 	}
 	left := title
-	if phrase := "   " + tagline; lipgloss.Width(title)+lipgloss.Width(phrase)+lipgloss.Width(right)+2 <= m.width {
+	if phrase := "   " + tagline; !m.tips && lipgloss.Width(title)+lipgloss.Width(phrase)+lipgloss.Width(right)+2 <= m.width {
 		left += band(p.muted).Render(phrase)
 	}
 	return left + blank(p.ground, m.width-lipgloss.Width(left)-lipgloss.Width(right)-1) + right + blank(p.ground, 1)
 }
 
-// vpnMark is Mullvad VPN in the title bar, while vpn.on
-// (docs/proposals/extensions.md §4.1): green while connected, yellow while
+// vpnMark is the VPN in the title bar, whichever vpn.provider names, while
+// vpn.on (DESIGN §4.18): green while connected, yellow while
 // it comes or goes, red in error, and faint when off, unless lockdown blocks
 // the network, which is red too. `:vpn` says the rest.
 func vpnMark(v *ipc.VPN, band func(color.Color) lipgloss.Style, p palette) string {
@@ -204,17 +220,18 @@ func vpnMark(v *ipc.VPN, band func(color.Color) lipgloss.Style, p palette) strin
 
 // counts renders the state counts in at most w columns, in DESIGN §4.1's
 // order: with labels when they fit, else glyphs and numbers. Needs you
-// counts every red row: needs you, stalled and failed; to verify leaves out
-// the parked ones, which are out of the way; paused counts pausing too. A
-// zero count is faint, so colour only ever means that something is there,
-// and each count keeps its glyph.
+// counts every red row: needs you, stalled and failed; working counts the
+// sessions that wait on their helpers too, and to verify leaves them out,
+// with the parked ones, which are out of the way; paused counts pausing
+// too. A zero count is faint, so colour only ever means that something is
+// there, and each count keeps its glyph.
 func (m Model) counts(w int) string {
 	working, needs, done, paused, frozen := 0, 0, 0, 0, 0
 	for _, s := range m.sessions {
 		switch {
 		case needsYou(s):
 			needs++
-		case s.State == ipc.StateWorking:
+		case s.State == ipc.StateWorking, waiting(s):
 			working++
 		case s.State == ipc.StateDone && !s.Parked:
 			done++
@@ -287,8 +304,9 @@ func (m Model) statusLine() string {
 	case itemOutside:
 		return m.outsideStatus(m.outside[it.o])
 	case itemGroup:
+		// A group of yours inside another by its path, Work / Irie.
 		g := it.group
-		text := g.title + " · " + groupLabel(g)
+		text := strings.Join(g.path(), " / ") + " · " + groupLabel(g)
 		if g.outside {
 			text = "Claude Code sessions in other terminals · m moves an idle one in"
 		}
@@ -357,10 +375,13 @@ func cost(s ipc.Session) string {
 }
 
 // routed says how a session was routed and rated (DESIGN §6.4): "small→local",
-// "↳ delegated", "rated good"; and its tutor mode, "teach mode"
-// (docs/proposals/learning.md).
+// "↳ delegated", "rated good"; its tutor mode, "teach mode"
+// (docs/proposals/learning.md); and its compartment, "anon acme" (§4.16).
 func routed(s ipc.Session) string {
 	var parts []string
+	if s.Anon != "" {
+		parts = append(parts, "anon "+s.Anon)
+	}
 	if s.Tutor != "" {
 		parts = append(parts, s.Tutor+" mode")
 	}
@@ -388,6 +409,9 @@ func (m Model) View() tea.View {
 	}
 	// Every line is painted on the sidebar's own ground, padded to the
 	// pane's width, so the palette's contrast holds on any terminal theme.
+	if m.zen {
+		return m.zenView(v)
+	}
 	lines := []string{m.ground(m.header())}
 	if m.headerLines() > 1 {
 		lines = append(lines, m.ground(m.historyLine()))
@@ -426,6 +450,12 @@ func (m Model) View() tea.View {
 	case m.statusVisible():
 		lines = append(lines, m.ground(m.statusLine()))
 	}
+	return m.withBar(v, lines)
+}
+
+// withBar puts the command bar under lines, which fill the pane above it,
+// with the terminal's cursor in the bar while it has the keyboard.
+func (m Model) withBar(v tea.View, lines []string) tea.View {
 	bar := strings.Split(m.bar.View(), "\n")
 	if h := m.barHeight(); len(bar) > h {
 		bar = bar[:h]

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // Want is what a spawn needs of a local model, and what the machine and the
@@ -17,6 +19,11 @@ type Want struct {
 	Budget     int64  // the most local models may take
 	Machine    Machine
 	Force      bool // load the model even when it does not fit the memory now
+	// Waits is why no model may be loaded now whatever its size, as the
+	// disk under the floor that leaves the swap room to grow
+	// (sysload.Room.HeavyWaits); "" when one may. Force does not override
+	// it: a machine whose swap cannot grow can panic.
+	Waits string
 }
 
 // Check is a model checked before an agent is spawned on it (DESIGN §6.1).
@@ -61,7 +68,7 @@ func Preflight(ctx context.Context, o Ollama, model string, w Want) Check {
 		}
 	}
 	if m == nil {
-		problem("Ollama at %s has no model %s; `irie setup local --model %s` pulls it", o.URL, model, model)
+		problem("Ollama at %s has no model %s; `"+brand.Slug+" setup local --model %s` pulls it", o.URL, model, model)
 		return c
 	}
 	// The server's own name for it, which /api/ps uses too: qwen3.8 is
@@ -77,6 +84,12 @@ func Preflight(ctx context.Context, o Ollama, model string, w Want) Check {
 	}
 	if info.Context > 0 && info.Context < w.MinContext {
 		problem("%s takes at most %s tokens of context and the profile needs %s; pick a model with a longer context, or lower the profile's local.min_context", model, Tokens(info.Context), Tokens(w.MinContext))
+	}
+	if info.Runner == RunnerMLX {
+		// The caps on llama-server's prompt cache and checkpoints do not
+		// reach Ollama's MLX engine: a Qwen3.5 4B there grew to 16 GB in two
+		// Claude Code tasks on an 18 GiB Mac (DESIGN §6.3).
+		problem("%s runs on Ollama's MLX engine, whose memory "+brand.Name+" cannot cap; use a GGUF build of it, such as a q4_K_M tag", model)
 	}
 	if m.Remote {
 		warn("%s runs on Ollama's cloud, not on this machine", model)
@@ -105,13 +118,17 @@ func Preflight(ctx context.Context, o Ollama, model string, w Want) Check {
 		}
 		need := Estimate(m.Size, info, ctxLen, w.KVCache, w.Parallel)
 		c.Need = need.Total
+		if w.Waits != "" {
+			problem("%s, so %s was not loaded", w.Waits, model)
+			return c
+		}
 		short := false
 		if w.Budget > 0 && need.Total > w.Budget {
 			short = true
 			problem("%s needs about %s of memory at a %s context (%s of weights, %s of context cache), more than the %s local models may take here; pick a smaller model, or raise local.memory_gib", model, Bytes(need.Total), Tokens(ctxLen), Bytes(need.Weights), Bytes(need.Cache), Bytes(w.Budget))
 		}
 		if free := w.Machine.Available + freed - Reserve(w.Machine); w.Machine.Total > 0 && need.Total > free && !short {
-			msg := fmt.Sprintf("%s needs about %s of memory and the machine has %s free, of which Irie leaves %s for everything else", model, Bytes(need.Total), Bytes(w.Machine.Available+freed), Bytes(Reserve(w.Machine)))
+			msg := fmt.Sprintf("%s needs about %s of memory and the machine has %s free, of which "+brand.Name+" leaves %s for everything else", model, Bytes(need.Total), Bytes(w.Machine.Available+freed), Bytes(Reserve(w.Machine)))
 			if w.Force {
 				warn("%s; loading it anyway", msg)
 			} else {
@@ -145,9 +162,9 @@ func Preflight(ctx context.Context, o Ollama, model string, w Want) Check {
 		return c
 	}
 	if c.Context < w.MinContext {
-		fix := "set OLLAMA_CONTEXT_LENGTH for that server and restart it (for the macOS app: its context length setting, or `launchctl setenv OLLAMA_CONTEXT_LENGTH " + fmt.Sprint(w.MinContext) + "`, then restart Ollama), or leave local.url empty so Irie runs its own server"
+		fix := "set OLLAMA_CONTEXT_LENGTH for that server and restart it (for the macOS app: its context length setting, or `launchctl setenv OLLAMA_CONTEXT_LENGTH " + fmt.Sprint(w.MinContext) + "`, then restart Ollama), or leave local.url empty so " + brand.Name + " runs its own server"
 		if w.Own {
-			fix = "raise local.context in Irie's config"
+			fix = "raise local.context in " + brand.Name + "'s config"
 		}
 		problem("%s runs with a %s context at %s and the profile needs %s; Ollama would cut longer prompts without an error. To fix it, %s", model, Tokens(c.Context), o.URL, Tokens(w.MinContext), fix)
 	}

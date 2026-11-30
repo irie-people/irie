@@ -3,12 +3,15 @@ package ctxgit
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // A synthetic transcript in Claude Code's shape (DESIGN §4.7, PROVENANCE):
@@ -203,9 +206,14 @@ func TestATurnInProgressGrows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The whole turn takes the partial commit's place, which the reflog
+	// keeps.
 	log, _ := st.Log("s0test", 0)
-	if len(log) != 2 || !log[1].Partial || log[0].Partial || log[0].Turn != 1 || log[1].Turn != 1 || log[0].Commit != done || log[1].Commit != partial {
+	if len(log) != 1 || log[0].Partial || log[0].Turn != 1 || log[0].Commit != done {
 		t.Fatalf("log: %+v", log)
+	}
+	if reflog := gitIn(t, st.Dir(), "reflog", "show", "--format=%H", "refs/heads/s0test"); !strings.Contains(reflog, partial) {
+		t.Fatalf("the partial commit is not in the reflog:\n%s", reflog)
 	}
 	c, cut, err := st.Resolve("s0test", "1")
 	if err != nil || c != done || cut != "" {
@@ -235,7 +243,7 @@ func TestARewindGoesOnFromTheOlderTurn(t *testing.T) {
 	if parent := gitIn(t, st.Dir(), "rev-parse", head+"^"); parent != turnOne {
 		t.Fatalf("the rewound turn's parent is %s, want turn one %s", parent, turnOne)
 	}
-	if kept := gitIn(t, st.Dir(), "for-each-ref", "--format=%(objectname)", "refs/irie/rewound/"); kept != turnTwo {
+	if kept := gitIn(t, st.Dir(), "for-each-ref", "--format=%(objectname)", "refs/"+brand.Slug+"/rewound/"); kept != turnTwo {
 		t.Fatalf("the old head was not kept: %q", kept)
 	}
 	lines, err := st.Transcript(head, "")
@@ -417,7 +425,8 @@ func TestATurnsBookkeepingMakesNoCommitOfItsOwn(t *testing.T) {
 	if got := gitIn(t, st.Dir(), "show", two+":turns/0001.jsonl"); !strings.Contains(got, "turn_duration") {
 		t.Fatalf("turn one's file lacks its bookkeeping:\n%s", got)
 	}
-	// Once the session has ended, its last turn's bookkeeping is stored too.
+	// Once the session has ended, its last turn's bookkeeping is stored too,
+	// in that turn's own commit's place.
 	x.add(map[string]any{"type": "system", "subtype": "turn_duration"})
 	s := session(x)
 	s.Final = true
@@ -426,8 +435,143 @@ func TestATurnsBookkeepingMakesNoCommitOfItsOwn(t *testing.T) {
 		t.Fatalf("the final bookkeeping was not stored: %s %v", last, err)
 	}
 	log, _ := st.Log("s0test", 0)
-	if len(log) != 3 || log[0].Turn != 2 || log[1].Turn != 2 || log[2].Turn != 1 {
+	if len(log) != 2 || log[0].Commit != last || log[0].Turn != 2 || log[1].Commit != one || log[1].Turn != 1 {
 		t.Fatalf("log: %+v", log)
+	}
+}
+
+func TestALateReplyIsStoredInItsTurnsPlace(t *testing.T) {
+	st := open(t)
+	x := newTx(t, t.TempDir(), "sess-a")
+	c1, c2 := strings.Repeat("1", 40), strings.Repeat("2", 40)
+	x.prompt("one")
+	x.tool("Bash", "make")
+	// The Stop hook's sync comes before Claude Code writes the reply.
+	s := session(x)
+	s.Code = c1
+	early, err := st.Sync(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.reply("did one")
+	x.add(map[string]any{"type": "system", "subtype": "stop_hook_summary"})
+	x.prompt("two")
+	x.reply("did two")
+	s.Code = c2
+	two, err := st.Sync(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Turn one is still one commit, now with its reply, in the early one's
+	// place and with the code that one recorded.
+	log, _ := st.Log("s0test", 0)
+	if len(log) != 2 || log[0].Commit != two || log[0].Turn != 2 || log[0].Code != c2 || log[1].Turn != 1 || log[1].Code != c1 || log[1].Commit == early {
+		t.Fatalf("log: %+v", log)
+	}
+	if got := gitIn(t, st.Dir(), "show", log[1].Commit+":turns/0001.jsonl"); !strings.Contains(got, "did one") {
+		t.Fatalf("turn one lacks its reply:\n%s", got)
+	}
+	if parents := gitIn(t, st.Dir(), "rev-list", "--parents", "-n", "1", log[1].Commit); parents != log[1].Commit {
+		t.Fatalf("turn one has a parent: %s", parents)
+	}
+}
+
+func TestExpireLetsGoOfOldContextsButNotOpenOrTaggedOnes(t *testing.T) {
+	st := open(t)
+	dir := t.TempDir()
+	txs := map[string]*tx{}
+	mk := func(id string, at time.Time, words string) string {
+		x := newTx(t, dir, id)
+		txs[id] = x
+		x.clock = at
+		x.prompt(words)
+		x.reply("ok")
+		head, err := st.Sync(Session{ID: id, Transcripts: []string{x.path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return head
+	}
+	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	old := mk("s0old", now.AddDate(0, 0, -40), "an old task")
+	mk("s0new", now.AddDate(0, 0, -2), "a new task")
+	mk("s0open", now.AddDate(0, 0, -60), "an open task")
+	tagged := mk("s0tagged", now.AddDate(0, 0, -50), "a tagged task")
+	if err := st.Tag("keep-me", tagged); err != nil {
+		t.Fatal(err)
+	}
+	// The objects were written weeks ago, as a kept context's are, so gc's
+	// grace for what a sync is writing has passed.
+	then := time.Now().Add(-2 * time.Hour)
+	filepath.WalkDir(filepath.Join(st.Dir(), "objects"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			os.Chtimes(p, then, then)
+		}
+		return nil
+	})
+	gone, err := st.Expire(30*24*time.Hour, func(id string) bool { return id == "s0open" }, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Pack(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(gone, " ") != "s0old s0tagged" {
+		t.Fatalf("expired %v", gone)
+	}
+	if got := gitIn(t, st.Dir(), "for-each-ref", "--format=%(refname)"); got != "refs/heads/s0new\nrefs/heads/s0open\nrefs/tags/keep-me" {
+		t.Fatalf("refs left:\n%s", got)
+	}
+	// The old context is gone from the disk; the tagged one's turns stay.
+	cmd := exec.Command("git", "--git-dir="+st.Dir(), "cat-file", "-e", old+"^{commit}")
+	cmd.Env = Env()
+	if cmd.Run() == nil {
+		t.Fatal("the expired context's commit is still there")
+	}
+	gitIn(t, st.Dir(), "cat-file", "-e", tagged+"^{commit}")
+	gitIn(t, st.Dir(), "fsck", "--strict")
+	if packed := gitIn(t, st.Dir(), "count-objects", "-v"); !strings.Contains(packed, "packs: 1") {
+		t.Fatalf("not packed:\n%s", packed)
+	}
+	// The open session goes on from its packed turns, and reads whole.
+	x := txs["s0open"]
+	x.clock = now.AddDate(0, 0, -45)
+	x.prompt("a later task")
+	x.reply("done")
+	head, err := st.Sync(Session{ID: "s0open", Transcripts: []string{x.path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := st.Transcript(head, ""); err != nil || !strings.Contains(string(raw), "an open task") || !strings.Contains(string(raw), "a later task") {
+		t.Fatalf("after packing, transcript %q %v", raw, err)
+	}
+	gitIn(t, st.Dir(), "fsck", "--strict")
+	// Nothing more to let go while it stays open; once it is closed, it goes.
+	isOpen := func(id string) bool { return id == "s0open" }
+	if again, err := st.Expire(30*24*time.Hour, isOpen, now); err != nil || len(again) != 0 {
+		t.Fatalf("expired again %v %v", again, err)
+	}
+	if closed, err := st.Expire(30*24*time.Hour, func(string) bool { return false }, now); err != nil || strings.Join(closed, " ") != "s0open" {
+		t.Fatalf("once closed, expired %v %v", closed, err)
+	}
+}
+
+func TestWriteFreshensAnObjectItHasAlready(t *testing.T) {
+	st := open(t)
+	id, err := st.write("blob", []byte("kept\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(st.Dir(), "objects", id[:2], id[2:])
+	then := time.Now().Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(p, then, then); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := st.write("blob", []byte("kept\n")); err != nil || again != id {
+		t.Fatalf("again %s %v", again, err)
+	}
+	if fi, err := os.Stat(p); err != nil || time.Since(fi.ModTime()) > time.Hour {
+		t.Fatalf("not freshened: %v %v", fi.ModTime(), err)
 	}
 }
 

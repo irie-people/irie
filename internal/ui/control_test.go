@@ -33,8 +33,12 @@ func (b *ctlBackend) Reorder(id, before string) error {
 	return nil
 }
 
-func (b *ctlBackend) Park(id string, on bool) error {
-	b.calls = append(b.calls, fmt.Sprintf("park %s %v", id, on))
+func (b *ctlBackend) Park(id string, on bool, before string) error {
+	call := fmt.Sprintf("park %s %v", id, on)
+	if before != "" {
+		call += fmt.Sprintf(" before %q", before)
+	}
+	b.calls = append(b.calls, call)
 	return nil
 }
 
@@ -82,12 +86,27 @@ func TestFFreezesAndThawsAndShowsTheDiamond(t *testing.T) {
 	if !slices.Equal(b.calls, want) {
 		t.Errorf("calls = %v, want %v", b.calls, want)
 	}
-	// With every session frozen, F thaws them all.
+	// With every session frozen, F thaws them all, but only at a second F,
+	// since each agent signs in again; it says what waking the cold costs.
+	// Any other key in between cancels it, and so does waiting too long.
 	rows := sessions(2)
 	for i := range rows {
 		rows[i].State = ipc.StateFrozen
 	}
+	rows[1].Cold = &ipc.Cold{USD: 2.4, Words: "~$2.40 to wake"}
 	m, b = ctlModel(t, rows)
+	m = send(m, keyMsg("F"))
+	if ask := "Press F again to thaw 2 sessions, one every 30 s: each agent signs in again, and waking the one gone cold costs ~$2.40."; len(b.calls) != 0 || m.status != ask {
+		t.Fatalf("one F: calls %v, status %q", b.calls, m.status)
+	}
+	m = send(m, keyMsg("j"))
+	m = send(m, keyMsg("F"))
+	at := m.now()
+	m.now = func() time.Time { return at.Add(thawAllConfirm + time.Second) }
+	m = send(m, keyMsg("F"))
+	if len(b.calls) != 0 || !strings.Contains(m.status, "Press F again") {
+		t.Fatalf("F j F, and a late F: calls %v, status %q", b.calls, m.status)
+	}
 	m = send(m, keyMsg("F"))
 	if want := []string{"freeze  false true"}; !slices.Equal(b.calls, want) {
 		t.Errorf("calls = %v, want %v", b.calls, want)
@@ -102,36 +121,36 @@ func TestFFreezesAndThawsAndShowsTheDiamond(t *testing.T) {
 	}
 }
 
-// ! promotes the selected session to the top of its group at once, with
-// its badge; a second ! puts it back where it stands.
-func TestBangPromotesToTheTopAtOnce(t *testing.T) {
+// ! boosts the selected session at once, with its badge, and moves no row:
+// the order is the user's; a second ! puts it back.
+func TestBangBoostsWithoutMovingTheRow(t *testing.T) {
 	m, b := ctlModel(t, sessions(3))
 	m = send(m, keyMsg("end"))
 	m = send(m, keyMsg("!"))
-	if got := order(m); !slices.Equal(got, []string{"s000000000002", "s000000000000", "s000000000001"}) {
-		t.Errorf("order = %v, want the promoted row on top at once", got)
+	want := []string{"s000000000000", "s000000000001", "s000000000002"}
+	if got := order(m); !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v: a boost moves nothing", got, want)
 	}
-	if selectedName(m) != "task-002" || m.sessions[0].Priority != 1 {
-		t.Errorf("selection %s, priority %d", selectedName(m), m.sessions[0].Priority)
+	if selectedName(m) != "task-002" || m.sessions[2].Priority != 1 {
+		t.Errorf("selection %s, priority %d", selectedName(m), m.sessions[2].Priority)
 	}
-	// The first card, whether or not the group's header scrolled away.
 	got := listText(t, m)
-	if i := slices.IndexFunc(got, func(l string) bool { return strings.Contains(l, "task-") }); i < 0 || got[i] != "◐↑task-002 1m" {
-		t.Errorf("no badge on the first card: %q", got)
+	if i := slices.IndexFunc(got, func(l string) bool { return strings.Contains(l, "task-002") }); i < 0 || got[i] != "◐↑task-002 1m" {
+		t.Errorf("no badge on its card: %q", got)
 	}
 	raw := strings.Split(m.View().Content, "\n")[lineOf(t, m, "↑task-002")]
 	if c := cells(raw); c[4].r != "↑" || c[4].fg != rgb(m.pal.accent) || !c[4].bold {
 		t.Errorf("badge %q in %s, bold %v", c[4].r, c[4].fg, c[4].bold)
 	}
-	if got := statusText(t, m); !strings.Contains(got, "promoted") {
+	if got := statusText(t, m); !strings.Contains(got, "boosted") {
 		t.Errorf("details %q", got)
 	}
 	m = send(m, keyMsg("!"))
-	want := []string{"priority s000000000002 1 ", "priority s000000000002 0 "}
-	if !slices.Equal(b.calls, want) {
-		t.Errorf("calls = %v, want %v", b.calls, want)
+	calls := []string{"priority s000000000002 1 ", "priority s000000000002 0 "}
+	if !slices.Equal(b.calls, calls) {
+		t.Errorf("calls = %v, want %v", b.calls, calls)
 	}
-	if got := order(m); got[0] != "s000000000002" || m.sessions[0].Priority != 0 {
+	if got := order(m); !slices.Equal(got, want) || m.sessions[2].Priority != 0 {
 		t.Errorf("putting it back moved it: %v", got)
 	}
 	m = typeText(send(m, keyMsg("tab")), ":prio a demo at noon")
@@ -144,12 +163,13 @@ func TestBangPromotesToTheTopAtOnce(t *testing.T) {
 	m = send(m, keyMsg("down"))
 	m = send(m, keyMsg("!"))
 	if row := screen(t, m)[lineOf(t, m, "task-001")]; !strings.HasPrefix(row, "▌◐↑task-001") {
-		t.Errorf("promoted row %q", row)
+		t.Errorf("boosted row %q", row)
 	}
 }
 
-// A promotion heads the session's own group: groups keep their places.
-func TestAPromotionHeadsItsGroup(t *testing.T) {
+// A boost leaves the row where it is in its group, and the groups where
+// they are.
+func TestABoostLeavesTheRowInItsPlace(t *testing.T) {
 	rows := repoSessions()
 	for i := range rows {
 		rows[i].Order = i
@@ -160,7 +180,7 @@ func TestAPromotionHeadsItsGroup(t *testing.T) {
 	m = send(m, keyMsg("!"))
 	want := []string{
 		"▾ website", "web-fix", "web-copy",
-		"▾ code/irie", "irie-tests", "irie-theme",
+		"▾ code/irie", "irie-theme", "irie-tests",
 		"▾ forks/irie", "fork-docs",
 		"▾ Not in a repo", "scratch-notes",
 	}
@@ -344,8 +364,8 @@ func TestDraggingInTheListView(t *testing.T) {
 
 // A card dragged across Parked's edge is parked there, and a parked one
 // dragged back among its own group's cards is unparked; the core hears
-// both, and where it went. Into any other group it goes back, parked as it
-// was.
+// both, each as one park that says where it went. Into any other group it
+// goes back, parked as it was.
 func TestDraggingAcrossParkedsEdge(t *testing.T) {
 	rows := parkedSessions()
 	for i := range rows {
@@ -358,7 +378,7 @@ func TestDraggingAcrossParkedsEdge(t *testing.T) {
 	y := func(name string) int { return lineOf(t, m, name) }
 	// fork-docs into Parked, between scratch-notes and web-copy.
 	m = dragAlong(m, y("fork-docs"), y("scratch-notes"))
-	want := []string{"park s4 true", `reorder s4 before "s3"`}
+	want := []string{`park s4 true before "s3"`}
 	if !slices.Equal(b.calls, want) {
 		t.Errorf("calls = %v, want %v", b.calls, want)
 	}
@@ -371,7 +391,7 @@ func TestDraggingAcrossParkedsEdge(t *testing.T) {
 	// web-copy back among website's cards, above web-fix.
 	b.calls = nil
 	m = dragAlong(m, y("web-copy"), y("web-fix"))
-	want = []string{"park s5 false", `reorder s5 before "s1"`}
+	want = []string{`park s5 false before "s1"`}
 	if !slices.Equal(b.calls, want) {
 		t.Errorf("calls = %v, want %v", b.calls, want)
 	}
@@ -399,6 +419,169 @@ func TestDraggingAcrossParkedsEdge(t *testing.T) {
 	}
 }
 
+// In the List view a card moves among the cards of its own group, those on
+// both sides of a group inside it as one, and waits over the cards of a
+// group inside its group, where a drop sends it back. Unparked into a
+// group inside a folded one, a session's selection goes to the folded
+// group's header.
+func TestDraggingACardStaysInItsInnermostGroup(t *testing.T) {
+	rows, head := treeRows()
+	for i := range rows {
+		rows[i].Order = i
+	}
+	m, b := ctlAt(t, rows, 34, 80)
+	m = send(m, keyMsg("esc"))
+	m = send(m, keyMsg("v"))
+	m = send(m, FrameMsg{Frame: ipc.Frame{T: ipc.FrameSnapshot, Sessions: rows, Header: head}})
+	y := func(name string) int { return lineOf(t, m, name) }
+	// fork-docs, after Acme, to the top of Clients.
+	m = dragAlong(m, y("fork-docs"), y("scratch-notes"))
+	if want := []string{`reorder s4 before "s2"`}; !slices.Equal(b.calls, want) {
+		t.Errorf("calls = %v, want %v", b.calls, want)
+	}
+	want := []string{"web-fix", "▾ Clients", "fork-docs", "scratch-notes", "▾ Acme", "irie-theme", "▾ Home", "▾ Garden", "web-copy", "irie-tests"}
+	if got := outline(m); !slices.Equal(got, want) {
+		t.Errorf("outline %q, want %q", got, want)
+	}
+	// Over Acme's card scratch-notes waits in Clients, and dropped there
+	// goes back.
+	b.calls = nil
+	m = send(m, tea.MouseClickMsg{X: 5, Y: y("scratch-notes"), Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 5, Y: y("fork-docs"), Button: tea.MouseLeft})
+	if got := order(m); !slices.Equal(got, []string{"s1", "s2", "s4", "s3", "s5", "s6"}) {
+		t.Fatalf("while dragging: %v", got)
+	}
+	m = send(m, tea.MouseMotionMsg{X: 5, Y: y("irie-theme"), Button: tea.MouseLeft})
+	if got := order(m); !slices.Equal(got, []string{"s1", "s2", "s4", "s3", "s5", "s6"}) {
+		t.Errorf("over Acme the card moved: %v", got)
+	}
+	m = send(m, tea.MouseReleaseMsg{X: 5, Y: y("irie-theme"), Button: tea.MouseLeft})
+	if got := outline(m); !slices.Equal(got, want) || len(b.calls) != 0 {
+		t.Errorf("a drop on Acme: outline %q, calls %v", got, b.calls)
+	}
+	if !strings.Contains(m.status, "only among the others of its group") || selectedName(m) != "scratch-notes" {
+		t.Errorf("status %q, selection %s", m.status, selectedName(m))
+	}
+	// irie-theme unparked while Clients is folded.
+	rows[2].Parked = true
+	m = send(m, FrameMsg{Frame: ipc.Frame{T: ipc.FrameSnapshot, Sessions: rows, Header: head}})
+	m = send(m, keyMsg("Z"))
+	m.fold(userKey("g1"))
+	m = selectNamed(t, m, "irie-theme")
+	m = send(m, keyMsg("z"))
+	if last := b.calls[len(b.calls)-1]; last != "park s3 false" || selectedName(m) != "Clients" {
+		t.Errorf("unparked: call %q, selection %s", last, selectedName(m))
+	}
+}
+
+// A row held on the list's top line, or above it, scrolls the list up an
+// entry at a time and comes along, to the top of its group; one held on
+// the bottom line scrolls it down, to the end. The test's runtime waits out
+// each step, so a hold here lasts until the list can go no further.
+func TestDraggingOnTheListsEdgeScrollsIt(t *testing.T) {
+	m, b := ctlAt(t, sessions(12), 34, 12) // one-line rows, more than fit
+	m = send(m, keyMsg("esc"))
+	m = send(m, keyMsg("end"))
+	top, bottom := m.listTop(), m.listTop()+m.listHeight()-1
+	if m.offset == 0 || lineOf(t, m, "task-011") != bottom {
+		t.Fatalf("the list did not scroll to its end: offset %d", m.offset)
+	}
+	// Up from the last row, through the middle, onto the top line.
+	m = send(m, tea.MouseClickMsg{X: 5, Y: bottom, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 5, Y: bottom - 1, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 5, Y: top, Button: tea.MouseLeft})
+	if m.offset != 0 {
+		t.Errorf("held on the top line, the list stopped at offset %d", m.offset)
+	}
+	if got := order(m); got[0] != "s000000000011" {
+		t.Errorf("the held row did not come along to the top: %v", got)
+	}
+	m = send(m, tea.MouseReleaseMsg{X: 5, Y: top, Button: tea.MouseLeft})
+	if want := []string{`reorder s000000000011 before "s000000000000"`}; !slices.Equal(b.calls, want) {
+		t.Errorf("calls = %v, want %v", b.calls, want)
+	}
+
+	// Down from the first row onto the command bar, below the list.
+	first := lineOf(t, m, "task-011")
+	m = send(m, tea.MouseClickMsg{X: 5, Y: first, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 5, Y: first + 1, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 5, Y: m.barTop(), Button: tea.MouseLeft})
+	if want := m.maxOffset(m.items()); m.offset != want {
+		t.Errorf("held below the list, it stopped at offset %d, not %d", m.offset, want)
+	}
+	if got := order(m); got[len(got)-1] != "s000000000011" {
+		t.Errorf("the held row did not come along to the end: %v", got)
+	}
+	m = send(m, tea.MouseReleaseMsg{X: 5, Y: m.barTop(), Button: tea.MouseLeft})
+	if last := b.calls[len(b.calls)-1]; last != `reorder s000000000011 before ""` {
+		t.Errorf("drop at the end: %q", last)
+	}
+}
+
+// Once the list has eight lines, its edge is two lines deep: the line next
+// to the edge scrolls it too, at half the pace of the edge's own line and
+// the rows past it.
+func TestTheListsEdgeIsTwoLinesDeep(t *testing.T) {
+	m, b := ctlAt(t, sessions(30), 34, 30) // cards
+	m = send(m, keyMsg("esc"))
+	top, h := m.listTop(), m.listHeight()
+	if h < 8 || m.compact() {
+		t.Fatalf("a list of %d lines, compact %v", h, m.compact())
+	}
+	for _, c := range []struct {
+		y, dir int
+		every  time.Duration
+	}{
+		{top - 1, -1, dragScrollFast}, {top, -1, dragScrollFast}, {top + 1, -1, dragScrollSlow}, {top + 2, 0, 0},
+		{top + h - 3, 0, 0}, {top + h - 2, 1, dragScrollSlow}, {top + h - 1, 1, dragScrollFast}, {top + h, 1, dragScrollFast},
+	} {
+		if dir, every := m.edge(c.y); dir != c.dir || every != c.every {
+			t.Errorf("row %d (list %d to %d): %d every %v, want %d every %v", c.y, top, top+h-1, dir, every, c.dir, c.every)
+		}
+	}
+	short, _ := ctlAt(t, sessions(12), 34, 12)
+	if dir, _ := short.edge(short.listTop() + 1); short.listHeight() >= 8 || dir != 0 {
+		t.Errorf("a list of %d lines scrolls from its second line: %d", short.listHeight(), dir)
+	}
+	// Held on the line next to the top edge, a card goes up past the three
+	// cards scrolled out of sight, to the top of its group.
+	m.scroll(3)
+	from := lineOf(t, m, "task-004")
+	m = send(m, tea.MouseClickMsg{X: 5, Y: from, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 5, Y: from - 1, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 5, Y: top + 1, Button: tea.MouseLeft})
+	if m.offset != 0 || order(m)[0] != "s000000000004" {
+		t.Errorf("held next to the edge: offset %d, order %v", m.offset, order(m)[:4])
+	}
+	m = send(m, tea.MouseReleaseMsg{X: 5, Y: top + 1, Button: tea.MouseLeft})
+	if want := []string{`reorder s000000000004 before "s000000000000"`}; !slices.Equal(b.calls, want) {
+		t.Errorf("calls = %v, want %v", b.calls, want)
+	}
+}
+
+// A press on the list's edge that never leaves its row scrolls nothing, and
+// a scroll still on its way when the drag is let go of moves nothing.
+func TestAnEdgeWaitsForTheDragToMove(t *testing.T) {
+	m, b := ctlAt(t, sessions(12), 34, 12)
+	m = send(m, keyMsg("esc"))
+	m = send(m, keyMsg("end"))
+	top, at := m.listTop(), m.offset
+	m = send(m, tea.MouseClickMsg{X: 5, Y: top, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 9, Y: top, Button: tea.MouseLeft})
+	if m.offset != at {
+		t.Errorf("a press on the top line that stayed on it scrolled the list to %d", m.offset)
+	}
+	m = send(m, tea.MouseReleaseMsg{X: 9, Y: top, Button: tea.MouseLeft})
+	// A scroll that comes after the drag ends moves nothing.
+	d := &drag{id: "s000000000000", row: top, left: true}
+	m.drag = d
+	m = send(m, tea.MouseReleaseMsg{X: 5, Y: top + 2, Button: tea.MouseLeft})
+	m = send(m, dragScrollMsg{d})
+	if m.offset != at || len(b.calls) != 0 {
+		t.Errorf("a late scroll moved the list to %d, calls %v", m.offset, b.calls)
+	}
+}
+
 func TestWithoutControlsTheKeysSaySo(t *testing.T) {
 	m, _ := newModel(t, 34, 24, 2)
 	m = send(m, keyMsg("f"))
@@ -421,9 +604,10 @@ func TestAFrozenFlagSitsBesideTheGlyph(t *testing.T) {
 
 // z parks the selected session at once, out of sight in Parked, which starts
 // folded, and the selection goes to Parked's header; z again unparks it,
-// back to its place. Z opens Parked, and with it open the selection goes
-// with a session parked; Z folds it again, taking a selection inside it to
-// its header. :park and :unpark do the same as z.
+// last among the rest, just above Parked. Z opens Parked, and with it open
+// the selection goes with a session parked, which goes last in Parked; Z
+// folds it again, taking a selection inside it to its header. :park and
+// :unpark do the same as z.
 func TestZParksAndUnparks(t *testing.T) {
 	m, b := ctlAt(t, sessions(4), 34, 60)
 	m = send(m, keyMsg("esc"))
@@ -457,7 +641,7 @@ func TestZParksAndUnparks(t *testing.T) {
 	m = send(m, keyMsg("Z"))
 	m = selectNamed(t, m, "task-001")
 	m = send(m, keyMsg("z"))
-	if got := outline(m); !slices.Equal(got, []string{"▾ Not in a repo", "task-000", "task-001", "task-002", "task-003"}) {
+	if got := outline(m); !slices.Equal(got, []string{"▾ Not in a repo", "task-000", "task-002", "task-003", "task-001"}) {
 		t.Errorf("unparked, the outline is %q", got)
 	}
 	if last := b.calls[len(b.calls)-1]; last != "park s000000000001 false" || selectedName(m) != "task-001" {
@@ -478,6 +662,9 @@ func TestZParksAndUnparks(t *testing.T) {
 	}
 	// The commands.
 	m = send(m, keyMsg("Z"))
+	if got, want := outline(m), []string{"▾ Not in a repo", "task-002", "task-001", "▾ Parked", "task-003", "task-000"}; !slices.Equal(got, want) {
+		t.Errorf("the last parked goes last: outline %q, want %q", got, want)
+	}
 	m = selectNamed(t, m, "task-002")
 	m = typeText(send(m, keyMsg("tab")), ":park")
 	m = send(m, keyMsg("enter"))
@@ -501,16 +688,35 @@ func TestZParksAndUnparks(t *testing.T) {
 	}
 }
 
-// Promoting a parked session unparks it, at once, as the core does.
-func TestPromotingAParkedSessionUnparksIt(t *testing.T) {
+// Boosting a parked session leaves it in Parked, as the core does.
+func TestBoostingAParkedSessionLeavesItParked(t *testing.T) {
 	rows := sessions(3)
 	rows[2].Parked = true
 	m, _ := ctlAt(t, rows, 34, 60)
 	m = send(m, keyMsg("esc"))
 	m = send(m, keyMsg("Z"))
 	m = selectNamed(t, m, "task-002")
+	before := outline(m)
 	m = send(m, keyMsg("!"))
-	if got := outline(m); !slices.Equal(got, []string{"▾ Not in a repo", "task-002", "task-000", "task-001"}) {
-		t.Errorf("outline %q", got)
+	if got := outline(m); !slices.Equal(got, before) || !m.sessions[2].Parked || m.sessions[2].Priority != 1 {
+		t.Errorf("outline %q, want %q; parked %v, priority %d", got, before, m.sessions[2].Parked, m.sessions[2].Priority)
+	}
+}
+
+// A session that goes last goes after the others of its machine, as the
+// core puts it: another machine's rows come after this one's.
+func TestLastOfHostIsAfterItsMachinesSessions(t *testing.T) {
+	rows := []ipc.Session{{ID: "s1"}, {ID: "s2"}, {ID: "asahi/s3", Host: "asahi"}, {ID: "asahi/s4", Host: "asahi"}}
+	for _, c := range []struct {
+		host   string
+		at, to int
+	}{
+		{"", 0, 2},      // this machine's: after s2, before asahi's
+		{"asahi", 2, 4}, // asahi's: after asahi/s4
+		{"pi", 4, 4},    // the only one of its machine: where it was
+	} {
+		if got := lastOfHost(rows, c.host, c.at); got != c.to {
+			t.Errorf("lastOfHost(%q, %d) = %d, want %d", c.host, c.at, got, c.to)
+		}
 	}
 }

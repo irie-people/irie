@@ -3,6 +3,7 @@ package proc
 import (
 	"encoding/binary"
 	"errors"
+	"github.com/irie-people/irie/internal/brand"
 	"os"
 	"os/exec"
 	"runtime"
@@ -78,7 +79,14 @@ func TestArgsReadsAChildsArgumentsAndEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	// Start returns once the child's exec is past its point of no return,
+	// and Linux sets out the new program's arguments a moment later: until
+	// then /proc/<pid>/cmdline reads empty, as it did on a busy runner.
 	argv, env, err := Args(cmd.Process.Pid)
+	for deadline := time.Now().Add(5 * time.Second); err == nil && len(argv) == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		argv, env, err = Args(cmd.Process.Pid)
+	}
 	if errors.Is(err, errors.ErrUnsupported) {
 		t.Skip("no process arguments on", runtime.GOOS)
 	}
@@ -178,6 +186,30 @@ func TestReadSeesAStoppedChildInItsOwnGroup(t *testing.T) {
 	}
 }
 
+// InBackground follows this process into macOS's background state and out
+// again; where there is none, it is false.
+func TestInBackgroundSeesThisProcessesState(t *testing.T) {
+	if !CanBackground {
+		if InBackground() {
+			t.Error("InBackground is true where there is no background state")
+		}
+		return
+	}
+	if InBackground() {
+		t.Skip("the test already runs in the background state, as a held-back session's do")
+	}
+	if err := SetBackground(os.Getpid(), true); err != nil {
+		t.Fatal(err)
+	}
+	in := InBackground()
+	if err := SetBackground(os.Getpid(), false); err != nil {
+		t.Fatal(err)
+	}
+	if !in || InBackground() {
+		t.Errorf("in the background state: %v; after it: %v", in, InBackground())
+	}
+}
+
 func TestSetBackgroundTakesAProcessInAndOut(t *testing.T) {
 	if !CanBackground {
 		if err := SetBackground(os.Getpid(), true); err == nil {
@@ -208,7 +240,7 @@ func TestSetBackgroundTakesAProcessInAndOut(t *testing.T) {
 	// background and puts this child back there each second, so nothing
 	// here could show a difference.
 	if self, _ := exec.Command("ps", "-o", "pri=", "-p", strconv.Itoa(os.Getpid())).Output(); strings.TrimSpace(string(self)) == "4" {
-		t.Skip("the test runs in the background, as a session's processes do while another is promoted or Gabriel holds it back")
+		t.Skip("the test runs in the background, as a session's processes do while another is promoted or " + brand.Gabriel + " holds it back")
 	}
 	// Out of the background first: while a session is promoted, the others'
 	// processes, a test one of them runs too, start their children there.

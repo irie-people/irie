@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // Edit is one change to the config file: Key takes Value, or with a nil
@@ -59,10 +61,65 @@ func Apply(data []byte, edits []Edit) ([]byte, error) {
 		}
 	}
 	got := map[string]any{}
-	if _, err := toml.Decode(string(out), &got); err != nil || !reflect.DeepEqual(got, want) {
-		return nil, errors.New("the file is laid out in a way Irie does not edit in place; make the change by hand")
+	// Tables left empty don't count: a table removed whole, such as the
+	// last mail account, leaves none of the tables it was under.
+	if _, err := toml.Decode(string(out), &got); err != nil || !reflect.DeepEqual(pruned(got), pruned(want)) {
+		return nil, errors.New("the file is laid out in a way " + brand.Name + " does not edit in place; make the change by hand")
 	}
 	return out, nil
+}
+
+// pruned is m without its empty tables, at any depth.
+func pruned(m map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		if t, ok := v.(map[string]any); ok {
+			if t = pruned(t); len(t) == 0 {
+				continue
+			}
+			v = t
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// CheckKey says whether key names a setting, such as spawn.close_delay or
+// profiles.helper.folder.
+func CheckKey(key string) error {
+	path, err := splitKey(key)
+	if err == nil {
+		_, err = keyType(path)
+	}
+	return err
+}
+
+// ParseText reads a value for key as typed on a command line: a string or
+// a duration as it is, such as ~/Helper or 30s, and anything else as JSON,
+// such as true, 3 or ["a", "b"].
+func ParseText(key, text string) (any, error) {
+	path, err := splitKey(key)
+	if err != nil {
+		return nil, err
+	}
+	t, err := keyType(path)
+	if err != nil {
+		return nil, err
+	}
+	if t.Kind() == reflect.String || t == reflect.TypeFor[time.Duration]() {
+		if text == "" {
+			return nil, fmt.Errorf("%s needs a value; unset puts it back to its default", key)
+		}
+		raw, err := json.Marshal(text)
+		if err != nil {
+			return nil, err
+		}
+		return ParseValue(key, raw)
+	}
+	if strings.TrimSpace(text) == "" || strings.TrimSpace(text) == "null" {
+		return nil, fmt.Errorf("%s needs a value; unset puts it back to its default", key)
+	}
+	return ParseValue(key, []byte(text))
 }
 
 // ParseValue reads a value for key from JSON, as the type the key takes; a
@@ -251,7 +308,7 @@ func plain(v any) (any, error) {
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("a %T is not a value Irie writes", v)
+	return nil, fmt.Errorf("a %T is not a value "+brand.Name+" writes", v)
 }
 
 // literal writes a plain value as TOML.
@@ -293,7 +350,7 @@ func literal(v any) (string, error) {
 		}
 		return "{ " + strings.Join(parts, ", ") + " }", nil
 	}
-	return "", fmt.Errorf("a %T is not a value Irie writes", v)
+	return "", fmt.Errorf("a %T is not a value "+brand.Name+" writes", v)
 }
 
 // quote writes s as a TOML basic string.
@@ -454,6 +511,21 @@ func unset(data []byte, key []string) ([]byte, error) {
 			return nil
 		})
 	}
+	// A table goes whole: its header, its pairs and the tables under it,
+	// such as a mail account's [mail.accounts.NAME].
+	for i, e := range entries {
+		if !e.header || e.array || !slices.Equal(e.key, key) {
+			continue
+		}
+		end := e.end
+		for _, f := range entries[i+1:] {
+			if f.header && (len(f.key) <= len(key) || !slices.Equal(f.key[:len(key)], key)) {
+				break
+			}
+			end = f.end
+		}
+		return splice(data, e.start, end, ""), nil
+	}
 	return data, nil
 }
 
@@ -589,7 +661,7 @@ func parseKey(data []byte, i int) ([]string, int, error) {
 			}
 			k, err := strconv.Unquote(string(data[i:end]))
 			if err != nil {
-				return nil, i, errAt(data, i, "a quoted key Irie cannot read")
+				return nil, i, errAt(data, i, "a quoted key "+brand.Name+" cannot read")
 			}
 			key, i = append(key, k), end
 		case '\'':

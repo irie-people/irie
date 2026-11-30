@@ -2,18 +2,18 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Pause, Promote, Park and drag to reorder (DESIGN §4.1, §4.3). Pause
+// Pause, Boost, Park and drag to reorder (DESIGN §4.1, §4.3). Pause
 // freezes a session's whole process tree at once, its helpers and everything
-// they started, and Resume continues it. Promote puts a session at the top of
-// the list and gives its process tree the machine first: the other sessions
-// run in macOS's background state. Park puts a session in the Parked group at
-// the end of the list, folded until opened, so it goes out of sight and out
-// of the To verify count; Unpark brings it back to its place. Parked or
-// unparked from the card under the pointer, the card stays put until the
-// pointer leaves it, so a second click on the same spot takes it back; a
-// notice offers Undo too. The core keeps the one order both sidebars draw,
-// and a card dragged elsewhere in its group goes where it is dropped;
-// dropped across the Parked group's edge, it is parked or unparked there.
+// they started, and Resume continues it. Boost gives a session's process
+// tree the machine first, the other sessions in macOS's background state,
+// and moves no card: the order is the user's. Park puts a session last in the Parked
+// group at the end of the list, folded until opened, so it goes out of sight
+// and out of the To verify count; Unpark puts it last among the rest, just
+// above Parked. Either moves the card at once, and a notice offers Undo,
+// which puts it back where it was. The core keeps the one order both
+// sidebars draw, and a card dragged elsewhere in its group goes where it is
+// dropped; dropped across the Parked group's edge, it is parked or unparked
+// there.
 // Move Up and Move Down move one without a drag. Each change shows at once,
 // and the core's frames confirm it.
 
@@ -37,13 +37,9 @@ struct ReorderArgs: Encodable {
 
 struct ParkArgs: Encodable {
     var session: String
-}
-
-/// Where a dragged card would land: just above or just below the card under
-/// the pointer.
-struct DropMark: Equatable {
-    var target: String
-    var below: Bool
+    /// Where a drag across Parked's edge dropped it: just before this
+    /// session, or last when nil.
+    var before: String?
 }
 
 extension Session {
@@ -52,6 +48,9 @@ extension Session {
     var isParked: Bool { parked ?? false }
     /// Whether it runs, so that it can pause.
     var canFreeze: Bool { state != "exited" && state != "failed" }
+    /// The paired machine it runs on, when that is another one (DESIGN
+    /// §2.8); nil for one of this Mac's own.
+    var peerName: String? { host.flatMap { $0.isEmpty ? nil : $0 } }
 }
 
 extension Store {
@@ -80,91 +79,84 @@ extension Store {
         }
     }
 
-    /// Promotes a session to the top, which unparks it, or puts it back
-    /// among the rest, where it stays. It shows at once.
+    /// Boosts a session, or puts it back among the rest. Neither moves its
+    /// card, in a group of yours or not. It shows at once.
     func setPromoted(_ s: Session, _ on: Bool) {
-        if on { lingering[s.id] = nil }
         preview { rows in
             guard let i = rows.firstIndex(where: { $0.id == s.id }) else { return }
             rows[i].priority = on ? 1 : 0
-            if on {
-                rows[i].order = (rows.compactMap(\.order).min() ?? 0) - 1
-                rows[i].parked = false
-            }
         }
         Task {
             do {
                 _ = try await client.call("priority", PriorityArgs(session: s.id, level: on ? 1 : 0), as: Empty.self)
                 if on {
-                    say("Promoted \(s.name): it has the CPU and disk first.", error: false)
+                    say("Boosted \(s.name): it has the CPU and disk first.", error: false)
                 }
             } catch {
                 preview { rows in
                     if let i = rows.firstIndex(where: { $0.id == s.id }) {
                         rows[i].priority = s.priority
-                        rows[i].parked = s.parked
                     }
                 }
-                say("Couldn’t promote \(s.name): \(error.localizedDescription)", error: true)
+                say("Couldn’t boost \(s.name): \(error.localizedDescription)", error: true)
             }
         }
     }
 
-    /// Parks a session, which puts its card in the Parked group at the end
-    /// of the list, or unparks it back to its place. It shows at once, and
-    /// a notice says where it went, since a folded Parked hides it, with
-    /// Undo. From the card under the pointer (fromPointer), the card stays
-    /// where it is, drawn parked or not, until the pointer leaves it: what
-    /// slid under the pointer, such as Parked's header, which folds, or the
-    /// next card's Park, would take the click meant to take it back.
-    func setParked(_ s: Session, _ on: Bool, fromPointer: Bool = false) {
+    /// Parks a session, which puts its card last in the Parked group at the
+    /// end of the list, or unparks it, last among the rest, just above
+    /// Parked, as the core does (DESIGN §4.1). The card moves at once, and a
+    /// notice says where it went, since a folded Parked hides it, with Undo,
+    /// which puts it back where it was.
+    func setParked(_ s: Session, _ on: Bool) {
         guard canPark, s.isParked != on else { return }
-        if fromPointer, hovered == s.id {
-            if let drawn = lingering[s.id] {
-                // Back the way it is drawn.
-                if drawn == on { lingering[s.id] = nil }
-            } else {
-                lingering[s.id] = s.isParked
-            }
-        } else {
-            lingering[s.id] = nil
-        }
-        preview { rows in
-            if let i = rows.firstIndex(where: { $0.id == s.id }) { rows[i].parked = on }
-        }
-        Task {
-            do {
-                _ = try await client.call(on ? "park" : "unpark", ParkArgs(session: s.id), as: Empty.self)
-                say(on ? "Parked \(s.name), out of the way at the end of the list." : "Unparked \(s.name), back in its place.",
-                    error: false, seconds: 6, undo: true)
-            } catch {
-                lingering[s.id] = nil
-                preview { rows in
-                    if let i = rows.firstIndex(where: { $0.id == s.id }) { rows[i].parked = s.parked }
-                }
-                say("Couldn’t \(on ? "park" : "unpark") \(s.name): \(error.localizedDescription)", error: true)
-            }
-        }
-    }
-
-    /// The pointer came onto a card or left it. A card that lingers there
-    /// takes its place once the pointer leaves it.
-    func hover(_ id: String, _ inside: Bool) {
-        if inside {
-            hovered = id
-            return
-        }
-        if hovered == id { hovered = nil }
-        settle(id)
-    }
-
-    /// Puts a lingering card, or with none named every one, where it now
-    /// belongs.
-    func settle(_ id: String? = nil) {
-        guard id.map({ lingering[$0] != nil }) ?? !lingering.isEmpty else { return }
+        let was = sessions
         withAnimation(.easeOut(duration: 0.2)) {
-            if let id { lingering[id] = nil } else { lingering = [:] }
+            preview { rows in Self.putLast(&rows, s.id, parked: on) }
         }
+        Task { await park(s, on, was: was) }
+    }
+
+    /// Asks the core to park or unpark s, last in the group it joins or just
+    /// before the session a drag dropped it on, and says where it went.
+    /// Should the core refuse, the cards go back as they were.
+    func park(_ s: Session, _ on: Bool, before: String? = nil, was: [Session]) async {
+        do {
+            _ = try await client.call(on ? "park" : "unpark", ParkArgs(session: s.id, before: before), as: Empty.self)
+            let place = before != nil ? "where you dropped it" : on ? "out of the way at the end of the list" : "last in the list"
+            say("\(on ? "Parked" : "Unparked") \(s.name), \(place).", error: false, seconds: 6, undo: true)
+        } catch {
+            preview { rows in
+                for i in rows.indices {
+                    guard let old = was.first(where: { $0.id == rows[i].id }) else { continue }
+                    rows[i].order = old.order
+                    if rows[i].id == s.id { rows[i].parked = s.parked }
+                }
+            }
+            say("Couldn’t \(on ? "park" : "unpark") \(s.name): \(error.localizedDescription)", error: true)
+        }
+    }
+
+    /// Puts session id last among its machine's sessions in rows, which are
+    /// in the list's order, parked (on) or not, as the core's park and
+    /// unpark do: a peer's sessions, whose ids name the peer, come after
+    /// this Mac's. It numbers the rows' places again.
+    static func putLast(_ rows: inout [Session], _ id: String, parked on: Bool) {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        var s = rows.remove(at: i)
+        s.parked = on
+        // Parking a pinned card unpins it, as the core does.
+        if on { s.pinned = false }
+        let peer = Self.peer(of: id)
+        let at = rows.lastIndex(where: { Self.peer(of: $0.id) == peer }).map { $0 + 1 } ?? i
+        rows.insert(s, at: at)
+        for j in rows.indices { rows[j].order = j }
+    }
+
+    /// The peer a session runs on, which its id names, as "asahi/s123…";
+    /// nil for one of this Mac's own.
+    static func peer(of id: String) -> Substring? {
+        id.firstIndex(of: "/").map { id[..<$0] }
     }
 
     /// Parks or unparks the selected card: the sidebar's z key.
@@ -183,32 +175,22 @@ extension Store {
         drawnGroups.first { g in g.sessions.contains { $0.id == id } }
     }
 
-    /// Whether the held card can land on target: another card of its group,
-    /// or one across the Parked group's edge. There it is parked, or comes
-    /// back into its own group unparked, so in the Repo view only among its
-    /// repo's cards.
-    func canDrop(onto target: Session) -> Bool {
-        guard let id = dragging, id != target.id, var held = sessions.first(where: { $0.id == id }) else { return false }
-        guard held.isParked == drawnParked(target) || canPark else { return false }
-        held.parked = drawnParked(target)
-        return groupID(of: held) == groupID(of: target)
-    }
-
-    /// Where the held card lands on target: in target's place, so below it
-    /// when it comes from above and above it when it comes from below.
-    func mark(onto target: Session) -> DropMark? {
-        guard canDrop(onto: target), let id = dragging,
-              let from = sessions.firstIndex(where: { $0.id == id }),
-              let to = sessions.firstIndex(where: { $0.id == target.id }) else { return nil }
-        return DropMark(target: target.id, below: from < to)
-    }
-
-    /// Puts session id in target's place, at once, and tells the core.
-    /// Across the Parked group's edge it is parked or unparked as well.
+    /// Puts session id in target's place, at once, and tells the core: Move
+    /// Up and Move Down, and the Move keys (Tabs.swift). Across the Parked
+    /// group's edge it is parked or unparked there, as one park that says
+    /// where it went, so the core moves it once and one undo takes it back;
+    /// among the cards of another group of yours, or of none, it joins that
+    /// group or leaves its own there (Groups.swift). A drag lands by
+    /// Drops.swift instead.
     func reorder(_ id: String, onto target: Session) {
         guard let from = sessions.firstIndex(where: { $0.id == id }),
               let to = sessions.firstIndex(where: { $0.id == target.id }), from != to else { return }
-        setParked(sessions[from], drawnParked(target))
+        let s = sessions[from], was = sessions
+        // Across Pinned's edge, a pin or unpin there, which unparks; else
+        // across Parked's, a park or unpark, which unpins.
+        let pins = canPin && s.isPinned != target.isPinned && (target.isPinned || s.isParked == target.isParked)
+        let crosses = !pins && canPark && s.isParked != target.isParked
+        let regroups = !pins && !crosses && dropRegroups(s, onto: target)
         var ids = sessions.map(\.id)
         let moving = ids.remove(at: from)
         guard let t = ids.firstIndex(of: target.id) else { return }
@@ -216,9 +198,31 @@ extension Store {
         ids.insert(moving, at: at)
         let before = at + 1 < ids.count ? ids[at + 1] : nil
         preview { rows in
-            for i in rows.indices { rows[i].order = ids.firstIndex(of: rows[i].id) }
+            for i in rows.indices {
+                rows[i].order = ids.firstIndex(of: rows[i].id)
+                if crosses, rows[i].id == id {
+                    rows[i].parked = target.isParked
+                    if target.isParked { rows[i].pinned = false }
+                }
+                if pins, rows[i].id == id {
+                    rows[i].pinned = target.isPinned
+                    if target.isPinned { rows[i].parked = false }
+                }
+            }
+        }
+        if regroups {
+            regroup(s, onto: target, fromAbove: from < to, was: was)
+            return
         }
         Task {
+            if pins {
+                await pin(s, target.isPinned, before: before, was: was)
+                return
+            }
+            if crosses {
+                await park(s, target.isParked, before: before, was: was)
+                return
+            }
             do {
                 _ = try await client.call("reorder", ReorderArgs(session: id, before: before), as: Empty.self)
             } catch {
@@ -253,14 +257,16 @@ struct PauseButton: View {
         Button { store.setFrozen(session, !frozen) } label: {
             Image(systemName: frozen ? "play.fill" : "pause.fill").frame(width: 16, height: 18)
         }
-        .help(frozen ? "Resume: it and everything it started carry on" : "Pause: stop it, its helpers and everything they started, at once")
+        // Once its prompt cache has run out, Resume says what waking it
+        // costs (DESIGN §6.3).
+        .help(frozen ? "Resume: it and everything it started carry on" + (session.cold.map { " · \($0.words)" } ?? "") : "Pause: stop it, its helpers and everything they started, at once")
         .disabled(!frozen && !session.canFreeze)
         .accessibilityLabel(frozen ? "Resume" : "Pause")
     }
 }
 
-/// Promote, or put back, as an icon: on a hovered card and in the details
-/// panel.
+/// Boost, or put back, as an icon: on a hovered card, and on a boosted
+/// card all the time, filled, as its one mark of it (SidebarView.swift).
 @MainActor
 struct PromoteButton: View {
     @Environment(Store.self) private var store
@@ -275,8 +281,8 @@ struct PromoteButton: View {
             Image(systemName: on ? "arrow.up.circle.fill" : "arrow.up.circle").frame(width: 16, height: 18)
         }
         .foregroundStyle(ink ? Theme.ink : on ? Theme.accentInk : Theme.muted)
-        .help(on ? "Promoted: click to put it back among the rest" : "Promote: put it first, with the CPU and disk first")
-        .accessibilityLabel(on ? "Stop promoting" : "Promote")
+        .help(on ? "Boosted: it has the CPU and disk first; click to put it back among the rest" : "Boost: give it the CPU and disk first, where it is")
+        .accessibilityLabel(on ? "Stop boosting" : "Boost")
     }
 }
 
@@ -290,16 +296,44 @@ struct ParkButton: View {
 
     var body: some View {
         let on = session.isParked
-        Button { store.setParked(session, !on, fromPointer: onCard) } label: {
+        Button { store.setParked(session, !on) } label: {
             Image(systemName: on ? "parkingsign.circle.fill" : "parkingsign.circle")
                 .frame(width: onCard ? 16 : nil, height: onCard ? 18 : nil)
         }
-        .help(on ? "Unpark: put it back in its place in the list" : "Park: put it out of the way, in Parked at the end of the list")
+        .help(on ? "Unpark: put it back, last in the list" : "Park: put it out of the way, last in Parked at the end of the list")
         .accessibilityLabel(on ? "Unpark" : "Park")
     }
 }
 
-/// The right-click menu's items for these.
+/// Roots' icon button (components §3.6): an icon in muted that turns ink on
+/// a hover fill, with no bezel, so a panel's own actions stay quieter than
+/// what the panel says.
+struct IconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        IconButtonLook(configuration: configuration)
+    }
+}
+
+private struct IconButtonLook: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    var body: some View {
+        let lit = enabled && (hovering || configuration.isPressed)
+        configuration.label
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(lit ? Theme.ink : Theme.muted)
+            .frame(minWidth: 20, minHeight: 20)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(lit ? Theme.hover : .clear))
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+    }
+}
+
+/// The right-click menu's items for these, in the hover buttons' order,
+/// one word each, then Move: in its group, or to another space.
 @MainActor
 struct ControlItems: View {
     @Environment(Store.self) private var store
@@ -311,27 +345,27 @@ struct ControlItems: View {
 
     var body: some View {
         if session.isFrozen {
-            Button("Resume") { store.setFrozen(session, false) }
+            Button(session.cold.map { "Resume · \($0.words)" } ?? "Resume") { store.setFrozen(session, false) }
         } else {
             Button("Pause") { store.setFrozen(session, true) }.disabled(!session.canFreeze)
         }
-        Button(session.isPromoted ? "Stop Promoting" : "Promote to the Top") { store.setPromoted(session, !session.isPromoted) }
+        Button(session.isPromoted ? "Stop Boosting" : "Boost") { store.setPromoted(session, !session.isPromoted) }
         if store.canPark {
-            Button(session.isParked ? "Unpark" : "Park") { store.setParked(session, !session.isParked, fromPointer: true) }
+            Button(session.isParked ? "Unpark" : "Park") { store.setParked(session, !session.isParked) }
         }
-        Button("Move Up") { store.move(session, by: -1) }.disabled(!canUp)
-        Button("Move Down") { store.move(session, by: 1) }.disabled(!canDown)
-    }
-}
-
-/// A promoted card's badge, after its name.
-struct PromotedBadge: View {
-    var body: some View {
-        Image(systemName: "arrow.up.circle.fill")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(Theme.accentInk)
-            .help("Promoted: it has the CPU and disk first")
-            .accessibilityHidden(true)
+        if store.canPin, session.peerName == nil {
+            Button(session.isPinned ? "Unpin" : "Pin") { store.setPinned(session, !session.isPinned) }
+        }
+        Menu("Move") {
+            Button("Up") { store.move(session, by: -1) }.disabled(!canUp)
+            Button("Down") { store.move(session, by: 1) }.disabled(!canDown)
+            Button("To Top of Group") { store.moveToEdge(session, top: true) }.disabled(!canUp)
+            Button("To Bottom of Group") { store.moveToEdge(session, top: false) }.disabled(!canDown)
+            if SpaceItems.shown(store, [session]) {
+                Divider()
+                SpaceItems(list: [session])
+            }
+        }
     }
 }
 
@@ -379,7 +413,7 @@ struct TrodPrint: View {
     }
 }
 
-/// What the details panel says about a frozen, promoted or parked session,
+/// What the details panel says about a frozen, boosted or parked session,
 /// in short lines with the whole story on hover: plainly what Irie does, and
 /// that memory is not something it can set aside.
 struct ControlLines: View {
@@ -388,20 +422,20 @@ struct ControlLines: View {
     var body: some View {
         if session.isParked {
             lineText("Parked: out of the way, still running",
-                     more: "It waits in Parked at the end of the list and keeps running, and it still turns red when it needs you. Unpark puts it back in its place.")
+                     more: "It waits in Parked at the end of the list and keeps running, and it still turns red when it needs you. Unpark puts it back, last in the list.")
         }
         if session.isFrozen {
             if session.freezing == true {
                 lineText("Freezing at its next tool call",
-                         more: "Everything it started has stopped. The agent itself started before Irie could pause it whole, so it stops at its next tool call.")
+                         more: "Everything it started has stopped. The agent itself started before \(Brand.name) could pause it whole, so it stops at its next tool call.")
             } else {
                 lineText("Paused" + (session.frozen.map { " since " + $0.formatted(date: .omitted, time: .shortened) } ?? ""),
                          more: "It, its helpers and everything they started are stopped. Resume carries them on.")
             }
         }
         if session.isPromoted {
-            let more = "Promoted: it gets the CPU and disk first, and the other sessions run in the background. macOS gives no way to set memory aside for one process; the background ones are the first it slows."
-            lineText("Promoted: CPU and disk first", more: more)
+            let more = "Boosted: it gets the CPU and disk first, and the other sessions’ tools run in the background, their agents still at full speed. macOS gives no way to set memory aside for one process; the background ones are the first it slows."
+            lineText("Boosted: CPU and disk first", more: more)
             lineText("macOS can’t set memory aside", more: more, color: Theme.muted)
         }
     }
@@ -417,55 +451,22 @@ struct ControlLines: View {
     }
 }
 
-/// Lets a card be dragged to another place in its group, or across the
-/// Parked group's edge, with a line where it would land.
+/// Lets this Mac's card be dragged, with every card picked with it, to
+/// another place in the list (Drops.swift). It fades while it is held.
 @MainActor
 struct Reorderable: ViewModifier {
     @Environment(Store.self) private var store
     let session: Session
+    /// Zen's card stays put: there is no list to drop it in (Zen.swift).
+    var movable = true
 
     func body(content: Content) -> some View {
-        content
-            .onDrag {
-                store.settle()
-                store.dragging = session.id
-                return NSItemProvider(object: session.id as NSString)
-            }
-            .onDrop(of: [.text], delegate: CardDrop(store: store, target: session))
-            .overlay(alignment: store.dropMark?.below == true ? .bottom : .top) {
-                if store.dropMark?.target == session.id {
-                    Capsule().fill(Theme.accent).frame(height: 3).padding(.horizontal, 6)
-                        .offset(y: store.dropMark?.below == true ? 5 : -5)
-                        .allowsHitTesting(false)
-                }
-            }
-    }
-}
-
-@MainActor
-private struct CardDrop: DropDelegate {
-    let store: Store
-    let target: Session
-
-    func validateDrop(info: DropInfo) -> Bool { store.canDrop(onto: target) }
-
-    func dropEntered(info: DropInfo) { store.dropMark = store.mark(onto: target) }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: store.canDrop(onto: target) ? .move : .forbidden)
-    }
-
-    func dropExited(info: DropInfo) {
-        if store.dropMark?.target == target.id { store.dropMark = nil }
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        defer {
-            store.dragging = nil
-            store.dropMark = nil
+        if session.peerName == nil, movable {
+            content
+                .onDrag { store.beginDrag(card: session) }
+                .opacity(store.heldCards.contains(session.id) ? 0.45 : 1)
+        } else {
+            content
         }
-        guard let id = store.dragging, store.canDrop(onto: target) else { return false }
-        store.reorder(id, onto: target)
-        return true
     }
 }

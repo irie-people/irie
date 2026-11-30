@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/host"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/testutil"
@@ -81,7 +82,7 @@ func TestALocalSpawnRunsOnIriesOwnServer(t *testing.T) {
 		}
 	}
 	// It runs under `irie runtime`, which stops its model runners with it.
-	if server == nil || server["session_name"] != "irie-agents" || server["pane_current_command"] != "irie" {
+	if server == nil || server["session_name"] != brand.Slug+"-agents" || server["pane_current_command"] != "irie" {
 		t.Fatalf("server pane = %v", server)
 	}
 	b, err := os.ReadFile(log)
@@ -93,6 +94,12 @@ func TestALocalSpawnRunsOnIriesOwnServer(t *testing.T) {
 	for k, want := range map[string]string{
 		"OLLAMA_HOST": fmt.Sprintf("127.0.0.1:%d", port), "OLLAMA_CONTEXT_LENGTH": "65536", "OLLAMA_KV_CACHE_TYPE": "q8_0",
 		"OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
+		// It keeps a model three minutes after a request, whatever keep-alive
+		// the user gave their own Ollama.
+		"OLLAMA_KEEP_ALIVE": "3m",
+		// Its runners, llama-servers, keep at most 512 MiB of earlier
+		// prompts and 8 checkpoints a slot.
+		"LLAMA_ARG_CACHE_RAM": "512", "LLAMA_ARG_CTX_CHECKPOINTS": "8",
 	} {
 		if env[k] != want {
 			t.Errorf("server %s = %q, want %q", k, env[k], want)
@@ -189,6 +196,41 @@ func TestALocalSpawnRunsOnIriesOwnServer(t *testing.T) {
 	}
 	if servers != 1 {
 		t.Errorf("%d servers after a restart, want 1", servers)
+	}
+}
+
+func TestALocalProfileSkipsAModelOnOllamasMLXEngine(t *testing.T) {
+	a := agentConfig{extra: localProfile(t)}
+	// The better suggestion runs on Ollama's MLX engine, as the nvfp4 builds
+	// Ollama pulls on Apple silicon do; the other is a GGUF build.
+	ownServerWith(t, &a, []ollamafake.Model{
+		{Name: "qwen3.5:9b", Size: 90 << 20, Tools: true, Runner: "mlx"},
+		{Name: "bonsai-2:4b", Size: 80 << 20, Tools: true},
+	})
+	c := setupWith(t, a)
+
+	var lr ipc.LocalResult
+	if err := c.call("local", ipc.LocalArgs{Start: true}, &lr); err != nil {
+		t.Fatal(err)
+	}
+	why := map[string]string{}
+	for _, m := range lr.Models {
+		why[m.Name] = m.Why
+	}
+	if !strings.Contains(why["qwen3.5:9b"], "MLX engine") || why["bonsai-2:4b"] != "" {
+		t.Errorf("models = %v", why)
+	}
+	// +local runs the GGUF one, and the MLX one is refused by name.
+	if lr.Pick != "bonsai-2:4b" {
+		t.Errorf("pick = %q, want bonsai-2:4b", lr.Pick)
+	}
+	n := c.agentPanes()
+	err := c.call("spawn", ipc.SpawnArgs{Task: "prompt", Profile: "ollama:qwen3.5:9b"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "MLX engine") {
+		t.Errorf("+ollama:qwen3.5:9b: %v", err)
+	}
+	if c.agentPanes() != n {
+		t.Error("a refused spawn made a pane")
 	}
 }
 
@@ -384,6 +426,22 @@ func TestTheStatusLineHearsTheStateAndTheHelpers(t *testing.T) {
 	if err := cl.Call(ipc.OpTheme, ipc.ThemeArgs{Theme: "plaid"}, nil); code(err) != ipc.CodeBadArgs {
 		t.Errorf("an unknown palette: %v", err)
 	}
+	// A palette of the user's own brings its dark set, which the colour is
+	// worked out in.
+	own := map[string]string{"needs": "#7FB2FF", "card": "#1F2430", "selection": "#2B3445", "muted": "#AEB6C6"}
+	if err := cl.Call(ipc.OpTheme, ipc.ThemeArgs{Theme: "harbour", Dark: own}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ui.ParseTheme(nil, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := status(); r.State == ipc.StateWorking && r.Color != ui.AgentColorIn(p, row.Hue) {
+		t.Errorf("in a palette of the user's own, colour %q, want %q", r.Color, ui.AgentColorIn(p, row.Hue))
+	}
+	if err := cl.Call(ipc.OpTheme, ipc.ThemeArgs{Theme: "harbour", Dark: map[string]string{"card": "plaid"}}, nil); code(err) != ipc.CodeBadArgs {
+		t.Errorf("a palette of the user's own with a colour that is not #RRGGBB: %v", err)
+	}
 	c.waitState(s.ID, ipc.StateDone)
 	if r := status(); r.State != ipc.StateDone || len(r.Subagents) != 0 || r.Color != "" || r.Parked {
 		t.Errorf("after the stop: %+v", r)
@@ -468,5 +526,16 @@ func TestAMoveOntoALocalProfileIsChecked(t *testing.T) {
 	}
 	if row := c.waitState(r.Session.ID, ipc.StateIdle); !row.Local || row.Model != "qwen3.5:9b" || row.Profile != "local" {
 		t.Errorf("row = %+v", row)
+	}
+}
+
+func TestFakeMemoryReadsTotalAndAvailable(t *testing.T) {
+	if m, ok := fakeMemory("64/48"); !ok || m.Total != 64<<30 || m.Available != 48<<30 {
+		t.Errorf("fakeMemory(64/48) = %+v, %v", m, ok)
+	}
+	for _, v := range []string{"", "64", "64/", "x/1", "8/16", "0/0", "-1/0", "64/-1"} {
+		if m, ok := fakeMemory(v); ok {
+			t.Errorf("fakeMemory(%q) = %+v, want no reading", v, m)
+		}
 	}
 }

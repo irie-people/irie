@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/irie-people/irie/internal/arch"
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/harness"
 	"github.com/irie-people/irie/internal/learn"
@@ -41,7 +42,7 @@ func (Harness) Levels() harness.Levels {
 //
 //	<command> <args...> --model M --effort E --permission-mode P \
 //	    --settings <dir>/claude-settings.json [--plugin-dir <skills>] \
-//	    --session-id <uuid> [--name <name>] <task>
+//	    [--mcp-config <dir>/mcp.json] --session-id <uuid> [--name <name>] <task>
 //
 // The profile's own args come right after the command. A flag whose value is
 // empty in the profile is left out. --name goes only with a name the user
@@ -56,9 +57,27 @@ func (Harness) Launch(p config.Profile, s harness.Spawn) ([]string, map[string]s
 	if s.Probe.Flags["--name"] && s.Name != "" {
 		argv = append(argv, "--name", s.Name)
 	}
-	argv = append(argv, harness.TaskArg(s.Task, s.Dir))
 	files[TaskFile] = []byte(s.Task)
+	if p.SDK {
+		return sdkArgv(s, argv, true), env, files, nil
+	}
+	argv = append(argv, harness.TaskArg(s.Task, s.Dir))
 	return argv, env, files, nil
+}
+
+// sdkArgv is how a session of a profile with sdk runs (DESIGN §3.5):
+//
+//	<irie> sdk [--first <dir>/task.md] -- <claude command line>
+//
+// Irie's own pane program runs the command line as the Agent SDK's CLI and
+// sends the task file's text as the first message. The command line takes
+// no task, since the messages go to it as JSON.
+func sdkArgv(s harness.Spawn, argv []string, first bool) []string {
+	out := []string{s.Bin, "sdk"}
+	if first {
+		out = append(out, "--first", filepath.Join(s.Dir, TaskFile))
+	}
+	return append(append(out, "--"), argv...)
 }
 
 // Resume builds, for a conversation that carries on in an Irie pane:
@@ -83,8 +102,13 @@ func (Harness) Resume(p config.Profile, s harness.Spawn) ([]string, map[string]s
 	// Claude Code takes as the resumed conversation's next. The spawn's
 	// task, which a reopen carries, is never sent again.
 	if s.Next != "" {
-		argv = append(argv, harness.TaskArg(s.Next, s.Dir))
 		files[TaskFile] = []byte(s.Next)
+	}
+	if p.SDK {
+		return sdkArgv(s, argv, s.Next != ""), env, files, nil
+	}
+	if s.Next != "" {
+		argv = append(argv, harness.TaskArg(s.Next, s.Dir))
 	}
 	return argv, env, files, nil
 }
@@ -98,7 +122,7 @@ func base(p config.Profile, s harness.Spawn) ([]string, map[string]string, map[s
 		return nil, nil, nil, errors.New("claude: no session id")
 	}
 	if s.Bin == "" {
-		return nil, nil, nil, errors.New("claude: no irie binary for the hooks")
+		return nil, nil, nil, errors.New("claude: no " + brand.Slug + " binary for the hooks")
 	}
 	p, allow := localPermissions(p)
 	taken, err := TakeArch(p, s)
@@ -119,7 +143,31 @@ func base(p config.Profile, s harness.Spawn) ([]string, map[string]string, map[s
 			}
 		}
 	}
-	x := Extra{Status: status, Teams: s.Teams, Style: Styles[s.Tutor], Doors: doors, Allow: allow}
+	deny := s.Deny
+	if p.Local != nil {
+		deny = append(slices.Clone(s.Deny), LocalDenied...)
+	}
+	x := Extra{Status: status, Teams: s.Teams, Style: Styles[s.Tutor], Doors: doors, Allow: allow, Deny: deny}
+	// A session no one watches refuses what would wait on a prompt. An
+	// older Claude Code doesn't know the key, so its file leaves it out and
+	// the session asks as before (the core warns).
+	x.NoPrompts = s.Unattended && AtLeast(s.Probe.Version, DenyPromptsVersion)
+	// An anonymous session's shell runs in Claude Code's sandbox, or the
+	// session doesn't start (sandbox.go).
+	if s.Sandbox != nil {
+		if !AtLeast(s.Probe.Version, MinVersion) {
+			return nil, nil, nil, fmt.Errorf("claude: anonymous research needs Claude Code %s or later, for its sandbox", MinVersion)
+		}
+		if err := loosened(ConfigDir(s.Home, s.Environ)); err != nil {
+			return nil, nil, nil, fmt.Errorf("claude: %v", err)
+		}
+		x.Sandbox = sandboxFor(s.Sandbox)
+	}
+	// Irie's theme, so the panel Claude Code docks beside the conversation
+	// sits in Irie's palette (theme.go).
+	if AtLeast(s.Probe.Version, ThemeVersion) {
+		x.Theme = SessionTheme(ConfigDir(s.Home, s.Environ))
+	}
 	// Tips as objects, with an id and a cooldown, need 2.1.247.
 	if AtLeast(s.Probe.Version, TipsVersion) {
 		x.Tips = s.Tips
@@ -144,12 +192,44 @@ func base(p config.Profile, s harness.Spawn) ([]string, map[string]string, map[s
 	if s.PluginDir != "" && s.Probe.Flags["--plugin-dir"] {
 		argv = append(argv, "--plugin-dir", s.PluginDir)
 	}
-	// In a tutor mode, the ask for diagrams goes after Claude Code's own
-	// instructions and its output style, taking nothing away.
-	if s.Visual && s.Tutor != "" && s.Probe.Flags["--append-system-prompt"] {
-		argv = append(argv, "--append-system-prompt", harness.VisualNote)
+	// Irie's MCP servers, such as its browser, for this session only, in a
+	// file of their own beside the user's own servers, which still load. A
+	// profile that passes --mcp-config itself keeps to its own. The flag
+	// takes several files, so a flag always follows it, never the task.
+	// An anonymous research session loads Irie's servers and no other,
+	// or doesn't start (DESIGN §4.16).
+	if s.StrictMCP {
+		switch {
+		case !s.Probe.Flags["--mcp-config"] || !s.Probe.Flags["--strict-mcp-config"]:
+			return nil, nil, nil, errors.New("claude: anonymous research needs a Claude Code whose --help lists --mcp-config and --strict-mcp-config")
+		case hasFlag(p.Args, "--mcp-config") || hasFlag(p.Args, "--strict-mcp-config"):
+			return nil, nil, nil, errors.New("claude: anonymous research can't run on a profile that passes its own --mcp-config")
+		case len(s.MCP) == 0:
+			return nil, nil, nil, errors.New("claude: anonymous research needs " + brand.Name + "'s own MCP servers")
+		}
+	}
+	var mcp []byte
+	if len(s.MCP) > 0 && s.Probe.Flags["--mcp-config"] && !hasFlag(p.Args, "--mcp-config") {
+		b, err := json.MarshalIndent(map[string]any{"mcpServers": s.MCP}, "", "  ")
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		mcp = append(b, '\n')
+		argv = append(argv, "--mcp-config", filepath.Join(s.Dir, harness.MCPFile))
+		if s.StrictMCP {
+			argv = append(argv, "--strict-mcp-config")
+		}
+	}
+	// In a tutor mode, the note on pictures goes after Claude Code's own
+	// instructions and its output style, taking nothing away: draw them,
+	// or leave them to the Teach tile.
+	if n := harness.PictureNote(s.Tutor, s.Visual, s.Tile); n != "" && s.Probe.Flags["--append-system-prompt"] {
+		argv = append(argv, "--append-system-prompt", n)
 	}
 	files := map[string][]byte{SettingsFile: settings}
+	if mcp != nil {
+		files[harness.MCPFile] = mcp
+	}
 	if taken.OnCall {
 		names := taken.With
 		if taken.As != "" && !slices.Contains(names, taken.As) {
@@ -215,20 +295,24 @@ var hooks = []struct {
 	event, matcher string
 	timeout        time.Duration
 	block          bool // onFailure: "block", so a failed or timed-out hook never lets the call through
+	recent         bool // only for a Claude Code of MinVersion or later, which has the event
 }{
-	{"SessionStart", "", 10 * time.Second, false},
-	{"UserPromptSubmit", "", 10 * time.Second, false},
-	{"PreToolUse", "*", 0, true},
-	{"PostToolUse", "*", 0, false},
-	{"PostToolUseFailure", "*", 0, false},
-	{"PermissionRequest", "*", 10 * time.Second, false},
-	{"Notification", "", 10 * time.Second, false},
-	{"Elicitation", "", 10 * time.Second, false},
-	{"Stop", "", 10 * time.Second, false},
-	{"StopFailure", "", 10 * time.Second, false},
-	{"SubagentStart", "", 10 * time.Second, false},
-	{"SubagentStop", "", 10 * time.Second, false},
-	{"SessionEnd", "", time.Second, false},
+	{"SessionStart", "", 10 * time.Second, false, false},
+	{"UserPromptSubmit", "", 10 * time.Second, false, false},
+	{"PreToolUse", "*", 0, true, false},
+	{"PostToolUse", "*", 0, false, false},
+	{"PostToolUseFailure", "*", 0, false, false},
+	{"PermissionRequest", "*", 10 * time.Second, false, false},
+	{"Notification", "", 10 * time.Second, false, false},
+	{"Elicitation", "", 10 * time.Second, false, false},
+	{"Stop", "", 10 * time.Second, false, false},
+	{"StopFailure", "", 10 * time.Second, false, false},
+	{"SubagentStart", "", 10 * time.Second, false, false},
+	{"SubagentStop", "", 10 * time.Second, false, false},
+	{"SessionEnd", "", time.Second, false, false},
+	// A model switch, for Irie's own at a usage limit (DESIGN §6.4).
+	{"PreModelSwitch", "", 10 * time.Second, false, true},
+	{"PostModelSwitch", "", 10 * time.Second, false, true},
 }
 
 // hookHandler is one handler of the settings file: Irie's own command, or
@@ -259,7 +343,7 @@ var Styles = map[string]string{config.TutorExplain: "Explanatory", config.TutorT
 const TipsVersion = "2.1.247"
 
 // TipsLabel is what Claude Code shows before Irie's tips.
-const TipsLabel = "Irie tip"
+const TipsLabel = brand.Name + " tip"
 
 // tipCooldown is how many sessions Claude Code waits before it shows one of
 // Irie's tips again, so they come seldom among its own.
@@ -273,23 +357,58 @@ type Extra struct {
 	Tips   []learn.Tip // Irie's tips under the spinner, with Claude Code's own
 	Doors  []arch.Door // the doors of the session's arch agents (DESIGN §4.11)
 	Allow  []string    // what the agent runs without asking, as Claude Code's permission rules
+	Deny   []string    // what the agent is refused, as Claude Code's permission rules
+	// NoPrompts refuses a tool call that would wait on a permission
+	// prompt, and the turn goes on: a session no one watches
+	// (permissions.denyInsteadOfPrompting, from DenyPromptsVersion).
+	NoPrompts bool
+	Theme     string // the session's colour theme, such as Irie's "custom:irie"; "" leaves the user's own
+	// Sandbox is an anonymous session's sandbox (sandbox.go); nil = none.
+	Sandbox *sandboxSettings
 }
 
 type permissions struct {
-	Allow []string `json:"allow"`
+	Allow                  []string `json:"allow,omitempty"`
+	Deny                   []string `json:"deny,omitempty"`
+	DenyInsteadOfPrompting bool     `json:"denyInsteadOfPrompting,omitempty"`
 }
+
+// DenyPromptsVersion is the first Claude Code that refuses, rather than
+// asks, when its settings say no one will answer a permission prompt
+// (permissions.denyInsteadOfPrompting).
+const DenyPromptsVersion = "2.1.319"
 
 // LocalAllowed are the commands a local model's session runs without
 // asking (localPermissions): building, testing, vetting and formatting, in
-// Go, Python, JavaScript and Rust. Claude Code runs its read-only commands,
-// such as ls, cat and git diff, without asking in every mode.
+// Go, Python, JavaScript and Rust, setting up a Go module, reading Go's
+// version and docs, and committing its work where it runs, so that a
+// bench's run (DESIGN §6.6) gets through on its own. A test runs any code
+// it likes, so go run adds no new risk; nothing here pushes. Claude Code
+// runs its read-only commands, such as ls, cat and git diff, without
+// asking in every mode, but not go version: a bench's runs on Dory each
+// asked for it first, and waited for an answer no one gave.
 var LocalAllowed = []string{
 	"Bash(go build *)", "Bash(go test *)", "Bash(go vet *)", "Bash(go fmt *)", "Bash(gofmt *)",
+	"Bash(go mod *)", "Bash(go run *)", "Bash(go version *)", "Bash(go doc *)", "Bash(go list *)",
+	"Bash(git add *)", "Bash(git commit *)",
 	"Bash(pytest *)", "Bash(python -m pytest *)", "Bash(python3 -m pytest *)",
 	"Bash(npm test *)", "Bash(npm run test *)", "Bash(npm run build *)", "Bash(npm run lint *)",
 	"Bash(cargo build *)", "Bash(cargo check *)", "Bash(cargo test *)", "Bash(cargo fmt *)",
 	"Bash(make test *)", "Bash(make check *)",
 }
+
+// LocalDenied are the tools a local model's session is refused, in every
+// mode: Agent (Task before it was renamed) and Workflow start subagents,
+// and each subagent is a conversation of its own on the model's server.
+// That server has a slot for each of a few sessions (DESIGN §6.5). One more
+// conversation takes another's slot, and the state that slot held is lost,
+// since at a local model's context it is bigger than llama-server keeps
+// aside (--cache-ram), so that session reads its whole prompt again,
+// minutes each time. On 21 Nov 2026 one of a bench's three runs on Dory
+// started three Explore subagents, and in two hours none of the runs wrote
+// a line (DESIGN §6.1). A rule for a whole tool also takes it out of what
+// Claude Code sends the model: 2.7K tokens of a 13.8K-token first request.
+var LocalDenied = []string{"Agent", "Task", "Workflow"}
 
 // localPermissions gives a local model's session a mode it can work in. A
 // local model cannot answer auto mode's check, which Claude Code asks of
@@ -323,14 +442,15 @@ type spinnerTip struct {
 }
 
 // Settings returns the settings file that sends every hook of the table to
-// `<bin> hook`. onFailure goes only to a Claude Code that knows it. With
+// `<bin> hook`. recent says the Claude Code is of MinVersion or later: only
+// such a one gets onFailure and the table's recent events. With
 // x.Status, Irie is the session's status line. With x.Teams, agent teams
 // open their teammates in tmux panes, which the shim on the agent's PATH
 // takes to Irie's team server. Each of x.Doors, an arch agent's door, adds
 // a prompt hook before each tool call its rules match (doorHooks). x.Style
 // sets the session's output style above the user's own files, and x.Tips go
 // under the spinner.
-func Settings(bin string, holdMax time.Duration, onFailure bool, x Extra) ([]byte, error) {
+func Settings(bin string, holdMax time.Duration, recent bool, x Extra) ([]byte, error) {
 	command := shellQuote(bin) + " hook"
 	file := struct {
 		Hooks        map[string][]matcherGroup `json:"hooks"`
@@ -339,9 +459,11 @@ func Settings(bin string, holdMax time.Duration, onFailure bool, x Extra) ([]byt
 		OutputStyle  string                    `json:"outputStyle,omitempty"`
 		Tips         *spinnerTips              `json:"spinnerTipsOverride,omitempty"`
 		Permissions  *permissions              `json:"permissions,omitempty"`
-	}{Hooks: map[string][]matcherGroup{}, StatusLine: x.Status, OutputStyle: x.Style}
-	if len(x.Allow) > 0 {
-		file.Permissions = &permissions{Allow: x.Allow}
+		Theme        string                    `json:"theme,omitempty"`
+		Sandbox      *sandboxSettings          `json:"sandbox,omitempty"`
+	}{Hooks: map[string][]matcherGroup{}, StatusLine: x.Status, OutputStyle: x.Style, Theme: x.Theme, Sandbox: x.Sandbox}
+	if len(x.Allow) > 0 || len(x.Deny) > 0 || x.NoPrompts {
+		file.Permissions = &permissions{Allow: x.Allow, Deny: x.Deny, DenyInsteadOfPrompting: x.NoPrompts}
 	}
 	if x.Teams {
 		file.TeammateMode = "tmux"
@@ -353,12 +475,15 @@ func Settings(bin string, holdMax time.Duration, onFailure bool, x Extra) ([]byt
 		}
 	}
 	for _, h := range hooks {
+		if h.recent && !recent {
+			continue
+		}
 		timeout := h.timeout
 		if timeout == 0 {
 			timeout = holdMax + heldExtra
 		}
 		c := hookHandler{Type: "command", Command: command, Timeout: int(timeout / time.Second)}
-		if h.block && onFailure {
+		if h.block && recent {
 			c.OnFailure = "block"
 		}
 		file.Hooks[h.event] = []matcherGroup{{Matcher: h.matcher, Hooks: []hookHandler{c}}}

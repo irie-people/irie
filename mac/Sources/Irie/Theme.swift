@@ -2,24 +2,44 @@ import AppKit
 import SwiftUI
 
 /// One of Irie's palettes: a light and a dark set of swatches. Rosewater is
-/// the default; View > Theme picks Terracotta, Lilac or Evergreen, and the app keeps
+/// the default; View > Theme picks Terracotta, Lilac or Evergreen, or a
+/// theme of your own (Looks.swift, ThemeMaker.swift), and the app keeps
 /// the choice. In every palette and mode, each text colour keeps 4.5:1 and
 /// each mark 3:1 on every surface it sits on (WCAG 2.2), and Increase
 /// Contrast strengthens them further. The terminal sidebar has the same
-/// palettes (internal/ui), and its tests check both the ratios and that the
-/// two sets of values match.
+/// palettes (internal/ui), and its tests check the ratios, that the state
+/// colours stay apart for colour-blind viewers (they differ in lightness
+/// as well as hue), and that the two sets of values match.
 struct Palette: Identifiable, Equatable {
     let id: String
     let name: String
     let light: Swatches
     let dark: Swatches
+    /// The terminal's own ground and text, for a theme of yours that sets
+    /// them (Looks.swift); Irie's palettes keep TerminalColors.standard.
+    var terminal: TerminalColors? = nil
 
     static let all: [Palette] = [.rosewater, .terracotta, .lilac, .evergreen]
     static let standard = Palette.rosewater
     /// Where the app keeps the choice.
     static let defaultsKey = "theme"
 
-    static func named(_ id: String?) -> Palette { all.first { $0.id == id } ?? standard }
+    /// The palette with this id: one of Irie's, or one of yours
+    /// (Looks.swift); Rosewater for one there is not.
+    static func named(_ id: String?) -> Palette { all.first { $0.id == id } ?? custom.first { $0.id == id } ?? standard }
+}
+
+/// The terminal's own colours, its ground and its text, as 0xRRGGBB. The
+/// terminal is dark in every palette and mode, as the agents' own colours
+/// expect.
+struct TerminalColors: Equatable {
+    var ground: UInt32
+    var ink: UInt32
+
+    /// Irie's warm near-black and cream.
+    // design: terminal
+    static let standard = TerminalColors(ground: 0x14110D, ink: 0xEEE5D5)
+    // design: end
 }
 
 /// One mode of a palette, as 0xRRGGBB.
@@ -41,6 +61,7 @@ struct Swatches: Equatable {
 }
 
 extension Palette {
+    // design: rosewater
     static let rosewater = Palette(
         id: "rosewater", name: "Rosewater",
         light: Swatches(
@@ -48,16 +69,18 @@ extension Palette {
             edge: 0xEBD3CB, hover: 0xFFF3EF, selection: 0xF3DDEA, needsTint: 0xFEE4D8,
             ink: 0x3D2236, muted: 0x75566A,
             accent: 0xC4577A, accentInk: 0xA23E62, accentFill: 0xE58FA8, onAccent: 0x3D2236,
-            needs: 0xB42A1E, done: 0x44694B, paused: 0x855700, frozen: 0x286873,
+            needs: 0x892319, done: 0x41614C, paused: 0x895A07, frozen: 0x004C72,
             sun: 0xF2B544, waves: 0xD9819C),
         dark: Swatches(
             sidebar: 0x251B22, ground: 0x1D151B, card: 0x30242C, panel: 0x2C2129, field: 0x33262F,
             edge: 0x4A3843, hover: 0x392B34, selection: 0x45293F, needsTint: 0x4A251C,
             ink: 0xF7E9EF, muted: 0xC2AAB7,
             accent: 0xEE8FAD, accentInk: 0xF4A7BF, accentFill: 0xEE8FAD, onAccent: 0x2A1A24,
-            needs: 0xFF8070, done: 0x9BC9A2, paused: 0xEFC468, frozen: 0x7DC4CE,
+            needs: 0xFF8070, done: 0xADCBA6, paused: 0xEFC468, frozen: 0x63C7E0,
             sun: 0xF2B544, waves: 0xEE8FAD))
+    // design: end
 
+    // design: terracotta
     static let terracotta = Palette(
         id: "terracotta", name: "Terracotta",
         light: Swatches(
@@ -65,16 +88,18 @@ extension Palette {
             edge: 0xE7D6C3, hover: 0xFFF6EC, selection: 0xF8E0CF, needsTint: 0xFBE2E4,
             ink: 0x3A2629, muted: 0x735E58,
             accent: 0xC2603A, accentInk: 0xA24A26, accentFill: 0xE58A62, onAccent: 0x2B1A14,
-            needs: 0xB3203F, done: 0x46694A, paused: 0x845600, frozen: 0x286773,
+            needs: 0x891F32, done: 0x00524D, paused: 0x845500, frozen: 0x356577,
             sun: 0xF2B544, waves: 0x7FA383),
         dark: Swatches(
             sidebar: 0x231B17, ground: 0x1B1411, card: 0x2E241F, panel: 0x2A211C, field: 0x312722,
             edge: 0x48392F, hover: 0x372B24, selection: 0x4A2F22, needsTint: 0x46202A,
             ink: 0xF6EBE2, muted: 0xBFAA9B,
             accent: 0xEE9469, accentInk: 0xF4A983, accentFill: 0xEE9469, onAccent: 0x2A1810,
-            needs: 0xFF7F96, done: 0x9CC79C, paused: 0xEFC468, frozen: 0x7EC3CC,
+            needs: 0xFA7972, done: 0xB8D8B4, paused: 0xEFC468, frozen: 0x7EC3CC,
             sun: 0xF2B544, waves: 0x9CC79C))
+    // design: end
 
+    // design: lilac
     static let lilac = Palette(
         id: "lilac", name: "Lilac",
         light: Swatches(
@@ -82,16 +107,18 @@ extension Palette {
             edge: 0xE2D5E4, hover: 0xFBF5FB, selection: 0xEBDDF1, needsTint: 0xFBE4E0,
             ink: 0x33223F, muted: 0x6C5A75,
             accent: 0x9A5CB0, accentInk: 0x7F4495, accentFill: 0xC39AD3, onAccent: 0x2A1838,
-            needs: 0xB02E1C, done: 0x426A4F, paused: 0x845700, frozen: 0x276776,
+            needs: 0x882416, done: 0x33604C, paused: 0x875A07, frozen: 0x004D60,
             sun: 0xF2B544, waves: 0xB58BC9),
         dark: Swatches(
             sidebar: 0x1F1A26, ground: 0x18141E, card: 0x2A2332, panel: 0x26202E, field: 0x2D2636,
             edge: 0x433950, hover: 0x332B3C, selection: 0x3E2E4D, needsTint: 0x44221F,
             ink: 0xF2EAF6, muted: 0xB9A9C4,
             accent: 0xC79BE0, accentInk: 0xD2AEE8, accentFill: 0xC79BE0, onAccent: 0x241731,
-            needs: 0xFF836F, done: 0x9CC9A6, paused: 0xEFC468, frozen: 0x80C3D0,
+            needs: 0xFF836F, done: 0x9CC9A6, paused: 0xEFC468, frozen: 0x6FDBE2,
             sun: 0xF2B544, waves: 0xC79BE0))
+    // design: end
 
+    // design: evergreen
     static let evergreen = Palette(
         id: "evergreen", name: "Evergreen",
         light: Swatches(
@@ -99,15 +126,16 @@ extension Palette {
             edge: 0xD8DCC9, hover: 0xF6F7EF, selection: 0xDDE5D3, needsTint: 0xFBE5DC,
             ink: 0x1E2B22, muted: 0x56635A,
             accent: 0x2F5D46, accentInk: 0x264D3A, accentFill: 0x9DB8A3, onAccent: 0x1E2B22,
-            needs: 0xB42A1E, done: 0x3F6A5F, paused: 0x855700, frozen: 0x286873,
+            needs: 0x892319, done: 0x2C7043, paused: 0x8C5500, frozen: 0x00566B,
             sun: 0xD9A93F, waves: 0x5E8A6E),
         dark: Swatches(
             sidebar: 0x141C17, ground: 0x0E1410, card: 0x1C2620, panel: 0x18221C, field: 0x202B24,
             edge: 0x34443A, hover: 0x25322A, selection: 0x2A3D31, needsTint: 0x4A251C,
             ink: 0xECF0E6, muted: 0xB3BFB5,
             accent: 0x9CC5A1, accentInk: 0xB3D6B8, accentFill: 0x9CC5A1, onAccent: 0x12201A,
-            needs: 0xFF9585, done: 0x8FC3B2, paused: 0xEFC468, frozen: 0x7DC4CE,
+            needs: 0xFF9585, done: 0xB0F2B1, paused: 0xEFC468, frozen: 0x86E0FD,
             sun: 0xD9A93F, waves: 0x9CC5A1))
+    // design: end
 }
 
 /// Irie's colours, from the palette in use. Each follows the window's
@@ -116,14 +144,32 @@ enum Theme {
     /// The palette in use. The app sets it from the defaults at launch and
     /// from View > Theme, and draws its views again when it changes.
     static var palette = Palette.named(UserDefaults.standard.string(forKey: Palette.defaultsKey)) {
-        didSet { colors = Colors(palette) }
+        didSet {
+            colors = Colors(palette)
+            paletteRevision &+= 1
+            // The terminals take their colours themselves (TerminalHost,
+            // GhosttyTerminal).
+            // A change can come while the window draws; they take it after.
+            if (oldValue.terminal ?? .standard) != terminalColors {
+                DispatchQueue.main.async { NotificationCenter.default.post(name: .irieTerminalColors, object: nil) }
+            }
+        }
     }
 
     private static var colors = Colors(palette)
+    /// Counts the palettes put in use, since a theme of yours can change
+    /// its colours and keep its name.
+    private static var paletteRevision = 0
 
-    /// Makes the palette with this id the one in use, if it is not already.
+    /// A theme being made, which the window wears in place of the one
+    /// chosen while Make a Theme has it (ThemeMaker.swift).
+    static var trying: Palette?
+
+    /// Makes the palette with this id the one in use, or the theme being
+    /// made while there is one, if it is not already.
     static func use(_ id: String) {
-        if palette.id != id { palette = Palette.named(id) }
+        let p = trying ?? Palette.named(id)
+        if palette != p { palette = p }
     }
 
     static var sidebar: Color { colors.sidebar }
@@ -161,8 +207,10 @@ enum Theme {
     static var deepGreen: Color { accent }
     static var sea: Color { waves }
 
-    static let terminalBackground = NSColor(hex: 0x14110D)
-    static let terminalForeground = NSColor(hex: 0xEEE5D5)
+    /// The terminal's ground and text: the palette's own, or Irie's.
+    static var terminalColors: TerminalColors { palette.terminal ?? .standard }
+    static var terminalBackground: NSColor { NSColor(hex: terminalColors.ground) }
+    static var terminalForeground: NSColor { NSColor(hex: terminalColors.ink) }
     /// A selection in the terminal: the Mac's own highlight colour, as for
     /// selected text anywhere, in its dark form, since the terminal's ground
     /// is always dark. The text on it keeps its own colours.
@@ -179,6 +227,16 @@ enum Theme {
     /// How far text sits in from the edge of a card or a field, so the text
     /// of everything down a column starts on one line.
     static let inset: CGFloat = 12
+    /// A section's head, as a group's, the notes' or the sessions outside
+    /// Irie (Roots' components §3.4): smaller than a card's name, muted and
+    /// spaced a little, so the cards lead and a head only says where its
+    /// section starts.
+    static let headSize: CGFloat = 11.5
+    static let headTracking: CGFloat = 0.3
+    /// The room a head keeps above it, on top of the list's spacing: a
+    /// section stands further from the one before it than its head from its
+    /// own cards (Roots' principles §2.6).
+    static let headGap: CGFloat = 8
 
     /// Rounded type, as the cards use.
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
@@ -247,12 +305,12 @@ enum Theme {
     /// then draws every working card again whenever anything changes, and
     /// works its contrast out again each time.
     private static var agentColors: [String: Color] = [:]
-    private static var agentColorsPalette = ""
+    private static var agentColorsPalette = -1
 
     private static func cached(_ kind: String, _ slot: Int, _ make: () -> Color) -> Color {
-        if agentColorsPalette != palette.id {
+        if agentColorsPalette != paletteRevision {
             agentColors = [:]
-            agentColorsPalette = palette.id
+            agentColorsPalette = paletteRevision
         }
         let key = "\(kind) \(slot)"
         if let c = agentColors[key] { return c }
@@ -505,8 +563,42 @@ extension Color {
     init(hex: UInt32) { self.init(nsColor: NSColor(hex: hex)) }
 }
 
+extension View {
+    /// A band across its column, such as the sidebar's header and footer or
+    /// the strip under the terminal: its ground, with round corners on the
+    /// side that faces the work, and a hairline along that side alone, which
+    /// fades out as the corners turn into the column's edges. The hairline
+    /// and the step in lightness set it apart, rather than a shadow: in a
+    /// view the selected card is the one thing that stands up (Roots'
+    /// principles §2.5).
+    func band(_ fill: Color, facing side: VerticalEdge) -> some View {
+        let r = Theme.frameRadius
+        let top = side == .top
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top ? r : 0, bottomLeadingRadius: top ? 0 : r,
+                                           bottomTrailingRadius: top ? 0 : r, topTrailingRadius: top ? r : 0,
+                                           style: .continuous)
+        return background {
+            shape.fill(fill)
+                .overlay {
+                    shape.strokeBorder(Theme.edge, lineWidth: 1)
+                        .mask(alignment: top ? .top : .bottom) {
+                            LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
+                                                   .init(color: .clear, location: 1)],
+                                           startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top)
+                                .frame(height: r * 1.6)
+                        }
+                }
+        }
+    }
+}
+
 /// The sun rising over two waves: Irie's mark.
 struct SunMark: View {
+    /// Colours of its own, as Make a Theme draws a palette not in use; the
+    /// palette's own by default.
+    var sun: Color?
+    var waves: Color?
+
     var body: some View {
         Canvas { ctx, size in
             let s = min(size.width, size.height) / 32
@@ -519,8 +611,8 @@ struct SunMark: View {
                 rays.move(to: p(a.0, a.1))
                 rays.addLine(to: p(b.0, b.1))
             }
-            ctx.stroke(rays, with: .color(Theme.sun), style: StrokeStyle(lineWidth: 2 * s, lineCap: .round))
-            ctx.fill(Path(ellipseIn: CGRect(x: 10.5 * s, y: 8 * s, width: 11 * s, height: 11 * s)), with: .color(Theme.sun))
+            ctx.stroke(rays, with: .color(sun ?? Theme.sun), style: StrokeStyle(lineWidth: 2 * s, lineCap: .round))
+            ctx.fill(Path(ellipseIn: CGRect(x: 10.5 * s, y: 8 * s, width: 11 * s, height: 11 * s)), with: .color(sun ?? Theme.sun))
             for (y, from, to) in [(21.6, 3.0, 29.0), (26.6, 6.5, 26.0)] {
                 var wave = Path()
                 wave.move(to: p(from, y))
@@ -532,9 +624,14 @@ struct SunMark: View {
                     x = next
                     up.toggle()
                 }
-                ctx.stroke(wave, with: .color(Theme.waves), style: StrokeStyle(lineWidth: 2 * s, lineCap: .round))
+                ctx.stroke(wave, with: .color(waves ?? Theme.waves), style: StrokeStyle(lineWidth: 2 * s, lineCap: .round))
             }
         }
         .accessibilityHidden(true)
     }
+}
+
+extension Notification.Name {
+    /// The palette in use gave the terminal other colours.
+    static let irieTerminalColors = Notification.Name("irieTerminalColors")
 }

@@ -17,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
 )
 
@@ -97,6 +98,9 @@ type Options struct {
 	Home      string // for ~ paths
 	RedOnDone bool   // ui.red_on_done: done rows are red, not green
 	Theme     string // ui.theme: the palette; "" is rosewater
+	// Tips is ui.bar = tips (DESIGN §2.10): the title bar leaves out its
+	// words of encouragement.
+	Tips bool
 }
 
 // Model is the sidebar's Bubble Tea model.
@@ -105,12 +109,14 @@ type Model struct {
 	now       func() time.Time
 	home      string
 	redOnDone bool
+	tips      bool // ui.bar = tips: no tagline in the title bar
 
-	theme theme   // ui.theme's light and dark sets
-	pal   palette // the one in use
-	dark  bool    // the terminal's background is dark, or has not been told
-	known bool    // the terminal has told its background
-	asked int     // ticks that asked for it since the last size change
+	theme    theme      // ui.theme's light and dark sets, or the Mac app's palette once the header says it
+	pal      palette    // the one in use
+	appTheme *ipc.Theme // the Mac app's palette, as the header last said it
+	dark     bool       // the terminal's background is dark, or has not been told
+	known    bool       // the terminal has told its background
+	asked    int        // ticks that asked for it since the last size change
 
 	width, height int
 	conn          connState
@@ -131,11 +137,16 @@ type Model struct {
 	moving         bool
 	confirming     string    // the outside session a first m asked to move
 	confirmedAt    time.Time // when it asked
-	closing        string    // the session a first x asked to close (close.go)
-	closingAt      time.Time // when it asked
+	thawingAll     time.Time // when a first F asked to thaw them all (control.go)
+	closing        string    // the card a first x said has work not landed (close.go)
+	closingAt      time.Time // when it said so
 
 	undoLabel, redoLabel string      // what u and U would do next, from the history frame (undo.go)
 	menu                 *choiceMenu // a question about an undo or redo, while it waits for an answer
+
+	zen      bool      // this sidebar is in zen (zen.go)
+	zenShows string    // the session it said zen shows
+	zenSaid  time.Time // when it last said it was in zen
 
 	focus     focusArea
 	bar       textarea.Model
@@ -143,6 +154,7 @@ type Model struct {
 	spawning  bool
 	status    string
 	statusErr bool
+	saidTells map[string]bool // the tells this sidebar has said (sayTells)
 }
 
 // New returns a sidebar that talks to b.
@@ -177,7 +189,7 @@ func New(b Backend, o Options) Model {
 	}
 	// Parked starts folded, so a session parked goes out of sight.
 	folded := map[string]bool{parkedKey: true}
-	m := Model{backend: b, now: o.Now, home: o.Home, redOnDone: o.RedOnDone, theme: th, folded: folded, sel: -1, focus: focusBar, bar: bar}
+	m := Model{backend: b, now: o.Now, home: o.Home, redOnDone: o.RedOnDone, tips: o.Tips, theme: th, folded: folded, sel: -1, focus: focusBar, bar: bar}
 	m.setDark(true)
 	m.bar.Focus()
 	return m
@@ -187,7 +199,18 @@ func tick() tea.Cmd {
 	return tea.Tick(time.Second, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-func (m Model) Init() tea.Cmd { return tea.Batch(tick(), tea.RequestBackgroundColor) }
+// andBackground is next and a request for the terminal's background colour,
+// which comes back as a tea.BackgroundColorMsg. It is never inlined, so its
+// command has one address, by which the tests find it. tea.Batch's command
+// has another address wherever the compiler inlines it, and where it does
+// changes from one Go release to the next.
+//
+//go:noinline
+func andBackground(next tea.Cmd) tea.Cmd {
+	return func() tea.Msg { return tea.BatchMsg{next, tea.RequestBackgroundColor} }
+}
+
+func (m Model) Init() tea.Cmd { return andBackground(tick()) }
 
 func (m *Model) setFocus(f focusArea) {
 	m.focus = f
@@ -211,6 +234,22 @@ func before(a, b ipc.Session) bool {
 	return a.ID < b.ID
 }
 
+// sayTells says in the status line each tell the header carries that
+// this sidebar has not said yet (ipc.Tell), the newest last. It leaves it
+// standing for the Mac app, which shows it as a notice and says it did.
+func (m *Model) sayTells() {
+	for _, t := range m.head.Tells {
+		if m.saidTells[t.ID] {
+			continue
+		}
+		if m.saidTells == nil {
+			m.saidTells = map[string]bool{}
+		}
+		m.saidTells[t.ID] = true
+		m.setStatus(t.Text, t.Level == "warn")
+	}
+}
+
 func (m *Model) apply(f ipc.Frame) {
 	// The selection stays on what it is on. Entries that come and go above
 	// the screen leave it as it is: the first entry on screen stays first,
@@ -230,6 +269,8 @@ func (m *Model) apply(f ipc.Frame) {
 	case ipc.FrameHeader:
 		if f.Header != nil {
 			m.head = *f.Header
+			m.takeTheme(m.head.Theme)
+			m.sayTells()
 		}
 		return
 	case ipc.FrameHistory:
@@ -239,6 +280,8 @@ func (m *Model) apply(f ipc.Frame) {
 		m.sessions = slices.Clone(f.Sessions)
 		if f.Header != nil {
 			m.head = *f.Header
+			m.takeTheme(m.head.Theme)
+			m.sayTells()
 		}
 		if !m.gotSnapshot && len(m.sessions) > 0 && m.bar.Value() == "" {
 			m.setFocus(focusList)
@@ -329,14 +372,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.known = true
 		m.setDark(msg.IsDark())
 	case tickMsg:
+		renew := m.zenRenew()
 		if !m.known && m.asked < askBackground {
 			m.asked++
-			return m, tea.Batch(tick(), tea.RequestBackgroundColor)
+			return m, tea.Batch(andBackground(tick()), renew)
 		}
-		return m, tick()
+		return m, tea.Batch(tick(), renew)
 	case FrameMsg:
 		m.conn = online
 		m.apply(msg.Frame)
+		m.zenFollow()
+	case zenMsg:
+		if msg.err != nil {
+			m.setStatus("zen: "+msg.err.Error(), true)
+		}
 	case OfflineMsg:
 		m.conn = offline
 	case inputMsg:
@@ -351,6 +400,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.moved(msg)
 	case closedMsg:
 		m.closedDone(msg)
+	case landedMsg:
+		// The call changes m, so it comes before m is returned.
+		cmd := m.landedDone(msg)
+		return m, cmd
 	case undoneMsg:
 		m.undone(msg)
 	case completedMsg:
@@ -381,6 +434,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clamp()
 		return m, cmd
 	case tea.MouseWheelMsg:
+		if m.zen {
+			break // zen's one card doesn't scroll
+		}
 		switch msg.Button {
 		case tea.MouseWheelUp:
 			m.scroll(-1)
@@ -389,12 +445,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.hover = m.hoverAt(msg.X, msg.Y)
 	case tea.MouseMotionMsg:
+		if m.zen {
+			break
+		}
 		// With the button held the pointer carries what it took hold of;
 		// else it lights what it is over.
 		if msg.Button == tea.MouseLeft && m.drag != nil {
 			m.hover = ""
 			m.dragTo(msg.Y)
-			break
+			// Held on the list's edge, it scrolls the list (control.go).
+			return m, m.holdAt(msg.Y)
 		}
 		m.hover = m.hoverAt(msg.X, msg.Y)
 	case tea.BlurMsg:
@@ -403,7 +463,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Button != tea.MouseLeft || m.menu != nil {
 			break
 		}
-		m.confirming, m.closing = "", ""
+		if m.zen {
+			// In zen a click goes only to the command bar.
+			if msg.Y >= m.barTop()-b2i(m.tabbed()) {
+				m.setFocus(focusBar)
+			}
+			break
+		}
+		m.confirming, m.thawingAll, m.closing = "", time.Time{}, ""
 		if v, ok := tabAt(msg.X); ok && m.tabbed() && msg.Y == m.tabsTop() {
 			m.setView(v)
 			break
@@ -412,15 +479,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// The press takes hold of what it is on. The release opens it,
 			// as a click does, or drops a card a drag carried (control.go).
 			m.press(i)
+			m.drag.down, m.drag.row = msg.Y, msg.Y
 			return m, nil
 		}
 		if msg.Y >= m.barTop()-b2i(m.tabbed()) {
 			m.setFocus(focusBar)
 		}
 	case tea.MouseReleaseMsg:
+		if m.zen {
+			break
+		}
 		return m.release(msg.Y)
 	case controlledMsg:
 		m.controlled(msg)
+	case dragScrollMsg:
+		return m, m.dragScroll(msg.d)
 	case tea.KeyPressMsg:
 		if m.menu != nil {
 			return m.menuKey(msg)
@@ -435,11 +508,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) listKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.setStatus("", false)
+	if m.zen {
+		return m.zenKeys(msg)
+	}
 	if msg.String() != "m" {
 		m.confirming = "" // any other key cancels a move
 	}
+	if msg.String() != "F" {
+		m.thawingAll = time.Time{} // and a thaw of them all
+	}
 	if msg.String() != "x" {
-		m.closing = "" // and a close
+		m.closing = "" // and a close of work not landed
 	}
 	switch msg.String() {
 	case "up", "k":
@@ -475,7 +554,7 @@ func (m Model) listKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// terminal's own cursor; Enter renames, Esc keeps the name.
 		s, ok := m.selSession()
 		if !ok {
-			m.setStatus("select one of Irie's sessions to rename it", true)
+			m.setStatus("select one of "+brand.Name+"'s sessions to rename it", true)
 			break
 		}
 		m.setFocus(focusBar)
@@ -493,6 +572,8 @@ func (m Model) listKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.rateCmd(ipc.Good)
 	case "-":
 		return m, m.rateCmd(ipc.Bad)
+	case "~":
+		return m.zenKey()
 	case "tab":
 		m.setFocus(focusBar)
 	case ":":
@@ -516,6 +597,10 @@ func (m Model) barKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if o, ok := m.selOutside(); ok {
 			in.Outside = o.Key()
+		}
+		// A header of one of your groups, for :nest and :ungroup.
+		if it, ok := m.selected(); ok && it.kind == itemGroup && it.group.user != "" && !it.group.bare {
+			in.Group = it.group.user
 		}
 		m.spawning = true
 		if first, _, _ := strings.Cut(strings.TrimSpace(in.Text), "\n"); !strings.HasPrefix(first, ":") {

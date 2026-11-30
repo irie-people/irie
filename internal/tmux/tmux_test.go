@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/testutil"
 )
 
@@ -95,16 +96,16 @@ func TestPlanRepairs(t *testing.T) {
 		snap Snapshot
 		want string
 	}{
-		{"no main session", drop(drop(s, "%1"), "%2"), "new-session -d -s irie"},
+		{"no main session", drop(drop(s, "%1"), "%2"), "new-session -d -s " + brand.Slug},
 		{"slot missing", drop(s, "%2"), "split-window -h -d -t %1"},
 		{"slot missing, placeholder elsewhere", lonePlaceholder, "join-pane -h -d -s %2 -t %1"},
 		{"sidebar missing", drop(s, "%1"), "split-window -h -b -d -t %2"},
 		{"sidebar dead", edit(s, "%1", func(p *Pane) { p.Dead = true }), "respawn-pane -k -t %1"},
 		{"sidebar too wide", edit(edit(s, "%1", func(p *Pane) { p.Width = 50 }), "%2", func(p *Pane) { p.Width = 29 }), "resize-pane -t %1 -x 34"},
 		{"agent window size differs", edit(s, "%3", func(p *Pane) { p.WindowWidth, p.WindowHeight, p.Width, p.Height = 80, 24, 80, 24 }), "resize-window -t @3 -x 45 -y 24"},
-		{"shown agent has no home", drop(shown(), "%2"), "new-window -d -t irie-agents: -n irie-home"},
+		{"shown agent has no home", drop(shown(), "%2"), "new-window -d -t " + brand.Slug + "-agents: -n " + brand.Slug + "-home"},
 		{"two placeholders", twoPlaceholders, "kill-pane -t %5"},
-		{"extra pane in irie:0", extraInMain, "break-pane -d -s %6 -t irie-agents:"},
+		{"extra pane in irie:0", extraInMain, "break-pane -d -s %6 -t " + brand.Slug + "-agents:"},
 		{"dead placeholder", edit(s, "%2", func(p *Pane) { p.Dead = true }), "respawn-pane -k -t %2"},
 	} {
 		got := first(Plan(c.snap, want))
@@ -343,7 +344,7 @@ func TestConfLoadsIntoTmux(t *testing.T) {
 		{"show-options -sv focus-events", "on"},
 		{"show-options -sv extended-keys", "on"},
 		{"show-options -gv set-titles", "on"},
-		{"show-options -gv set-titles-string", "Irie"},
+		{"show-options -gv set-titles-string", brand.Name},
 		{"show-options -sv escape-time", "10"},
 		{"show-options -gwv window-size", "latest"},
 	} {
@@ -360,11 +361,11 @@ func TestConfLoadsIntoTmux(t *testing.T) {
 			binding = line
 		}
 	}
-	if !strings.Contains(binding, "select-pane -t irie:0.1") || !strings.Contains(binding, "select-pane -t irie:0.0") ||
+	if !strings.Contains(binding, "select-pane -t "+brand.Slug+":0.1") || !strings.Contains(binding, "select-pane -t "+brand.Slug+":0.0") ||
 		!strings.Contains(binding, "window_zoomed_flag") || !strings.Contains(binding, "send-keys C-]") {
 		t.Errorf("focus key binding = %q", binding)
 	}
-	if got := run(t, r, "show-hooks", "-g", "window-resized"); !strings.Contains(got, "resize-pane -t irie:0.0 -x 34") || !strings.Contains(got, "window_zoomed_flag") {
+	if got := run(t, r, "show-hooks", "-g", "window-resized"); !strings.Contains(got, "resize-pane -t "+brand.Slug+":0.0 -x 34") || !strings.Contains(got, "window_zoomed_flag") {
 		t.Errorf("window-resized hook = %q", got)
 	}
 }
@@ -657,11 +658,11 @@ func TestPlanKeepsTheSplit(t *testing.T) {
 		snap Snapshot
 		want string
 	}{
-		{"the lead is in the slot", edit(shown(), "%3", func(p *Pane) {}), "swap-pane -d -s irie:0.1 -t %2"},
-		{"no view session", sound(), "new-session -d -s irie-view -x 45 -y 24 -- true"},
-		{"the lead's window is not linked", unlinked, "link-window -d -s @3 -t =irie-view:"},
-		{"another window is current", notCurrent, "select-window -t =irie-view:@3"},
-		{"another agent's window is linked", other, "unlink-window -t =irie-view:@7"},
+		{"the lead is in the slot", edit(shown(), "%3", func(p *Pane) {}), "swap-pane -d -s " + brand.Slug + ":0.1 -t %2"},
+		{"no view session", sound(), "new-session -d -s " + brand.Slug + "-view -x 45 -y 24 -- true"},
+		{"the lead's window is not linked", unlinked, "link-window -d -s @3 -t =" + brand.Slug + "-view:"},
+		{"another window is current", notCurrent, "select-window -t =" + brand.Slug + "-view:@3"},
+		{"another agent's window is linked", other, "unlink-window -t =" + brand.Slug + "-view:@7"},
 		{"the lead's window has a fixed size", manual, "set-option -w -t @3 window-size latest"},
 	} {
 		if got := first(Plan(c.snap, w)); got != c.want {
@@ -671,7 +672,7 @@ func TestPlanKeepsTheSplit(t *testing.T) {
 
 	// With no split the view session goes, and the lead takes the slot's
 	// size again.
-	if got := first(Plan(split(), want)); got != "kill-session -t =irie-view" {
+	if got := first(Plan(split(), want)); got != "kill-session -t ="+brand.Slug+"-view" {
 		t.Errorf("no split: plan starts %q", got)
 	}
 	gone := wide
@@ -681,7 +682,7 @@ func TestPlanKeepsTheSplit(t *testing.T) {
 	}
 	// A split of a pane that is not an agent's is no split.
 	w.Split = "%2"
-	if got := first(Plan(split(), w)); got != "kill-session -t =irie-view" {
+	if got := first(Plan(split(), w)); got != "kill-session -t ="+brand.Slug+"-view" {
 		t.Errorf("split of the placeholder: plan starts %q", got)
 	}
 }
@@ -779,5 +780,141 @@ func TestResizingAnAgentWindowKeepsTheZoom(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if got := run(t, r, "display-message", "-p", "-t", MainSession+":0", "#{window_zoomed_flag}"); got != "1" {
 		t.Errorf("after an agent window's resize irie:0 is zoomed %q", got)
+	}
+}
+
+// The Mac app shows each session's terminal at its own size: narrower
+// beside its panes. Every agent window keeps its session's size, and the
+// shown agent's way home the slot's.
+func TestPlanKeepsEachSessionsSize(t *testing.T) {
+	app := want
+	app.Zoom = true
+	app.Size, app.Sizes = Size{80, 24}, map[string]Size{"s1": {50, 24}}
+	if got, want := first(Plan(zoomedApp(), app)), "resize-window -t @3 -x 50 -y 24"; got != want {
+		t.Errorf("an agent whose session shows its panes: %q, want %q", got, want)
+	}
+	narrow := edit(zoomedApp(), "%3", func(p *Pane) { p.Width, p.WindowWidth = 50, 50 })
+	if cmds := Plan(narrow, app); cmds != nil {
+		t.Errorf("each window at its session's size needs %q", cmds)
+	}
+	// One not listed takes Size, whatever the slot's.
+	app.Sizes = nil
+	if cmds := Plan(edit(narrow, "%2", func(p *Pane) { p.Width, p.WindowWidth = 50, 50 }), app); first(cmds) != "resize-window -t @3 -x 80 -y 24" {
+		t.Errorf("an agent of no size of its own: %q", cmds)
+	}
+	// No sizes: every agent window at the slot's, as before.
+	if got := first(Plan(narrow, Want{Bin: want.Bin, SidebarWidth: 34, Version: "v1", Zoom: true})); got != "resize-window -t @3 -x 80 -y 24" {
+		t.Errorf("no sizes: %q", got)
+	}
+	// The window that holds the placeholder, the shown agent's way home,
+	// keeps the slot's size.
+	home := edit(shown(), "%2", func(p *Pane) { p.WindowWidth = 45 })
+	app.Zoom, app.Sizes = false, map[string]Size{"s1": {45, 24}}
+	if cmds := Plan(home, app); cmds != nil {
+		t.Errorf("the shown agent's home needs %q", cmds)
+	}
+}
+
+// A swap while the app is open gives the slot the size of the window coming
+// in first, as the placeholder fills it, so that agent comes in at its own
+// size; then irie:0 holds that size until it is let go of, and follows its
+// client again.
+func TestSwapInGivesTheSlotTheSizeOfTheSessionComingIn(t *testing.T) {
+	s := edit(zoomedApp(), "%3", func(p *Pane) { p.Width, p.WindowWidth = 50, 50 })
+	cmds, err := SwapIn(s, "%3", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{
+		{"resize-window", "-t", MainSession + ":0", "-x", "50", "-y", "24"},
+		{"swap-pane", "-Z", "-d", "-s", "%3", "-t", Slot},
+	}; !slices.EqualFunc(cmds, want, slices.Equal) {
+		t.Errorf("show a narrower session = %q", cmds)
+	}
+	// Not zoomed, as for the terminal sidebar, nothing is sized.
+	if cmds, _ := SwapIn(edit(sound(), "%3", func(p *Pane) { p.WindowWidth = 50 }), "%3", false); len(cmds) != 1 {
+		t.Errorf("show without the app = %q", cmds)
+	}
+
+	held := edit(zoomedApp(), "%1", func(p *Pane) { p.WindowSize = "manual" })
+	app := want
+	app.Zoom = true
+	if got, want := first(Plan(held, app)), "set-option -w -t "+MainSession+":0 window-size latest"; got != want {
+		t.Errorf("let go of irie:0: %q, want %q", got, want)
+	}
+	app.Hold = true
+	if cmds := Plan(held, app); cmds != nil {
+		t.Errorf("held, irie:0 needs %q", cmds)
+	}
+}
+
+func TestEachSessionKeepsItsOwnSizeThroughSwaps(t *testing.T) {
+	r, w := startServer(t)
+	w.Zoom = true
+	s := settle(t, r, w)
+	slot := s.SlotPane()
+	if slot == nil || slot.Width < 40 {
+		t.Fatalf("slot = %+v", slot)
+	}
+	wide, narrow := Size{slot.Width, slot.Height}, Size{slot.Width - 20, slot.Height}
+	a := agentWindow(t, r, w, "sa")
+	b := agentWindow(t, r, w, "sb")
+	w.Size, w.Sizes = wide, map[string]Size{"sa": narrow}
+	s = settle(t, r, w)
+	size := func(s Snapshot, id string) Size { p := paneByID(s, id); return Size{p.Width, p.Height} }
+	if got := size(s, a); got != narrow {
+		t.Fatalf("A, beside its panes, is %v, want %v", got, narrow)
+	}
+	if got := size(s, b); got != wide {
+		t.Fatalf("B is %v, want %v", got, wide)
+	}
+	show := func(id string) Snapshot {
+		t.Helper()
+		s, err := r.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmds, err := SwapIn(s, id, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RunList(cmds); err != nil {
+			t.Fatal(err)
+		}
+		if s, err = r.Snapshot(); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	w.Hold = true
+	for _, step := range []struct {
+		id   string
+		size Size
+	}{{a, narrow}, {b, wide}, {a, narrow}} {
+		s = show(step.id)
+		got := s.SlotPane()
+		if got == nil || got.ID != step.id || !got.Zoomed {
+			t.Fatalf("after showing %s the slot is %+v", step.id, got)
+		}
+		if g := (Size{got.Width, got.Height}); g != step.size {
+			t.Errorf("%s came in at %v, want its own %v", step.id, g, step.size)
+		}
+		// The layout is sound as it is: the other agent kept its size.
+		if cmds := Plan(s, w); cmds != nil {
+			t.Errorf("after showing %s the layout needs %q", step.id, cmds)
+		}
+	}
+	if got := size(s, b); got != wide {
+		t.Errorf("B at home is %v, want %v", got, wide)
+	}
+	// Let go of, irie:0 follows its client again; with none attached here
+	// it keeps the size it has.
+	w.Hold = false
+	s = settle(t, r, w)
+	if ui := s.Sidebar(); ui == nil || ui.WindowSize != "latest" {
+		t.Errorf("irie:0 after the hold: %+v", ui)
+	}
+	if got := size(s, a); got != narrow {
+		t.Errorf("A after the hold is %v, want %v", got, narrow)
 	}
 }

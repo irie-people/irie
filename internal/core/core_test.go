@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/host"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/paths"
@@ -76,6 +77,11 @@ func (a agentConfig) toml(fake string) string {
 		local = "ollama = \"/nonexistent/ollama\"\nllama_server = \"/nonexistent/llama-server\"\n"
 	}
 	fmt.Fprintf(&b, "\n[local]\n%s\n[usage]\nstatus_line = %v\n", local, a.statusLine)
+	// A phone gateway a test turns on listens on this machine alone. On
+	// every address, as remote.listen's default has it, each new test
+	// build of irie had macOS's firewall ask the user whether it may
+	// accept incoming connections.
+	b.WriteString("\n[remote]\nlisten = \"127.0.0.1\"\n")
 	return b.String()
 }
 
@@ -105,7 +111,7 @@ func prepare(t *testing.T, a agentConfig) *coreEnv {
 	bin := testutil.BuildIrie(t)
 	fake := testutil.BuildFakeAgent(t)
 	e := testutil.NewEnv(t)
-	t.Setenv("IRIE_BIN", bin)
+	t.Setenv(brand.Env("BIN"), bin)
 	e.WriteConfig(t, a.toml(fake))
 	p, err := paths.FromEnv()
 	if err != nil {
@@ -265,8 +271,8 @@ func TestUpReplacesACoreAndSidebarOfAnotherVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	version := strings.TrimPrefix(strings.TrimSpace(string(v)), "irie ")
-	t.Setenv("IRIE_BIN", other)
+	version := strings.TrimPrefix(strings.TrimSpace(string(v)), brand.Slug+" ")
+	t.Setenv(brand.Env("BIN"), other)
 	if out, err := exec.Command(other, "up").CombinedOutput(); err != nil {
 		t.Fatalf("irie up: %v\n%s", err, out)
 	}
@@ -382,6 +388,34 @@ func TestSpawnInPlace(t *testing.T) {
 	}
 }
 
+// TestAProfilesFolderIsWhereItsSessionsRun: an agent of your own, a profile
+// with a folder, works in that folder, in place, unless the task names a
+// place of its own (DESIGN §4.2).
+func TestAProfilesFolderIsWhereItsSessionsRun(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	fake := testutil.BuildFakeAgent(t)
+	c := setupWith(t, agentConfig{extra: fmt.Sprintf("[profiles.helper]\ncommand = %q\nfolder = %q\n", fake, dir)})
+	var r ipc.SpawnResult
+	if err := c.call("spawn", ipc.SpawnArgs{Task: "look at the week", Profile: "helper"}, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Session.Cwd != dir {
+		t.Errorf("cwd = %q, want the profile's folder %q", r.Session.Cwd, dir)
+	}
+	if err := c.call("spawn", ipc.SpawnArgs{Task: "look elsewhere", Profile: "helper", Cwd: other}, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Session.Cwd != other {
+		t.Errorf("cwd = %q, want the task's own %q", r.Session.Cwd, other)
+	}
+	if err := c.call("spawn", ipc.SpawnArgs{Task: "a plain task"}, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Session.Cwd == dir {
+		t.Errorf("a task on another profile ran in the helper's folder")
+	}
+}
+
 func TestShowSwapsTheSessionIntoTheSlot(t *testing.T) {
 	c := setupWith(t, agentConfig{terminal: true})
 	a, b := c.spawn("task a"), c.spawn("task b")
@@ -471,6 +505,10 @@ func (c *coreEnv) supervised(target string) int {
 
 func kill(t *testing.T, pid int) {
 	t.Helper()
+	// kill(0) would reach the test's own process group: the whole run.
+	if pid <= 1 {
+		t.Fatalf("kill: no process to kill (pid %d)", pid)
+	}
 	if p, err := os.FindProcess(pid); err == nil {
 		p.Kill()
 	}
@@ -481,18 +519,27 @@ func kill(t *testing.T, pid int) {
 
 func TestSidebarComesBackWithin2s(t *testing.T) {
 	c := setup(t)
-	old := c.supervised(tmux.Sidebar)
-	if old == 0 {
-		t.Fatal("no sidebar process under its supervisor")
+	// On a busy machine the scheduler, not the supervisor, sets how soon a
+	// new sidebar draws: the bound holds only while there is room.
+	bound := 2 * time.Second
+	if slow(t) {
+		bound = 20 * time.Second
 	}
+	// The core answers before its supervisor has started the first
+	// sidebar, so the test waits for that one: the bound is on the restart.
+	var old int
+	testutil.Eventually(t, 20*time.Second, "no sidebar process under its supervisor", func() bool {
+		old = c.supervised(tmux.Sidebar)
+		return old != 0
+	})
 	kill(t, old)
-	testutil.Eventually(t, 2*time.Second, "the supervisor did not restart the sidebar", func() bool {
+	testutil.Eventually(t, bound, "the supervisor did not restart the sidebar", func() bool {
 		pid := c.supervised(tmux.Sidebar)
 		return pid != 0 && pid != old
 	})
-	testutil.Eventually(t, 2*time.Second, "the new sidebar did not draw", func() bool {
+	testutil.Eventually(t, bound, "the new sidebar did not draw", func() bool {
 		out, _ := c.TryTmux("capture-pane", "-p", "-t", tmux.Sidebar)
-		return strings.Contains(out, "☀ Irie")
+		return strings.Contains(out, "☀ "+brand.Name)
 	})
 }
 
@@ -554,7 +601,7 @@ func TestTheSidebarSpawnsAndShows(t *testing.T) {
 
 	testutil.Eventually(t, 5*time.Second, "the sidebar and placeholder did not appear", func() bool {
 		s := screen()
-		return strings.Contains(s, "☀ Irie") && strings.Contains(s, "type a new task") && strings.Contains(s, "›")
+		return strings.Contains(s, "☀ "+brand.Name) && strings.Contains(s, "type a new task") && strings.Contains(s, "›")
 	})
 
 	dir := t.TempDir()

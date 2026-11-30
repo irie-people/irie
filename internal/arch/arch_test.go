@@ -2,10 +2,13 @@ package arch
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 func TestMikaelLeadsTheArchAgents(t *testing.T) {
@@ -52,7 +55,19 @@ func TestMikaelKeepsTheDoor(t *testing.T) {
 			t.Errorf("the door does not weigh %s", want)
 		}
 	}
-	for _, never := range []string{"Bash", "Read", "Edit", "Bash(go test *)", "Bash(git commit *)", "Bash(ls *)"} {
+	// So are Irie's own ops whose effect leaves Irie, as an agent runs them
+	// through its program; those that stay inside, which undo takes back,
+	// are not (DESIGN §4.5).
+	for _, want := range []string{"Bash(* ctl spawn*)", "Bash(* ctl delegate*)", "Bash(* ctl fork*)", "Bash(* ctl bench*)",
+		"Bash(* ctl input*)", "Bash(* ctl send*)", "Bash(* ctl continue*)", "Bash(* ctl move*)", "Bash(* remote pair*)", "Bash(* peer add*)",
+		"Bash(* ctl council convene*)", "Bash(* ctl council yes*)", "Bash(* ctl ragu* convene*)", "Bash(* ctl ragu* yes*)"} {
+		if !slices.Contains(d.Rules, want) {
+			t.Errorf("the door does not weigh %s", want)
+		}
+	}
+	for _, never := range []string{"Bash", "Read", "Edit", "Bash(go test *)", "Bash(git commit *)", "Bash(ls *)",
+		"Bash(* ctl close *)", "Bash(* ctl park *)", "Bash(* ctl freeze *)", "Bash(* ctl rename *)", "Bash(* ctl list *)",
+		"Bash(* ctl council*)", "Bash(* ctl council tally*)", "Bash(* ctl council propose*)"} {
 		if slices.Contains(d.Rules, never) {
 			t.Errorf("the door weighs %s, which is ordinary work", never)
 		}
@@ -66,19 +81,99 @@ func TestMikaelKeepsTheDoor(t *testing.T) {
 	}
 }
 
+// The door weighs each way an agent writes to let code past Gatekeeper, as
+// a README or an installer asks: the quarantine mark stripped, every
+// attribute cleared, Gatekeeper switched off or told to let an app run, and
+// each of them under sudo. What only reads passes: it changes nothing.
+// Raphael runs such reads himself (spctl --status, spctl -a -vv -t exec),
+// in the core, where no hook sees them (DESIGN §4.11).
+func TestMikaelWeighsWhatGetsPastGatekeeper(t *testing.T) {
+	m, _ := Get("mikael")
+	for _, cmd := range []string{
+		"xattr -d com.apple.quarantine /Applications/Foo.app",
+		"xattr -r -d com.apple.quarantine Foo.app",
+		"xattr -d -r com.apple.quarantine Foo.app",
+		"xattr -dr com.apple.quarantine ~/.foo",
+		"xattr -rd com.apple.quarantine Foo.app",
+		`xattr -d "com.apple.quarantine" Foo.app`,
+		"xattr -c Foo.app",
+		"xattr -cr /Applications/Foo.app",
+		"xattr -rc Foo.app",
+		"xattr -r -c Foo.app",
+		"xattr -c -r Foo.app",
+		"spctl --master-disable",
+		"spctl --global-disable",
+		`spctl --disable --label "Mac App Store"`,
+		"spctl --add /Applications/Foo.app",
+		`spctl --add --label "My Stuff" /Applications/Foo.app`,
+		"sudo xattr -rd com.apple.quarantine /Applications/Foo.app",
+		"sudo xattr -cr /Applications/Foo.app",
+		"sudo spctl --master-disable",
+		"sudo spctl --global-disable",
+		"sudo spctl --add /Applications/Foo.app",
+	} {
+		if !weighs(m.Door.Rules, cmd) {
+			t.Errorf("the door does not weigh %s", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"xattr Foo.app",
+		"xattr -l Foo.app",
+		"xattr -lr /Users/alice/code/Foo.app",
+		"xattr -p com.apple.quarantine Foo.app",
+		"xattr -px com.apple.quarantine /Users/alice/Downloads/Foo.app",
+		"spctl --status",
+		"spctl -a /Applications/Mail.app",
+		"spctl --assess --type execute /Applications/Mail.app",
+		"spctl -a -vv -t exec /Applications/Mail.app",
+		"spctl --global-enable",
+	} {
+		if weighs(m.Door.Rules, cmd) {
+			t.Errorf("the door weighs %s, which only reads or keeps Gatekeeper on", cmd)
+		}
+	}
+}
+
+// weighs says whether one of rules matches a Bash command the way Claude
+// Code matches a permission rule (permissions.md, "Wildcard patterns"): a *
+// stands for any text, spaces too, and the rest is matched as written; a
+// trailing " *" that is the rule's only * also matches the bare command.
+// The commands here are single, so splitting compound commands and
+// stripping wrappers such as timeout are left out.
+func weighs(rules []string, command string) bool {
+	for _, r := range rules {
+		pattern, ok := strings.CutPrefix(r, "Bash(")
+		if !ok {
+			continue
+		}
+		pattern = strings.TrimSuffix(pattern, ")")
+		if bare, ok := strings.CutSuffix(pattern, " *"); ok && !strings.Contains(bare, "*") && command == bare {
+			return true
+		}
+		parts := strings.Split(pattern, "*")
+		for i, p := range parts {
+			parts[i] = regexp.QuoteMeta(p)
+		}
+		if regexp.MustCompile(`(?s)^` + strings.Join(parts, ".*") + `$`).MatchString(command) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestMikaelsWord(t *testing.T) {
 	m, _ := Get("mikael")
 	plain := m.Word(WordData{})
-	if !strings.HasPrefix(plain, "[Irie] Mikael, the first of Irie's arch agents, is with you") || !strings.Contains(plain, "never orders") {
+	if !strings.HasPrefix(plain, "["+brand.Name+"] "+brand.Mikael+", the first of "+brand.Name+"'s arch agents, is with you") || !strings.Contains(plain, "never orders") {
 		t.Errorf("word:\n%s", plain)
 	}
-	if strings.Contains(plain, "mikael agent") || strings.Contains(plain, "never work around him") || strings.Contains(plain, "The good your user wants") {
+	if strings.Contains(plain, "mikael agent") || strings.Contains(plain, "never work around "+brand.Him) || strings.Contains(plain, "The good your user wants") {
 		t.Errorf("a word with nothing on call, no door and no good says more:\n%s", plain)
 	}
 	full := m.Word(WordData{OnCall: true, Door: true, Good: []string{"Give credit where it is due.", "Be honest with clients."}})
 	for _, want := range []string{
 		"ask the mikael agent before you act",
-		"never work around him",
+		"never work around " + brand.Him,
 		"The good your user wants to see in the world:\n- Give credit where it is due.\n- Be honest with clients.",
 	} {
 		if !strings.Contains(full, want) {
@@ -108,7 +203,7 @@ func TestDefinitionsPutMikaelOnCall(t *testing.T) {
 	if len(defs) != 1 || m.Description == "" || len(m.Tools) == 0 || m.Color == "" {
 		t.Fatalf("definitions = %+v", defs)
 	}
-	if !strings.HasPrefix(m.Prompt, "You are Mikael") || !strings.HasSuffix(m.Prompt, "## The good your user wants to see in the world\n\n- Pay contributors fairly.") {
+	if !strings.HasPrefix(m.Prompt, "You are "+brand.Mikael) || !strings.HasSuffix(m.Prompt, "## The good your user wants to see in the world\n\n- Pay contributors fairly.") {
 		t.Errorf("prompt:\n%s", m.Prompt)
 	}
 	// One line, so it goes as one argument as it is.
@@ -143,7 +238,7 @@ func TestLoadRefusesBrokenFiles(t *testing.T) {
 	}
 	got, err := load(fstest.MapFS{
 		"agents/uriel.md":   {Data: []byte(agent)},
-		"agents/gabriel.md": {Data: []byte("---\nname: gabriel\nrank: 2\ndescription: Helps too.\n# a comment\n---\nYou are Gabriel.")},
+		"agents/gabriel.md": {Data: []byte("---\nname: gabriel\nrank: 2\ndescription: Helps too.\n# a comment\n---\nYou are " + brand.Gabriel + ".")},
 	})
 	if err != nil || len(got) != 2 || got[0].Name != "uriel" || got[1].Name != "gabriel" || got[0].Door != nil || got[0].Word(WordData{}) != "" {
 		t.Errorf("load = %+v, %v; want uriel (rank 0) before gabriel (rank 2), with no door or word", got, err)
@@ -155,7 +250,7 @@ func TestGabrielWorksInTheCore(t *testing.T) {
 	if !ok || g.Call || g.Rank != 2 || g.Door != nil {
 		t.Fatalf("gabriel = %+v, %v; want rank 2, not called, no door", g, ok)
 	}
-	if w := g.Word(WordData{}); !strings.HasPrefix(w, "[Irie] Gabriel") || !strings.Contains(w, "ctl gabriel") {
+	if w := g.Word(WordData{}); !strings.HasPrefix(w, "["+brand.Name+"] "+brand.Gabriel) || !strings.Contains(w, "ctl gabriel") {
 		t.Errorf("word:\n%s", w)
 	}
 	// Nobody calls him: he is left off --agents, and alone gives none.
@@ -163,9 +258,11 @@ func TestGabrielWorksInTheCore(t *testing.T) {
 		t.Errorf("definitions = %s, %v", raw, err)
 	}
 	if raw, err := Definitions([]string{"gabriel"}, nil); err != nil || raw != "" {
-		t.Errorf("Gabriel alone: %q, %v", raw, err)
+		t.Errorf(brand.Gabriel+" alone: %q, %v", raw, err)
 	}
-	if want := []string{"mikael"}; !slices.Equal(Callable(), want) {
+	// Raguel is callable so that a session may run as him (+raguel),
+	// though no agent need call on him.
+	if want := []string{"mikael", "raguel"}; !slices.Equal(Callable(), want) {
 		t.Errorf("callable = %v, want %v", Callable(), want)
 	}
 }

@@ -2,6 +2,8 @@ package core
 
 import (
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,9 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/ipc"
+	"github.com/irie-people/irie/internal/paths"
+	"github.com/irie-people/irie/internal/team"
 	"github.com/irie-people/irie/internal/testutil"
 	"github.com/irie-people/irie/internal/worktree"
 )
@@ -91,7 +96,7 @@ func TestTheTrodBotTellsAnAgentThatAsksToDecideItself(t *testing.T) {
 
 	// The turn went on once, with the note, and then ended.
 	said := c.sentOn(s.ID)
-	if len(said) != 1 || !strings.HasPrefix(said[0], "[Irie] The trod bot: the user is away and can’t answer you.\nDon’t wait for them") ||
+	if len(said) != 1 || !strings.HasPrefix(said[0], "["+brand.Name+"] The trod bot: the user is away and can’t answer you.\nDon’t wait for them") ||
 		!hasRulesAndGuidelines(said[0]) {
 		t.Errorf("the trod bot said %q", said)
 	}
@@ -131,7 +136,7 @@ func TestTheTrodBotTurnsAQuestionAway(t *testing.T) {
 			reasons = append(reasons, r)
 		}
 	}
-	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "[Irie] The trod bot: the user is away and can’t answer you.") ||
+	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "["+brand.Name+"] The trod bot: the user is away and can’t answer you.") ||
 		!strings.Contains(reasons[0], "- Never touch production.") || strings.Contains(reasons[0], "guidelines") ||
 		strings.Contains(reasons[0], config.TrodRules()[0]) {
 		t.Errorf("denied with %q", reasons)
@@ -204,7 +209,7 @@ func TestTheTrodBotTriesATurnAgainAfterAnAPIError(t *testing.T) {
 		t.Errorf("night.sent = %+v", sent)
 	}
 	typed := c.typedTo(s.ID)
-	if len(typed) != 1 || !strings.HasPrefix(typed[0], "[Irie] The trod bot: your last turn stopped on an API error (server_error). The user is away, so carry on") ||
+	if len(typed) != 1 || !strings.HasPrefix(typed[0], "["+brand.Name+"] The trod bot: your last turn stopped on an API error (server_error). The user is away, so carry on") ||
 		strings.Contains(typed[0], "\n") || !hasRulesAndGuidelines(typed[0]) {
 		t.Errorf("typed %q", typed)
 	}
@@ -237,7 +242,7 @@ func TestTheTrodBotSendsAJotOnUntilItsWorkLands(t *testing.T) {
 		}
 	}
 	typed := c.typedTo(s.ID)
-	if len(typed) == 0 || !strings.HasPrefix(typed[0], "[Irie] The trod bot: your task is not through yet. Not committed in "+s.Worktree+" (branch "+s.Branch+"): notes.md.") {
+	if len(typed) == 0 || !strings.HasPrefix(typed[0], "["+brand.Name+"] The trod bot: your task is not through yet. Not committed in "+s.Worktree+" (branch "+s.Branch+"): notes.md.") {
 		t.Errorf("typed %q", typed)
 	}
 	// Two is the most a night: the report says so, and nothing more comes.
@@ -291,7 +296,7 @@ func TestTheTrodBotKeepsWithinTheWeeksAllotment(t *testing.T) {
 	// that of +low's, once the week has reset, 10%.
 	low := fmt.Sprintf("\n[profiles.low]\ncommand = %q\nmodel = \"claude-opus-5-5\"\nenv = { IRIE_FAKE_WEEK = \"10\" }\n", fake)
 	c := setupWith(t, agentConfig{statusLine: true, env: map[string]string{"IRIE_FAKE_WEEK": "95"}, extra: trodSection("retry = \"1s\"\n") + low})
-	working := c.spawnArgs(ipc.SpawnArgs{Task: "prompt,status:0.5,sleep:45s,stop", Name: "working"})
+	working := c.spawnArgs(ipc.SpawnArgs{Task: "prompt,status:0.5,sleep:10m,stop", Name: "working"})
 	failed := c.spawnArgs(ipc.SpawnArgs{Task: "prompt,stopfail:server_error", Name: "failed"})
 	c.waitState(failed.ID, ipc.StateNeedsYou)
 
@@ -332,6 +337,32 @@ func TestTheTrodBotKeepsWithinTheWeeksAllotment(t *testing.T) {
 	}
 	if !slices.Equal(kinds, []string{"freeze.on trod", "freeze.off trod"}) {
 		t.Errorf("freezes = %v", kinds)
+	}
+}
+
+func TestTheTrodBotLeavesAPeersRowsToItsOwnCore(t *testing.T) {
+	// As newPeerCore, but with no cleanup that takes the core's lock, so a
+	// panic under it fails the test at once rather than hanging it.
+	c := &Core{
+		version: "test", paths: paths.Paths{State: t.TempDir()}, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessions: map[string]*session{}, published: map[string]ipc.Session{}, subs: map[*subscriber]bool{}, hues: map[string]int{},
+	}
+	cfg := config.Default()
+	cfg.Remote.Name = "Mac"
+	cfg.Trod.On, cfg.Trod.Start, cfg.Trod.End, cfg.Trod.Away, cfg.Trod.KeepAwake = true, "00:00", "00:00", 0, false
+	c.useConfig(cfg)
+	c.mach = &ipc.Machine{Name: "Mac"}
+	c.peers = map[string]*peerState{"Asahi": {name: "Asahi", stop: func() {}, rows: map[string]ipc.Session{
+		"s1": {ID: "s1", Name: "on the Asahi", State: ipc.StateWorking},
+	}}}
+	// The list carries the peer's row, which is no session of this core's:
+	// the report and the sweep, which once took every row for one, stopped
+	// the core on it.
+	if !c.trodSweep() {
+		t.Fatal("another sweep was under way")
+	}
+	for _, s := range c.trodReport().Sessions {
+		t.Errorf("reported %+v", s)
 	}
 }
 
@@ -382,7 +413,7 @@ func TestTheTrodBotKeepsToTheDayLine(t *testing.T) {
 	// That is under the 90% it may use, but this is the week's fifth day,
 	// whose line is five sevenths of it, 64%.
 	c := setupWith(t, agentConfig{statusLine: true, env: map[string]string{"IRIE_FAKE_WEEK": "70"}, extra: trodSection("retry = \"1s\"\npace = true\n")})
-	working := c.spawnArgs(ipc.SpawnArgs{Task: "prompt,status:0.5,sleep:45s,stop", Name: "working"})
+	working := c.spawnArgs(ipc.SpawnArgs{Task: "prompt,status:0.5,sleep:10m,stop", Name: "working"})
 	row := c.waitState(working.ID, ipc.StateFrozen)
 	if !strings.HasPrefix(row.Detail, "Frozen by the trod bot: the week's plan use is at 70%, past today's line of 64%") {
 		t.Errorf("detail = %q", row.Detail)
@@ -479,7 +510,7 @@ func TestARunStartedByHandGoesOnUntilNothingIsLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(cv.Pending) != 1 || cv.Pending[0].From != "trod" ||
-		!strings.HasPrefix(cv.Pending[0].Text, "[Irie] The trod bot: your last turn stopped on an API error (server_error). The user wants you to keep going without them, so carry on") {
+		!strings.HasPrefix(cv.Pending[0].Text, "["+brand.Name+"] The trod bot: your last turn stopped on an API error (server_error). The user wants you to keep going without them, so carry on") {
 		t.Errorf("pending = %+v", cv.Pending)
 	}
 	c.waitState(s.ID, ipc.StateDone)
@@ -557,7 +588,7 @@ func TestTheTrodBotWaitsWhileYouAreAtTheMac(t *testing.T) {
 	if sent := c.trodSends(s.ID); len(sent) != 1 || sent[0].Str("reason") != "question" || sent[0].Str("how") != "typed" {
 		t.Errorf("night.sent = %+v", sent)
 	}
-	if typed := c.typedTo(s.ID); len(typed) != 1 || !strings.HasPrefix(typed[0], "[Irie] The trod bot: you asked the user something, but they are away and can’t answer.") {
+	if typed := c.typedTo(s.ID); len(typed) != 1 || !strings.HasPrefix(typed[0], "["+brand.Name+"] The trod bot: you asked the user something, but they are away and can’t answer.") {
 		t.Errorf("typed %q", typed)
 	}
 	if r := c.trodReport(); !r.Works || r.IdleSeconds == nil || *r.IdleSeconds != 16*60 {
@@ -636,7 +667,7 @@ func TestTheTrodBotsChoices(t *testing.T) {
 	c := trodCore(t, trodSection("retry = \"10m\"\nnudges = 3\nwithin = \"24h\"\n"))
 	s := c.shiftAt(now)
 	due := func(x *session) (string, bool) {
-		d, work := c.trodNext(x, now, s, time.Time{})
+		d, work, _ := c.trodNext(x, now, s, time.Time{})
 		if d == nil {
 			return "", work
 		}
@@ -681,6 +712,20 @@ func TestTheTrodBotsChoices(t *testing.T) {
 	// Waiting on work of its own in the background, it will wake.
 	bg := stopped("i", now.Add(-time.Hour), event.Event{Kind: event.TurnEnded, Data: map[string]any{"waiting": 1}})
 	check("background", bg, "", true)
+	// So it will while it waits on its helpers or teammates still at work,
+	// though its Stop named nothing in the background (DESIGN §5.3), and
+	// its question waits for them too.
+	helped := stopped("s", now.Add(-time.Hour), event.Event{Kind: event.SubagentStarted, Agent: "sub:a1", Data: map[string]any{"agent_type": "Explore"}}, asks)
+	check("waiting on a helper", helped, "", true)
+	teamed := stopped("t", now.Add(-time.Hour), asks)
+	teamed.team = []team.Teammate{{Session: "t-1", Name: "seed-finder", Working: true}}
+	check("waiting on a teammate", teamed, "", true)
+	if !rowAtWork(teamed.wire()) || rowAtWork(stopped("u", now, ended).wire()) {
+		t.Error("a session waiting on its teammate is not counted as working, or a finished one is")
+	}
+	teamed.team[0].Working = false
+	check("its teammate waits for a message", teamed, "question", true)
+	teamed.team[0].Working = true
 	// Parked, frozen or delegated: not the shift's.
 	parked := stopped("j", now.Add(-time.Hour), failed("server_error"), event.Event{Kind: event.UIParked})
 	check("parked", parked, "", false)
@@ -738,7 +783,7 @@ func TestTheTrodBotsChoices(t *testing.T) {
 		name  string
 		x     *session
 		spend bool
-	}{{"works", works, true}, {"background", bg, true}, {"limit", limit, false}, {"overloaded", stopped("q", now, failed("overloaded")), false}, {"done", stopped("r", now, ended), false}} {
+	}{{"works", works, true}, {"background", bg, true}, {"helped", helped, true}, {"teamed", teamed, true}, {"limit", limit, false}, {"overloaded", stopped("q", now, failed("overloaded")), false}, {"done", stopped("r", now, ended), false}} {
 		if got := c.spendsAlone(x.x, now); got != x.spend {
 			t.Errorf("%s spends alone: %v", x.name, got)
 		}
@@ -755,7 +800,7 @@ func TestTheTrodBotsChoices(t *testing.T) {
 	if s := hand.shiftAt(now); !s.in || !s.hand || !s.away || !s.works() || !s.from.Equal(now.Add(-time.Minute)) || !s.until.IsZero() {
 		t.Errorf("by hand: %+v", s)
 	}
-	if note := trodNote(hand.shiftAt(now), trodQuestion, trodAtStop, "", true); !strings.HasPrefix(note, "[Irie] The trod bot: the user wants you to keep going without them, and won’t answer you.") {
+	if note := trodNote(hand.shiftAt(now), trodQuestion, trodAtStop, "", true); !strings.HasPrefix(note, "["+brand.Name+"] The trod bot: the user wants you to keep going without them, and won’t answer you.") {
 		t.Errorf("note by hand: %q", note)
 	}
 	hand.trodHand.Until = now.Add(-time.Second)
@@ -769,7 +814,7 @@ func TestTheTrodBotsChoices(t *testing.T) {
 
 	// Questions off: a question waits for the user.
 	off := trodCore(t, trodSection("questions = false\n"))
-	if d, _ := off.trodNext(stopped("o", now, asks), now, off.shiftAt(now), time.Time{}); d != nil {
+	if d, _, _ := off.trodNext(stopped("o", now, asks), now, off.shiftAt(now), time.Time{}); d != nil {
 		t.Errorf("questions off: %+v", d)
 	}
 }
@@ -790,7 +835,7 @@ func TestTheTrodBotKeepsItsHoursAndYourRules(t *testing.T) {
 		t.Fatalf("shift = %+v", s)
 	}
 	note := trodNote(s, trodLimit, trodTyped, "", true)
-	want := "[Irie] The trod bot: the usage limit that stopped you has reset. The user is away until 07:00, so carry on with your task from where you stopped. " +
+	want := "[" + brand.Name + "] The trod bot: the usage limit that stopped you has reset. The user is away until 07:00, so carry on with your task from where you stopped. " +
 		"The user’s rules for the night, which you must follow: 1. Never touch production. 2. Keep to the docs folder. " +
 		"Their guidelines, for when you decide: 1. Prefer small commits. " +
 		"Leave for the user only what needs them: a login or password, an approval in their browser or on their phone, or a permission prompt, and say in one line what you left them and why. If nothing is left that you can do, say so in one line and stop."

@@ -23,9 +23,17 @@
 //	stop:ask          Stop whose last message asks the user a question
 //	stop:asks         the same, asking again each time a Stop hook sends
 //	                  the turn on
+//	stop:faster       Stop whose last message says the change is faster,
+//	                  and stop:same one that says its output is unchanged,
+//	                  each saying so again when a Stop hook sends it on
+//	ab:<verdict>      a Bash call that runs `irie ab`, whose report says
+//	                  faster, slower, even (neither) or differs
 //	write:<file>      write a file in the agent's folder, as an edit does
 //	commit            git add -A and git commit in the agent's folder
 //	stopfail:<error>  StopFailure
+//	limit:<family>    StopFailure at a model family's own usage limit, as
+//	                  Claude Code reports Fable's: rate_limit, with its
+//	                  message "You've reached your Fable limit. …"
 //	sub:<id>:<steps>  SubagentStart, the steps (joined by +) inside the
 //	                  subagent, then SubagentStop
 //	sleep:<duration>  a pause
@@ -39,10 +47,19 @@
 //	                  agent's process group, and a shell in a group of its
 //	                  own with a child of its own, as a tool's background
 //	                  job may be; the log records their pids
+//	box               while idle, draw Claude Code's prompt before each
+//	                  line, between two rules, with the cursor after its
+//	                  mark, so what is typed shows in it as the terminal
+//	                  echoes it
+//	box:away          the same, with the cursor under it instead, so what
+//	                  is typed never shows in the prompt, as when something
+//	                  else takes the keys
 //
 // Any other task runs the script "prompt". After the script the agent idles:
 // each line typed is a prompt and a turn, and EOF, Ctrl-D at the start of a
-// line or a hangup ends the session with SessionEnd. As Claude Code runs
+// line or a hangup ends the session with SessionEnd. A line that starts with
+// / is a command, run as Claude Code runs its own, with no turn: /model NAME
+// switches the model (command), any other is unknown. As Claude Code runs
 // its terminal raw, the agent turns the terminal's line editing off, so a
 // line of any length reaches it whole: a terminal that edits lines cuts one
 // longer than MAX_CANON, 1024 bytes on macOS. With --resume and no task it starts from a
@@ -70,13 +87,24 @@
 //	                       plugin as <name>@inline, as Claude Code does, so
 //	                       the probe hands sessions Irie's skills; unset, the
 //	                       probe finds neither and sessions get none
+//	IRIE_FAKE_MCP          when set, --help lists --mcp-config, so the probe
+//	                       hands sessions Irie's MCP servers; the flag is
+//	                       taken and kept in argv either way
 //	IRIE_FAKE_IGNORE_TERM  when set, SIGTERM is logged and ignored, as by an
 //	                       agent that hangs
 //	IRIE_FAKE_PACE         a pause before each step, such as 300ms
 //	IRIE_FAKE_WEEK         how much of the plan's week the status line says
 //	                       is used, in percent, resetting in three days
+//	IRIE_FAKE_TURNS        how the turns of typed lines go, in order, comma
+//	                       separated, each a script whose steps are joined
+//	                       by +, such as stopfail:server_error,sleep:3s+stop;
+//	                       the turns after them stop, as by default
 //	IRIE_FAKE_LOG          the log file; by default fakeagent.ndjson next to
 //	                       the --settings file
+//	IRIE_FAKE_SCRIPT       the script a task that is not one runs, in place
+//	                       of "prompt"
+//	IRIE_FAKE_SAY          a file whose text a plain stop step's turn ends
+//	                       with, as its last message, when the file exists
 package main
 
 import (
@@ -98,6 +126,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 const defaultVersion = "2.1.300"
@@ -108,6 +138,7 @@ type options struct {
 	model, effort, mode, settings, sessionID, name, resume string
 	agents, agent                                          string
 	appendPrompt                                           string // --append-system-prompt, taken and kept in argv
+	mcpConfig                                              string // --mcp-config, taken and kept in argv
 	version, help                                          bool
 	task                                                   string
 	plugins                                                []string // --plugin-dir, repeatable
@@ -169,6 +200,8 @@ func parseArgs(args []string) (options, error) {
 		case "--plugin-dir":
 			o.plugins = append(o.plugins, "")
 			dst = &o.plugins[len(o.plugins)-1]
+		case "--mcp-config":
+			dst = &o.mcpConfig
 		case "--agents":
 			dst = &o.agents
 		case "--agent":
@@ -238,6 +271,7 @@ Options:
   --append-system-prompt <prompt>  Append a system prompt to the default system prompt
   --effort <level>           Effort level for the current session
   -h, --help                 Display help for command
+  --mcp-config <configs...>  Load MCP servers from JSON files or strings
   --model <model>            Model for the current session
   -n, --name <name>          Set a display name for this session
   --permission-mode <mode>   Permission mode to use for the session
@@ -285,6 +319,9 @@ func run(args []string) int {
 		}
 		if os.Getenv("IRIE_FAKE_PLUGINS") == "" {
 			h = strings.Replace(h, "  --plugin-dir <path>        Load a plugin from a directory for this session only\n", "", 1)
+		}
+		if os.Getenv("IRIE_FAKE_MCP") == "" {
+			h = strings.Replace(h, "  --mcp-config <configs...>  Load MCP servers from JSON files or strings\n", "", 1)
 		}
 		fmt.Print(h)
 		return 0
@@ -453,7 +490,7 @@ func atLeast(v, min string) bool {
 var matcherSupport = map[string]bool{
 	"PreToolUse": true, "PostToolUse": true, "PostToolUseFailure": true, "PermissionRequest": true,
 	"Notification": true, "SessionStart": true, "SessionEnd": true, "StopFailure": true,
-	"SubagentStart": true, "SubagentStop": true,
+	"SubagentStart": true, "SubagentStop": true, "PreModelSwitch": true, "PostModelSwitch": true,
 }
 
 var exact = regexp.MustCompile(`^[A-Za-z0-9_\- ,|]+$`)
@@ -489,10 +526,13 @@ type agent struct {
 	model      string
 	in         *bufio.Reader
 	pace       time.Duration
+	turns      int // the turns of typed lines that IRIE_FAKE_TURNS scripted so far
 
 	mu     sync.Mutex // one hook at a time
+	warm   bool       // a prompt went to the model, so its prompt cache is warm
 	tools  int
 	writes int
+	box    string // the box step: idle, it draws Claude Code's prompt; "in" or "away", where the cursor waits
 }
 
 func newAgent(o options, version string) (*agent, error) {
@@ -556,7 +596,9 @@ func (a *agent) record(v map[string]any) {
 func (a *agent) run() int {
 	rawLines()
 	env := map[string]string{}
-	for _, k := range []string{"IRIE_SESSION", "IRIE_SOCKET", "IRIE_BIN", "TMUX", "TMUX_PANE"} {
+	// The product's own variables, by the brand's names (IRIE_SESSION for
+	// Irie, PESTO_SESSION for a copy called Pesto).
+	for _, k := range []string{brand.Env("SESSION"), brand.Env("SOCKET"), brand.Env("BIN"), "TMUX", "TMUX_PANE"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env[k] = v
 		}
@@ -587,12 +629,23 @@ func (a *agent) run() int {
 	if a.o.resume != "" {
 		source = "resume"
 	}
+	// IRIE_FAKE_BOX draws Claude Code's prompt box from the start, as a
+	// resumed agent's shows ("in", or "away" for a cursor elsewhere).
+	if b := os.Getenv("IRIE_FAKE_BOX"); b != "" {
+		a.box = b
+	}
 	a.fire("SessionStart", source, map[string]any{"source": source, "model": a.model})
 
 	first, _, _ := strings.Cut(strings.TrimSpace(a.o.task), "\n")
 	steps, err := parseScript(first)
 	if err != nil {
 		steps = []step{{kind: "prompt"}}
+		if script := os.Getenv("IRIE_FAKE_SCRIPT"); script != "" {
+			if steps, err = parseScript(script); err != nil {
+				fmt.Fprintln(os.Stderr, "fakeagent: IRIE_FAKE_SCRIPT:", err)
+				return 2
+			}
+		}
 	}
 	if strings.TrimSpace(a.o.task) == "" {
 		steps = nil
@@ -606,6 +659,9 @@ func (a *agent) run() int {
 	}
 	fmt.Println("idle")
 	for {
+		if a.box != "" {
+			drawPrompt(a.box == "away")
+		}
 		line, ok := a.line()
 		if !ok {
 			a.end("other")
@@ -615,8 +671,122 @@ func (a *agent) run() int {
 			continue
 		}
 		fmt.Println("› " + line)
+		if strings.HasPrefix(line, "/") {
+			a.command(line)
+			continue
+		}
 		a.fire("UserPromptSubmit", "", map[string]any{"prompt": line})
-		a.stop("")
+		steps := a.nextTurn()
+		if steps == nil {
+			a.stop("")
+			continue
+		}
+		for _, s := range steps {
+			if code, exit := a.do(s, nil); exit {
+				return code
+			}
+		}
+	}
+}
+
+// nextTurn is the script of the next turn of a typed line, from
+// IRIE_FAKE_TURNS; nil once those are used up, or when a script does not
+// read.
+func (a *agent) nextTurn() []step {
+	turns := strings.Split(os.Getenv("IRIE_FAKE_TURNS"), ",")
+	if a.turns >= len(turns) || strings.TrimSpace(turns[a.turns]) == "" {
+		return nil
+	}
+	script := strings.ReplaceAll(turns[a.turns], "+", ",")
+	a.turns++
+	steps, err := parseScript(script)
+	if err != nil {
+		return nil
+	}
+	a.record(map[string]any{"t": "turn", "n": a.turns, "script": script})
+	return steps
+}
+
+// command runs a command typed at the prompt as Claude Code runs its own,
+// with no turn and no UserPromptSubmit. /model NAME runs the PreModelSwitch
+// hooks; when none allows the switch and the prompt cache is warm, it asks
+// first, and a line of 1 confirms. It then switches, saves NAME as the
+// default for new sessions in CLAUDE_CONFIG_DIR's settings.json, when that
+// is set, so a test never writes the user's own, and runs the
+// PostModelSwitch hooks. The log records each.
+func (a *agent) command(line string) {
+	name, to, _ := strings.Cut(strings.TrimPrefix(line, "/"), " ")
+	to = strings.TrimSpace(to)
+	if name != "model" || to == "" {
+		fmt.Println("⏺ Unknown command: /" + name)
+		a.record(map[string]any{"t": "command", "line": line})
+		return
+	}
+	fields := func() map[string]any {
+		return map[string]any{"from_model": a.model, "to_model": to, "requested_model": to, "source": "command",
+			"context_tokens": 1000, "prompt_cache_warm": a.warm, "cache_ttl": "1h"}
+	}
+	decision := ""
+	rank := map[string]int{"": 0, "allow": 1, "ask": 2, "deny": 3}
+	for _, out := range a.fire("PreModelSwitch", to, fields()) {
+		var r struct {
+			Decision string `json:"decision"`
+			Specific struct {
+				PermissionDecision string `json:"permissionDecision"`
+			} `json:"hookSpecificOutput"`
+		}
+		if json.Unmarshal([]byte(out), &r) != nil {
+			continue
+		}
+		d := r.Specific.PermissionDecision
+		if r.Decision == "block" {
+			d = "deny"
+		}
+		if rank[d] > rank[decision] {
+			decision = d
+		}
+	}
+	asked := decision == "ask" || decision == "" && a.warm
+	rec := map[string]any{"t": "model", "from": a.model, "to": to, "decision": decision, "asked": asked}
+	if decision == "deny" {
+		fmt.Println("⏺ A PreModelSwitch hook blocked the switch")
+		rec["switched"] = false
+		a.record(rec)
+		return
+	}
+	if asked {
+		fmt.Println("Switch to " + to + "? The prompt cache is warm, so the next request reads it all again. 1. Yes  2. No")
+		if l, ok := a.line(); !ok || strings.TrimSpace(l) != "1" {
+			rec["switched"] = false
+			a.record(rec)
+			return
+		}
+	}
+	a.model = to
+	a.saveModel(to)
+	a.fire("PostModelSwitch", to, fields())
+	fmt.Println("  ⎿  Set model to " + to + " and saved as your default for new sessions")
+	rec["switched"] = true
+	a.record(rec)
+}
+
+// saveModel saves model as the default for new sessions, as /model does:
+// in CLAUDE_CONFIG_DIR's settings.json, keeping its other keys; with none
+// set it saves nothing.
+func (a *agent) saveModel(model string) {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		return
+	}
+	path := filepath.Join(dir, "settings.json")
+	m := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	m["model"] = model
+	b, _ := json.MarshalIndent(m, "", "  ")
+	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+		a.record(map[string]any{"t": "save_model", "err": err.Error()})
 	}
 }
 
@@ -643,6 +813,10 @@ func (a *agent) do(s step, sub *subagent) (int, bool) {
 		a.fire("UserPromptSubmit", "", map[string]any{"prompt": a.o.task})
 	case "tool":
 		a.tool(s.arg, sub)
+	case "test":
+		a.test(s.arg == "pass", sub)
+	case "ab":
+		a.ab(s.arg, sub)
 	case "permission":
 		a.permission(sub)
 	case "stop":
@@ -655,6 +829,10 @@ func (a *agent) do(s step, sub *subagent) (int, bool) {
 	case "commit":
 		out, err := exec.Command("/bin/sh", "-c", `git add -A && git commit -q -m "Fake work"`).CombinedOutput()
 		a.record(map[string]any{"t": "commit", "out": string(out), "err": errText(err)})
+	case "limit":
+		msg := "You've reached your " + strings.ToUpper(s.arg[:1]) + s.arg[1:] + " limit. Run /usage-credits to continue or switch models with /model."
+		fmt.Println("  ⎿  " + msg)
+		a.fire("StopFailure", "rate_limit", map[string]any{"error": "rate_limit", "error_details": "429 Too Many Requests", "last_assistant_message": msg})
 	case "stopfail":
 		fmt.Println("✕ API Error: " + s.arg)
 		a.fire("StopFailure", s.arg, map[string]any{"error": s.arg, "error_details": "fake " + s.arg, "last_assistant_message": "API Error: " + s.arg})
@@ -682,8 +860,25 @@ func (a *agent) do(s step, sub *subagent) (int, bool) {
 		a.status(s.arg)
 	case "kids":
 		a.kids()
+	case "box":
+		a.box = "in"
+		if s.arg != "" {
+			a.box = s.arg
+		}
 	}
 	return 0, false
+}
+
+// drawPrompt draws Claude Code's prompt as it stands empty: a rule, its
+// mark, a rule and a hint, then puts the cursor after the mark, where the
+// terminal echoes what is typed, or away under it all.
+func drawPrompt(away bool) {
+	rule := strings.Repeat("─", 40)
+	cursor := "\x1b[2A\r\x1b[2C"
+	if away {
+		cursor = "\n"
+	}
+	fmt.Print(rule + "\n❯ \n" + rule + "\n  ? for shortcuts" + cursor)
 }
 
 // kids starts the children of the kids step.
@@ -769,12 +964,18 @@ func loadStatusLine(value string) string {
 // reference describes: the agent goes on, then stops again with
 // stop_hook_active set, at most 8 times in a row. how is "bg" for a turn
 // that leaves a shell task running in the background, "ask" for one whose
-// last message asks the user something, and "turn" for a teach-mode request
-// that the user write a part at a TODO(human), which ends in a full stop.
+// last message asks the user something, "turn" for a teach-mode request
+// that the user write a part at a TODO(human), which ends in a full stop,
+// "passes" for one that says the tests pass and keeps saying so, and
+// "faster" and "same" for one that says so of its change and keeps saying
+// so.
 func (a *agent) stop(how string) {
 	fmt.Println("✓ done")
 	first, _, _ := strings.Cut(strings.TrimSpace(a.o.task), "\n")
 	msg, tasks := "Done: "+first, []any{}
+	if b, err := os.ReadFile(os.Getenv("IRIE_FAKE_SAY")); how == "" && err == nil {
+		msg = string(b)
+	}
 	switch how {
 	case "bg":
 		msg = "The install runs in the background; I'll report when it lands."
@@ -783,6 +984,12 @@ func (a *agent) stop(how string) {
 		msg = "It works. Shall I land it?"
 	case "turn":
 		msg = "Learn by doing\n\nThe notes file has its headings.\n\n**Your Task**: In notes.md, write the summary line under TODO(human).\n\nWeigh how short it can be and still be clear."
+	case "passes":
+		msg = "Done. All tests pass."
+	case "faster":
+		msg = "Done. The new build is 40% faster."
+	case "same":
+		msg = "Done. The output is unchanged."
 	}
 	for i := range 8 {
 		out := a.fire("Stop", "", map[string]any{"stop_hook_active": i > 0, "last_assistant_message": msg, "background_tasks": tasks, "session_crons": []any{}})
@@ -792,7 +999,7 @@ func (a *agent) stop(how string) {
 		}
 		a.record(map[string]any{"t": "continued", "context": more})
 		fmt.Println("↻ " + strings.SplitN(more, "\n", 2)[0])
-		if how != "asks" {
+		if how != "asks" && how != "passes" && how != "faster" && how != "same" {
 			msg = "I stopped on purpose."
 		}
 	}
@@ -903,6 +1110,64 @@ func rawLines() {
 	cmd.Run()
 }
 
+// test runs the tests with a Bash call, as Claude Code reports one: a run
+// that passes ends with PostToolUse and its output in tool_response, and
+// one that fails, by its exit code, with PostToolUseFailure and an error
+// whose first line is "Exit code 1", then the output.
+func (a *agent) test(pass bool, sub *subagent) {
+	id := a.toolID()
+	input := map[string]any{"command": "go test ./...", "description": "Run the tests"}
+	fmt.Println("● Bash: go test ./...")
+	pre := a.fire("PreToolUse", "Bash", sub.fields(map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": id}))
+	if reason := denied(pre); reason != "" {
+		a.record(map[string]any{"t": "denied", "tool": "Bash", "reason": reason})
+		return
+	}
+	if pass {
+		a.fire("PostToolUse", "Bash", sub.fields(map[string]any{
+			"tool_name": "Bash", "tool_input": input, "tool_use_id": id, "duration_ms": 12,
+			"tool_response": map[string]any{"stdout": "ok  \texample.com/fake\t0.012s\n", "stderr": "", "interrupted": false, "isImage": false},
+		}))
+		return
+	}
+	a.fire("PostToolUseFailure", "Bash", sub.fields(map[string]any{
+		"tool_name": "Bash", "tool_input": input, "tool_use_id": id, "duration_ms": 12, "is_interrupt": false,
+		"error": "Exit code 1\n--- FAIL: TestFake (0.00s)\n    fake_test.go:9: got 1, want 2\nFAIL\nFAIL\texample.com/fake\t0.012s\nFAIL",
+	}))
+}
+
+// ab runs `irie ab` with a Bash call (DESIGN §4.24), as Claude Code reports
+// one: a run whose outputs are the same ends with PostToolUse and its
+// report in tool_response, and one whose outputs differ exits 1, so with
+// PostToolUseFailure and the report in its error. verdict is faster,
+// slower, even or differs.
+func (a *agent) ab(verdict string, sub *subagent) {
+	id := a.toolID()
+	cmd := brand.Slug + " ab -n 10 ./gold ./new -- big.ldif"
+	input := map[string]any{"command": cmd, "description": "A/B the new build"}
+	fmt.Println("● Bash: " + cmd)
+	pre := a.fire("PreToolUse", "Bash", sub.fields(map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": id}))
+	if reason := denied(pre); reason != "" {
+		a.record(map[string]any{"t": "denied", "tool": "Bash", "reason": reason})
+		return
+	}
+	if verdict == "differs" {
+		a.fire("PostToolUseFailure", "Bash", sub.fields(map[string]any{
+			"tool_name": "Bash", "tool_input": input, "tool_use_id": id, "duration_ms": 30, "is_interrupt": false,
+			"error": "Exit code 1\noutput  differs at line 3:\n  gold  a\n  new   b\n" + brand.Slug + ": ab: new's output differs from gold's, so its times are for different work",
+		}))
+		return
+	}
+	words := "neither clearly faster nor slower"
+	if verdict == "faster" || verdict == "slower" {
+		words = verdict
+	}
+	a.fire("PostToolUse", "Bash", sub.fields(map[string]any{
+		"tool_name": "Bash", "tool_input": input, "tool_use_id": id, "duration_ms": 30,
+		"tool_response": map[string]any{"stdout": "time   1.2s   1.5s   25% more\n\nnew is " + words + ", with the same output\n", "stderr": "", "interrupted": false, "isImage": false},
+	}))
+}
+
 func (a *agent) tool(name string, sub *subagent) {
 	id, input := a.toolID(), a.toolInput(name)
 	fmt.Println("● " + name)
@@ -969,6 +1234,9 @@ func (a *agent) fire(event, value string, fields map[string]any) []string {
 	}
 	for k, v := range fields {
 		payload[k] = v
+	}
+	if event == "UserPromptSubmit" {
+		a.warm = true
 	}
 	body, _ := json.Marshal(payload)
 	var outputs []string

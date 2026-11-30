@@ -11,7 +11,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -20,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/filetx"
@@ -27,8 +27,8 @@ import (
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/journal"
 	"github.com/irie-people/irie/internal/localmodel"
+	"github.com/irie-people/irie/internal/plugins"
 	"github.com/irie-people/irie/internal/route"
-	"github.com/irie-people/irie/internal/statusline"
 )
 
 // settle is how long after its first turn ended a session counts as a
@@ -64,7 +64,8 @@ type outcome struct {
 	rated      string    // good or bad
 	escalated  bool
 	failedOver bool
-	cost       *float64 // from status.json, for a session that is gone
+	waited     time.Duration // the wait a delegation ran past, when it did
+	cost       *float64      // what a session that is gone cost, from its ledger (ledger.go)
 }
 
 func (o *outcome) apply(e event.Event) {
@@ -87,7 +88,31 @@ func (o *outcome) apply(e event.Event) {
 		o.escalated = true
 	case event.RouteFailover:
 		o.failedOver = true
+	case event.DelegateTimedOut:
+		if n, ok := e.Int("wait_ms"); ok && n > 0 {
+			o.waited = time.Duration(n) * time.Millisecond
+		}
 	}
+}
+
+// answered is how long a delegated session took to answer its subtask:
+// from its spawn to the end of its first turn, or at least the wait its
+// caller gave up at. Only delegations count: a session the user started
+// may work for hours on a task of its class, which says nothing of how soon
+// a subtask comes back.
+func (o *outcome) answered() (d time.Duration, atLeast, ok bool) {
+	if o.parent == "" || o.profile == "" || o.class == "" || o.spawned.IsZero() {
+		return 0, false, false
+	}
+	if !o.ended.IsZero() {
+		d, ok = max(o.ended.Sub(o.spawned), 0), true
+	}
+	// A turn can end with helpers still at work, which the caller waited
+	// on too.
+	if o.waited > d {
+		d, atLeast, ok = o.waited, true, true
+	}
+	return d, atLeast, ok
 }
 
 // verdict is how a session went, as far as Irie can tell: the user's
@@ -120,7 +145,7 @@ func (c *Core) outcome(id string) *outcome {
 }
 
 // loadOutcomes folds the journal into every session's outcome, those gone
-// included, and reads what a gone session cost from its status.json.
+// included, and reads what a gone session cost from its ledger.
 func (c *Core) loadOutcomes() {
 	evs, err := journal.Read(c.paths.Journal(), time.Time{})
 	if err != nil {
@@ -128,37 +153,36 @@ func (c *Core) loadOutcomes() {
 	}
 	for _, e := range evs {
 		switch e.Kind {
-		case event.SpawnRequested, event.TurnEnded, event.TurnFailed, event.OutcomeRated, event.OutcomeEscalated, event.RouteFailover:
+		case event.SpawnRequested, event.TurnEnded, event.TurnFailed, event.OutcomeRated, event.OutcomeEscalated, event.RouteFailover, event.DelegateTimedOut:
 			c.outcome(e.Session).apply(e)
+		case event.RouteFallback:
+			// A model's own usage limit still holds for new sessions
+			// after a restart (fallback.go).
+			c.noteLimit(family(e.Str("from")), e.Time())
 		}
 	}
 	for id, o := range c.outcomes {
-		if o.class == "" {
-			continue
-		}
-		var u statusline.Usage
-		if b, err := os.ReadFile(c.paths.StatusFile(id)); err == nil && json.Unmarshal(b, &u) == nil {
-			o.cost = u.CostUSD
+		if o.class != "" {
+			o.cost = c.goneCost(id)
 		}
 	}
 }
 
-// stats are the user's outcomes, by profile and class. The caller holds
-// c.mu.
+// stats are the user's outcomes, by profile and class, and how long each
+// profile took to answer. The caller holds c.mu.
 func (c *Core) stats(now time.Time) route.Stats {
 	var s route.Stats
 	for id, o := range c.outcomes {
+		if d, atLeast, ok := o.answered(); ok {
+			s.AddTime(o.profile, o.class, o.spawned, d, atLeast)
+		}
 		good, known := o.verdict(now)
 		if !known {
 			continue
 		}
 		cost := o.cost
 		if x := c.sessions[id]; x != nil {
-			if x.local {
-				cost = nil
-			} else if x.usage.CostUSD != nil {
-				cost = x.usage.CostUSD
-			}
+			cost = x.costUSD()
 		}
 		s.Add(o.profile, o.class, good, cost)
 	}
@@ -213,7 +237,7 @@ func (c *Core) localReady(name string, p config.Profile, probe bool) (need, budg
 	o, own, err := c.ollama(probe)
 	if err != nil {
 		if err == errLocalDown {
-			return 0, 0, "Irie's Ollama server is not running", false
+			return 0, 0, brand.Name + "'s Ollama server is not running", false
 		}
 		return 0, 0, err.Error(), false
 	}
@@ -229,7 +253,7 @@ func (c *Core) localReady(name string, p config.Profile, probe bool) (need, budg
 	}
 	i := slices.IndexFunc(ms, func(m ipc.LocalModel) bool { return m.Name == model })
 	if i < 0 {
-		return 0, 0, "no model " + model + "; irie setup local", false
+		return 0, 0, "no model " + model + "; " + brand.Slug + " setup local", false
 	}
 	m := ms[i]
 	machine := c.readMachine()
@@ -254,10 +278,12 @@ func (c *Core) localReady(name string, p config.Profile, probe bool) (need, budg
 // choose weighs the profiles in only for a task of class (DESIGN §6.4):
 // accuracy from the starting guesses and the user's outcomes, cost per
 // attempt from the guesses and what sessions cost, the plan's pressure,
-// and whether a local model fits now. With probe, a local profile that may
-// win is checked, starting Irie's Ollama server; without, it is judged as
-// it stands. The caller holds no lock.
-func (c *Core) choose(class, why string, only []string, probe bool) route.Choice {
+// and whether a local model fits now. With a wait, as for a subtask its
+// caller waits for, a profile that takes longer than that to answer is
+// passed over. With probe, a local profile that may win is checked,
+// starting Irie's Ollama server; without, it is judged as it stands. The
+// caller holds no lock.
+func (c *Core) choose(class, why string, only []string, wait time.Duration, probe bool) route.Choice {
 	r := c.cfg().Route
 	c.mu.Lock()
 	stats := c.stats(time.Now())
@@ -273,8 +299,13 @@ func (c *Core) choose(class, why string, only []string, probe bool) route.Choice
 			continue
 		}
 		counts := stats.Counts(name, class)
+		// A local model costs no tokens, so it has a floor of its own.
+		floor := r.MinAccuracy
+		if p.Local != nil {
+			floor = r.LocalMinAccuracy
+		}
 		cand := route.Candidate{
-			Profile: name, Accuracy: route.Accuracy(prior.Accuracy[class], r.PriorWeight, counts),
+			Profile: name, Accuracy: route.Accuracy(prior.Accuracy[class], r.PriorWeight, counts), Floor: floor,
 			Outcomes: counts.Good + counts.Bad, Cost: prior.Cost, Usable: true,
 		}
 		if mean, ok := stats.MeanCost(name, class); ok {
@@ -282,8 +313,17 @@ func (c *Core) choose(class, why string, only []string, probe bool) route.Choice
 				cand.Cost = mean / refMean
 			}
 		}
+		cand.Time, cand.Timed, cand.TimeAtLeast = stats.Time(name, class)
 		switch {
-		case p.Local != nil && cand.Accuracy < r.MinAccuracy:
+		case wait > 0 && cand.Timed > 0 && cand.Time >= wait:
+			// Its answer would come after the caller gave up waiting, so
+			// it is not probed either.
+			took := "answers in about " + route.Took(cand.Time)
+			if cand.TimeAtLeast {
+				took = "takes " + route.Took(cand.Time) + " or more"
+			}
+			cand.Usable, cand.Note = false, fmt.Sprintf("%s, past the %s wait", took, route.Took(wait))
+		case p.Local != nil && cand.Accuracy < floor:
 			// Below the floor it cannot win, so it is not probed.
 			cand.Usable, cand.Note = false, "not accurate enough for "+class+" work"
 		case p.Local != nil:
@@ -338,7 +378,13 @@ func (c *Core) autoRoute(a ipc.SpawnArgs, class, why string) (route.Choice, erro
 		}
 		only = route.Cheaper(parent, only, r.Priors())
 	}
-	ch := c.choose(class, why, only, true)
+	// A subtask taken over from a session still at work after its wait
+	// goes anywhere but where that session ran.
+	if a.Instead != "" {
+		slow := c.parentProfile(a.Instead)
+		only = slices.DeleteFunc(slices.Clone(only), func(p string) bool { return p == slow })
+	}
+	ch := c.choose(class, why, only, a.Wait, true)
 	switch {
 	case parent != "" && !ch.Met:
 		return ch, ipc.Errorf(ipc.CodeNeedsStronger, "this looks like %s work, and no profile cheaper than +%s is accurate enough for it (%s)", class, parent, ch.Reason)
@@ -370,14 +416,22 @@ func (c *Core) escalate(hash, class, profile string, now time.Time) {
 
 // delegateNote is what a Claude Code session is told about delegating, with
 // the profiles it can hand work to.
-const delegateNote = `[Irie] To save tokens, you can hand a small, self-contained subtask to a cheaper model: run ` + "`" + `"$IRIE_BIN" ctl delegate "<subtask>"` + "`" + ` with Bash. It runs the subtask in this directory on the cheapest profile accurate enough for it (%s), waits until it is done, and prints the result; it refuses a subtask that needs your accuracy. Delegate mechanical work, such as renames, docstrings, simple tests and summaries, on files you are not editing yourself, and keep planning, design and review. Run a long subtask in the background.`
+const delegateNote = `[` + brand.Name + `] To save tokens, you can hand a small, self-contained subtask to a cheaper model: run ` + "`" + `"$` + brand.EnvPrefix + `_BIN" ctl delegate "<subtask>"` + "`" + ` with Bash. It runs the subtask in this directory on the cheapest profile accurate enough for it (%s), waits until it is done, and prints the result; it refuses a subtask that needs your accuracy. Delegate mechanical work, such as renames, docstrings, simple tests and summaries, on files you are not editing yourself, and keep planning, design and review. Run a long subtask in the background.`
+
+// localOne and localMany follow delegateNote when local models are among
+// the profiles a session can hand work to: they cost no tokens at all.
+const (
+	localOne  = ` %s runs on a local model, which costs no tokens: prefer handing it every subtask that fits, such as reading and summarising files, searches, renames, docstrings and simple tests, and check what comes back.`
+	localMany = ` %s run on local models, which cost no tokens: prefer handing them every subtask that fits, such as reading and summarising files, searches, renames, docstrings and simple tests, and check what comes back.`
+)
 
 // delegateHint is the note for a session that may delegate: a Claude Code
 // session on a cloud profile with cheaper ones to hand work to, which was
 // not delegated itself. The caller holds c.mu.
 func (c *Core) delegateHint(x *session) string {
 	r := c.cfg().Route
-	if !r.Delegate || x.harness != "claude-code" || x.local || x.out == nil || x.out.parent != "" {
+	// An anonymous session's sandboxed shell can't reach Irie's ctl.
+	if !r.Delegate || x.harness != "claude-code" || x.local || x.out == nil || x.out.parent != "" || x.anon != "" {
 		return ""
 	}
 	cheaper := route.Cheaper(x.profile, r.Profiles, r.Priors())
@@ -385,15 +439,27 @@ func (c *Core) delegateHint(x *session) string {
 		return ""
 	}
 	names := make([]string, len(cheaper))
+	var local []string
 	for i, p := range cheaper {
 		names[i] = "+" + p
+		if q, ok := c.cfg().Profiles[p]; ok && q.Local != nil {
+			local = append(local, "+"+p)
+		}
 	}
-	return fmt.Sprintf(delegateNote, strings.Join(names, ", "))
+	note := fmt.Sprintf(delegateNote, strings.Join(names, ", "))
+	switch len(local) {
+	case 0:
+	case 1:
+		note += fmt.Sprintf(localOne, local[0])
+	default:
+		note += fmt.Sprintf(localMany, strings.Join(local[:len(local)-1], ", ")+" and "+local[len(local)-1])
+	}
+	return note
 }
 
 // failoverNote opens the task a failover carries on.
 func failoverNote(profile string) string {
-	return fmt.Sprintf("[Irie] This task ran on +%s, which stopped at its usage limit. What it did so far is in this directory: check it, then finish the task.\n\n", profile)
+	return fmt.Sprintf("["+brand.Name+"] This task ran on +%s, which stopped at its usage limit. What it did so far is in this directory: check it, then finish the task.\n\n", profile)
 }
 
 // failover carries a task on after its session stopped at a usage limit
@@ -444,6 +510,68 @@ func (c *Core) failover(id string) {
 	note(map[string]any{"to": s.ID, "profile": s.Profile})
 }
 
+// handOnNote opens a subtask taken over from a delegated session that was
+// still at work after its caller's wait.
+func handOnNote(profile string, wait time.Duration) string {
+	return fmt.Sprintf("["+brand.Name+"] This subtask ran on +%s, which was still at work after %s, so "+brand.Name+" stopped it. What it did so far is in this directory: check it, then finish the subtask.\n\n", profile, route.Took(wait))
+}
+
+// takeOver is the delegated session a spawn takes a subtask over from.
+type takeOver struct {
+	profile, class, why string
+	name                string
+	named               bool // the name was the user's
+}
+
+// checkHandOn checks a spawn that takes a delegated subtask over from a
+// session still at work after its caller's wait (irie ctl delegate), and
+// returns that session. Only a routed delegation of the same caller's is
+// taken over, and only once. The caller holds no lock.
+func (c *Core) checkHandOn(a ipc.SpawnArgs) (takeOver, error) {
+	if !a.Delegate || a.Profile != config.Auto || a.Wait <= 0 {
+		return takeOver{}, ipc.Errorf(ipc.CodeBadArgs, "only a routed delegation with a wait is taken over")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	x := c.sessions[a.Instead]
+	switch {
+	case x == nil || x.out == nil:
+		return takeOver{}, ipc.Errorf(ipc.CodeNotFound, "no session %q", a.Instead)
+	case x.out.parent != a.Parent || !x.out.routed:
+		return takeOver{}, ipc.Errorf(ipc.CodeBadArgs, "%s is not a routed subtask of the caller's", x.name)
+	case x.out.waited > 0:
+		return takeOver{}, ipc.Errorf(ipc.CodeBadArgs, "%s was taken over already", x.name)
+	}
+	// One that answered just as the wait ran out keeps its answer.
+	if _, helpers := x.subsAtWork(); !x.out.ended.IsZero() && !helpers {
+		return takeOver{}, ipc.Errorf(ipc.CodeBadArgs, "%s has answered", x.name)
+	}
+	t := takeOver{profile: x.profile, class: x.out.class, why: "the class of the subtask it takes over", name: x.name, named: x.named}
+	if t.class == "" {
+		t.class, t.why = route.Classify(a.Task, c.cfg().Route.Words)
+	}
+	return t, nil
+}
+
+// handOn stops the delegated session that a's subtask is taken over from,
+// which was still at work after the caller's wait, and records why: the
+// router counts that session's answer as taking at least the wait, so the
+// next subtask its caller waits as long for goes elsewhere. Irie closes it,
+// so reopen brings it back. The caller holds no lock.
+func (c *Core) handOn(a ipc.SpawnArgs, to string) {
+	c.mu.Lock()
+	if x := c.sessions[a.Instead]; x != nil {
+		c.record(x, event.Event{Source: event.SourceIrie, Kind: event.DelegateTimedOut, Data: map[string]any{"wait_ms": int(a.Wait / time.Millisecond), "to_profile": to}})
+		if err := c.closeLocked(a.Instead, true); err != nil {
+			c.log.Warn("hand on", "session", a.Instead, "err", err)
+		}
+	}
+	frames := c.changes()
+	c.mu.Unlock()
+	c.publish(frames)
+	c.publishClosed()
+}
+
 // rate takes the user's rating of a session's work.
 func (c *Core) rate(a ipc.RateArgs) error {
 	if a.Verdict != ipc.Good && a.Verdict != ipc.Bad {
@@ -468,8 +596,8 @@ func (c *Core) routeDry(a ipc.RouteArgs) (route.Choice, error) {
 	if strings.TrimSpace(a.Task) == "" {
 		return route.Choice{}, ipc.Errorf(ipc.CodeBadArgs, "empty task")
 	}
-	class, why := route.Classify(a.Task, c.cfg().Route.Words)
-	ch, err := c.autoRoute(ipc.SpawnArgs{Task: a.Task, Delegate: a.Parent != "", Parent: a.Parent}, class, why)
+	class, why := c.classify(a.Task)
+	ch, err := c.autoRoute(ipc.SpawnArgs{Task: a.Task, Delegate: a.Parent != "", Parent: a.Parent, Wait: a.Wait}, class, why)
 	if err != nil && ch.Class == "" {
 		return ch, err
 	}
@@ -495,7 +623,7 @@ func (c *Core) result(a ipc.ResultArgs) (ipc.ResultResult, error) {
 func (c *Core) autoNote() string {
 	var parts []string
 	for _, class := range route.Classes {
-		ch := c.choose(class, "", c.cfg().Route.Profiles, false)
+		ch := c.choose(class, "", c.cfg().Route.Profiles, 0, false)
 		to := ch.Profile
 		if to == "" {
 			to = "none"
@@ -525,17 +653,47 @@ func (toolHarness) Respond(event.Event, harness.HookReply) []byte { return nil }
 func (c *Core) tool(a ipc.ToolArgs) (ipc.Session, error) {
 	var args []string
 	var name, title string
+	// A plugin's tools are in the build only with their plugin (DESIGN
+	// §4.17).
+	for plugin, tools := range map[string][]string{
+		"vpn":       {ipc.ToolVPN},
+		"privacy":   {ipc.ToolSwitch, ipc.ToolAnon, ipc.ToolBrowser, ipc.ToolPrivacy},
+		"writing":   {ipc.ToolWrite},
+		"extension": {ipc.ToolExtension},
+	} {
+		if _, ok := plugins.Find(plugin); !ok && slices.Contains(tools, a.Name) {
+			return ipc.Session{}, notBuilt("The " + plugin + " plugin")
+		}
+	}
 	switch a.Name {
 	case ipc.ToolSetup:
 		args, name, title = []string{"setup", "local"}, "setup-local", "set up local models"
 	case ipc.ToolModels:
 		args, name, title = []string{"ctl", "local"}, "models", "local models and their memory"
 	case ipc.ToolReady:
-		args, name, title = []string{"setup"}, "setup", "get Irie ready"
+		args, name, title = []string{"setup"}, "setup", "get "+brand.Name+" ready"
 	case ipc.ToolSwitch:
-		return c.guide(guideSwitch)
+		return c.guide(guideSwitch, "")
+	// The privacy plugin's setups (DESIGN §4.17): each asks before it
+	// installs or changes anything, in the session's terminal.
+	case ipc.ToolAnon:
+		args, name, title = []string{"setup", "anon"}, "setup-anon", "set up anonymous research"
+	case ipc.ToolBrowser:
+		args, name, title = []string{"setup", "browser"}, "setup-browser", "set up Mullvad Browser for agents"
+	case ipc.ToolPrivacy:
+		args, name, title = []string{"setup", "privacy"}, "setup-privacy", "set up the privacy plugin"
+	// The VPN plugin's setup (DESIGN §4.18), which asks before it changes
+	// anything.
+	case ipc.ToolVPN:
+		args, name, title = []string{"setup", "vpn"}, "setup-vpn", "set up the VPN"
+	case ipc.ToolWrite:
+		return c.guide(guideWrite, a.Task)
+	// The browser extension plugin's setup, which writes the extension
+	// and the host's files and says the one step left in the browser.
+	case ipc.ToolExtension:
+		args, name, title = []string{"setup", "extension"}, "setup-extension", "set up "+brand.Name+" in your browser"
 	default:
-		return ipc.Session{}, ipc.Errorf(ipc.CodeBadArgs, "no tool %q; the tools are %s, %s, %s and %s", a.Name, ipc.ToolSetup, ipc.ToolModels, ipc.ToolReady, ipc.ToolSwitch)
+		return ipc.Session{}, ipc.Errorf(ipc.CodeBadArgs, "no tool %q; the tools are %s", a.Name, strings.Join([]string{ipc.ToolSetup, ipc.ToolModels, ipc.ToolReady, ipc.ToolSwitch, ipc.ToolAnon, ipc.ToolBrowser, ipc.ToolPrivacy, ipc.ToolVPN, ipc.ToolWrite, ipc.ToolExtension}, ", "))
 	}
 	p := config.Profile{Harness: "tool", Command: c.bin, Args: args, Env: map[string]string{}}
 	return c.spawnProfile(ipc.SpawnArgs{Task: title, Name: name}, false, "tool:"+a.Name, p, nil, map[string]any{})

@@ -28,6 +28,79 @@ struct ConfigResult: Decodable {
     var problem: String?
 }
 
+/// The plugins op's arguments: with on, it first turns a plugin, or one
+/// part of it, on or off (DESIGN §4.17), or with bundle, each plugin a
+/// bundle names (docs/proposals/plugin-panes.md). The core knows which key
+/// each takes in config.toml.
+struct PluginsArgs: Encodable {
+    var plugin: String?
+    var part: String?
+    var bundle: String?
+    var on: Bool?
+}
+
+struct PluginsResult: Decodable {
+    var plugins: [PluginInfo]
+    /// Your bundles; nil from a core from before them.
+    var bundles: [BundleInfo]?
+}
+
+/// One of Irie's plugins: features that go on and off together.
+struct PluginInfo: Decodable, Equatable, Identifiable {
+    var name: String
+    var title: String
+    var summary: String
+    var on: Bool
+    /// The words that set up each part in turn, such as :setup privacy.
+    var setup: String?
+    var parts: [Part]
+    /// The manifest a plugin of your own comes from, in the plugins
+    /// folder; nil for one of Irie's.
+    var manifest: String?
+    /// Why its manifest doesn't read: it has no switch until it does.
+    var problem: String?
+
+    var id: String { name }
+
+    /// One feature of a plugin, and how far it is set up on the core's
+    /// machine.
+    struct Part: Decodable, Equatable, Identifiable {
+        var name: String
+        var title: String
+        var summary: String
+        /// The config key that turns it on; nil when it has none of its own.
+        var `switch`: String?
+        /// Its own switch, as config.toml has it.
+        var on: Bool
+        /// ready, off, needs, plugin_off or held.
+        var state: String
+        var detail: String
+        /// The words that set it up, such as :setup anon.
+        var setup: String?
+        /// The tab it brings to the right sidebar (PluginPanes.swift), which
+        /// shows while it is on.
+        var pane: PluginPaneInfo?
+
+        var id: String { name }
+
+        /// It is on: ready, or needing something.
+        var isOn: Bool { state == "ready" || state == "needs" }
+
+        /// Its state in words, for a menu and a screen reader.
+        var stateWords: String {
+            switch state {
+            case "ready": return "ready"
+            // A pane that needs something has an app that doesn't answer.
+            case "needs" where pane?.isWeb == true: return "not running"
+            case "needs": return "needs setting up"
+            case "held": return "not in \(Brand.name) yet"
+            case "plugin_off": return "off with its plugin"
+            default: return "off"
+            }
+        }
+    }
+}
+
 /// A setting's value, as JSON.
 enum SettingValue: Encodable, Equatable {
     case string(String), bool(Bool), int(Int), number(Double), strings([String]), table([String: String]), null
@@ -71,26 +144,60 @@ struct CoreConfig: Decodable, Equatable {
     var dog: Dog
     /// The trod bot; nil from a core from before it.
     var trod: Trod?
-    /// Mullvad VPN control; nil from a core from before it.
+    /// VPN control (DESIGN §4.18); nil from a core from before it.
     var vpn: VPN?
+    /// The context store (DESIGN §4.13); nil from a core from before it.
+    var context: Context?
 
     struct VPN: Decodable, Equatable {
         var on: Bool
     }
+
+    /// How long a closed session's conversation stays in the context store
+    /// after its newest turn, in days; 0 keeps it for good.
+    struct Context: Decodable, Equatable {
+        var keepDays: Int
+        enum CodingKeys: String, CodingKey { case keepDays = "keep_days" }
+    }
     /// Nil from a core older than the learning settings.
     var learn: Learn?
+    /// How macOS shows its own alerts (DESIGN §4.11); nil from a core
+    /// older than the Alerts tab.
+    var alerts: Alerts?
+
+    /// The style of each of macOS's own alerts that System Settings
+    /// doesn't let you change: "" as macOS has it, banners or alerts.
+    struct Alerts: Decodable, Equatable {
+        var background: String
+        var privacy: String
+    }
 
     struct UI: Decodable, Equatable {
         var redOnDone: Bool
         /// How a helper beside its session is drawn: browser or terminal.
         var helperStyle: String
-        enum CodingKeys: String, CodingKey { case redOnDone = "red_on_done", helperStyle = "helper_style" }
+        /// Where a new session goes in the list: last, first or next.
+        var newTabs: String
+        /// What the strip under the terminal shows: cheer or tips.
+        var bar: String
+        /// Where a link clicked in a terminal opens: rolodex or browser.
+        var terminalLinks: String
+        enum CodingKeys: String, CodingKey {
+            case redOnDone = "red_on_done", helperStyle = "helper_style", newTabs = "new_tabs", bar
+            case terminalLinks = "terminal_links"
+        }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             redOnDone = try c.decode(Bool.self, forKey: .redOnDone)
             // A core from before helper styles has none: the cards.
             helperStyle = try c.decodeIfPresent(String.self, forKey: .helperStyle) ?? "browser"
+            // A core from before new_tabs puts a new session last.
+            newTabs = try c.decodeIfPresent(String.self, forKey: .newTabs) ?? "last"
+            // A core from before ui.bar shows the phrases.
+            bar = try c.decodeIfPresent(String.self, forKey: .bar) ?? "cheer"
+            // A core from before terminal links leaves them to the Mac.
+            terminalLinks = try c.decodeIfPresent(String.self, forKey: .terminalLinks) ?? "browser"
         }
     }
 
@@ -155,6 +262,8 @@ struct CoreConfig: Decodable, Equatable {
     struct Route: Decodable, Equatable {
         var profiles: [String]
         var minAccuracy: Double
+        /// A local model's floor; nil from a core that has none.
+        var localMinAccuracy: Double?
         var failover: Bool
         var delegate: Bool
         var accuracy: [String: [String: Double]]
@@ -162,6 +271,7 @@ struct CoreConfig: Decodable, Equatable {
         enum CodingKeys: String, CodingKey {
             case profiles, failover, delegate, accuracy, cost
             case minAccuracy = "min_accuracy"
+            case localMinAccuracy = "local_min_accuracy"
         }
     }
 
@@ -216,10 +326,13 @@ struct CoreConfig: Decodable, Equatable {
     struct Learn: Decodable, Equatable {
         var tutor: String
         var visual: Bool
+        /// Who draws the pictures: agent or tile; nil from a core older
+        /// than the Teach tile.
+        var pictures: String?
         var agentTips: Bool
         var links: [String: String]
         enum CodingKeys: String, CodingKey {
-            case tutor, visual, links
+            case tutor, visual, pictures, links
             case agentTips = "agent_tips"
         }
     }
@@ -255,6 +368,11 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var problem: String?
     /// Why the core refused the last change it refused.
     @Published var error: String?
+    /// Irie's plugins and how far each part is set up (DESIGN §4.17); nil
+    /// from a core from before them.
+    @Published private(set) var plugins: [PluginInfo]?
+    /// Your bundles (docs/proposals/plugin-panes.md).
+    @Published private(set) var bundles: [BundleInfo] = []
     /// Called once the core has taken a change: the agents' notes in the
     /// task bar's menu follow their profiles.
     var changed: @MainActor () -> Void = {}
@@ -267,12 +385,51 @@ final class SettingsModel: ObservableObject {
         self.client = client
     }
 
-    /// Reads the config in effect.
+    /// Reads the config in effect, and the plugins.
     func load() async {
         do {
             take(try await client.call("config", ConfigArgs(), timeout: 5, as: ConfigResult.self))
         } catch {
             self.error = "Couldn’t read the settings: \(error.localizedDescription)"
+        }
+        await loadPlugins()
+    }
+
+    /// Reads how the plugins stand. A core from before them leaves them nil.
+    func loadPlugins() async {
+        if let r = try? await client.call("plugins", PluginsArgs(), timeout: 5, as: PluginsResult.self) {
+            takePlugins(r)
+        }
+    }
+
+    private func takePlugins(_ r: PluginsResult) {
+        if r.plugins != plugins { plugins = r.plugins }
+        if (r.bundles ?? []) != bundles { bundles = r.bundles ?? [] }
+    }
+
+    /// Turns a plugin, or one part of it, on or off, then reads the config
+    /// again: its parts' switches show elsewhere too.
+    func setPlugin(_ plugin: String, part: String? = nil, on: Bool) {
+        setPlugins(PluginsArgs(plugin: plugin, part: part, on: on))
+    }
+
+    /// Turns each plugin a bundle names on or off at once.
+    func setBundle(_ bundle: String, on: Bool) {
+        setPlugins(PluginsArgs(bundle: bundle, on: on))
+    }
+
+    private func setPlugins(_ args: PluginsArgs) {
+        Task {
+            do {
+                let r = try await client.call("plugins", args, timeout: 10, as: PluginsResult.self)
+                takePlugins(r)
+                error = nil
+                changed()
+            } catch {
+                self.error = error.localizedDescription
+                await loadPlugins()
+            }
+            if let r = try? await client.call("config", ConfigArgs(), timeout: 5, as: ConfigResult.self) { take(r) }
         }
     }
 
@@ -321,6 +478,7 @@ final class SettingsModel: ObservableObject {
                     if pending.isEmpty { take(r) }
                     error = nil
                     changed()
+                    await loadPlugins()
                 } catch {
                     self.error = error.localizedDescription
                     if pending.isEmpty { await load() }
@@ -337,8 +495,10 @@ final class SettingsModel: ObservableObject {
     }
 
     /// Fills the model with a config no core sent, for `--snapshot`.
-    func loadFixture(_ r: ConfigResult) {
+    func loadFixture(_ r: ConfigResult, plugins: [PluginInfo]? = nil, bundles: [BundleInfo] = []) {
         take(r)
+        self.plugins = plugins
+        self.bundles = bundles
     }
 }
 
@@ -377,38 +537,49 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
     enum Tab: String, CaseIterable, Identifiable {
-        case general, appearance, agents, arch, trod, local, repos, learning
+        case general, tabs, appearance, agents, arch, trod, local, repos, plugins, learning, alerts
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .general: return "General"
+            case .tabs: return "Tabs"
             case .appearance: return "Appearance"
             case .agents: return "Agents"
             case .arch: return "Arch Agents"
             case .trod: return "Trod Bot"
             case .local: return "Local Models"
             case .repos: return "Repos"
+            case .plugins: return "Plugins"
             case .learning: return "Learning"
+            case .alerts: return "Alerts"
             }
         }
 
         var icon: String {
             switch self {
             case .general: return "gearshape"
+            case .tabs: return "rectangle.stack"
             case .appearance: return "paintpalette"
             case .agents: return "person.2"
             case .arch: return "shield.lefthalf.filled"
             case .trod: return "moon.stars"
             case .local: return "desktopcomputer"
             case .repos: return "folder"
+            case .plugins: return "puzzlepiece.extension"
             case .learning: return "graduationcap"
+            case .alerts: return "bell.badge"
             }
         }
     }
 
-    static let size = CGSize(width: 600, height: 560)
+    static let size = CGSize(width: 760, height: 560)
+
+    /// The app's defaults key for the tab on show, which the Plugins menu
+    /// sets before it opens the window.
+    static let tabKey = "settingsTab"
+    @AppStorage(SettingsView.tabKey) private var tab = Tab.general.rawValue
 
     /// What the core's settings hang on: a core to ask, and one that knows
     /// the config op.
@@ -418,10 +589,11 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             ForEach(Tab.allCases) { t in
                 Self.page(t, model: model)
                     .tabItem { Label(t.title, systemImage: t.icon) }
+                    .tag(t.rawValue)
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
@@ -436,13 +608,16 @@ struct SettingsView: View {
     static func page(_ t: Tab, model: SettingsModel) -> some View {
         switch t {
         case .general: GeneralSettings(model: model)
+        case .tabs: TabsSettings(model: model)
         case .appearance: AppearanceSettings(model: model)
         case .agents: AgentSettings(model: model)
         case .arch: ArchSettings(model: model)
         case .trod: TrodSettings(model: model)
         case .local: LocalSettings(model: model)
         case .repos: RepoSettings(model: model)
+        case .plugins: PluginSettings(model: model)
         case .learning: LearningSettings(model: model)
+        case .alerts: AlertsSettings(model: model)
         }
     }
 }
@@ -468,7 +643,7 @@ private struct SettingsForm<Content: View>: View {
             }
             if let p = model.problem {
                 Section {
-                    Label("config.toml doesn’t load as it stands, so Irie runs on what it loaded last. \(p)",
+                    Label("config.toml doesn’t load as it stands, so \(Brand.name) runs on what it loaded last. \(p)",
                           systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Theme.needs)
                         .textSelection(.enabled)
@@ -492,7 +667,7 @@ private struct WithConfig<Content: View>: View {
         switch store.link {
         case .online:
             if !store.canConfigure {
-                ContentUnavailableView("This Irie is too old for Settings", systemImage: "gearshape.arrow.triangle.2.circlepath",
+                ContentUnavailableView("This \(Brand.name) is too old for Settings", systemImage: "gearshape.arrow.triangle.2.circlepath",
                                        description: Text("Install a newer build to change these here, or edit config.toml."))
             } else if let c = model.config {
                 content(c)
@@ -508,7 +683,7 @@ private struct WithConfig<Content: View>: View {
         case .connecting:
             ProgressView()
         case let .offline(why):
-            ContentUnavailableView("Irie isn’t answering", systemImage: "bolt.horizontal.circle",
+            ContentUnavailableView("\(Brand.name) isn’t answering", systemImage: "bolt.horizontal.circle",
                                    description: Text("\(why) These settings are the core’s, so they show once it runs."))
         }
     }
@@ -523,6 +698,18 @@ private struct GeneralSettings: View {
     private static let delays = ["10s", "30s", "1m", "2m", "5m", "10m"]
     /// How long after a jot one that reads as more for it goes to its agent.
     private static let windows = ["0s", "1m", "2m", "5m", "10m"]
+    /// How long the context store keeps a closed session's conversation, in
+    /// days; 0 keeps it for good.
+    private static let keeps = [7, 30, 90, 365, 0]
+
+    private static func kept(_ days: Int) -> String {
+        switch days {
+        case 0: return "Forever"
+        case 7: return "For a week"
+        case 365: return "For a year"
+        default: return "For \(days) days"
+        }
+    }
 
     var body: some View {
         WithConfig(model: model) { c in
@@ -575,21 +762,25 @@ private struct GeneralSettings: View {
                 } footer: {
                     footnote("When a jot’s turn ends with work uncommitted or not yet in its branch, its card says what is left, and the dog sends it back between two of your prompts.")
                 }
+                if let keep = c.context?.keepDays {
+                    Section {
+                        Picker("Keep conversations", selection: model.binding(keep, "context.keep_days") { $0.context?.keepDays = $1 }) {
+                            ForEach(Self.keeps + (Self.keeps.contains(keep) ? [] : [keep]), id: \.self) { d in
+                                Text(Self.kept(d)).tag(d)
+                            }
+                        }
+                    } header: {
+                        Text("Conversations")
+                    } footer: {
+                        footnote("\(Brand.name) keeps each session’s conversation in git, a commit per turn, so you can fork it from any turn. Once a closed session’s last turn is this old, its conversation is deleted. Open sessions and turns you tagged stay.")
+                    }
+                }
                 Section {
                     Toggle("Read cost and plan use from Claude Code’s status line", isOn: model.bind(c, \.usage.statusLine, "usage.status_line"))
                 } header: {
                     Text("Usage")
                 } footer: {
-                    footnote("Irie becomes the status line of the sessions it starts from now on, and runs yours inside it.")
-                }
-                if c.vpn != nil {
-                    Section {
-                        Toggle("Show Mullvad VPN in Irie", isOn: model.bind(c, \.vpn!.on, "vpn.on"))
-                    } header: {
-                        Text("Mullvad VPN")
-                    } footer: {
-                        footnote("A shield in the title bar shows the VPN, File > VPN changes it, and every task bar takes :vpn on, :vpn off, :vpn se got or :vpn lockdown on. It needs the Mullvad VPN app. Irie never reads the account number, and agents can't change the VPN through Irie.")
-                    }
+                    footnote("\(Brand.name) becomes the status line of the sessions it starts from now on, and runs yours inside it.")
                 }
                 ConfigFileSection(path: model.path)
             }
@@ -631,8 +822,8 @@ private struct ConfigFileSection: View {
             }
         } footer: {
             footnote(exists
-                 ? "Changes here are written to this file as you make them, with your comments and layout kept. A hand edit applies when Irie next starts, or with your next change here."
-                 : "There is no file yet: Irie runs on its defaults, and your first change here makes it.")
+                 ? "Changes here are written to this file as you make them, with your comments and layout kept. A hand edit applies when \(Brand.name) next starts, or with your next change here."
+                 : "There is no file yet: \(Brand.name) runs on its defaults, and your first change here makes it.")
         }
     }
 
@@ -651,11 +842,14 @@ private struct ConfigFileSection: View {
 @MainActor
 private struct AppearanceSettings: View {
     @Environment(Store.self) private var store
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var model: SettingsModel
     @AppStorage(Palette.defaultsKey) private var theme = Palette.standard.id
     @AppStorage(AppearanceChoice.defaultsKey) private var appearance = AppearanceChoice.system.rawValue
     @AppStorage(TerminalEngine.defaultsKey) private var engine = ""
     @AppStorage(TerminalSelection.copyKey) private var copyOnSelect = true
+    @AppStorage(CodeThemes.defaultsKey) private var codeTheme = CodeThemes.standard
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         SettingsForm(model: model) {
@@ -668,10 +862,81 @@ private struct AppearanceSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: appearance) { AppearanceChoice.apply() }
+                HStack {
+                    Spacer()
+                    if let t = LookBook.shared.theme(theme) {
+                        Button("Change “\(t.name)”…") { make(.edit(t.id)) }
+                    }
+                    Button("Make a Theme…") { make(.new) }
+                }
             } header: {
                 Text("Theme")
             } footer: {
-                footnote("Each palette has a light and a dark set; Irie’s status line in the terminal follows it too.")
+                footnote("Each palette has a light and a dark set; \(Brand.name)’s status line in the terminal follows it too. Make a Theme starts from three colours of yours and works out the rest, easy to read in both.")
+            }
+            Section {
+                LabeledContent("Yours") {
+                    Text(LookBook.shared.layouts.isEmpty ? "None yet" : LookBook.shared.layouts.map(\.name).joined(separator: ", "))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+                HStack {
+                    Spacer()
+                    Button("Edit Layouts…") { make(.layouts(saving: false)) }
+                    Button("Save Layout…") { make(.layouts(saving: true)) }
+                }
+            } header: {
+                Text("Layouts")
+            } footer: {
+                footnote("A layout keeps how the window is arranged: what the right side shows, the sidebar and which side it is on, the details panel, the right sidebar and the text size. View › Layout puts one back, and ⌃⌘1 to ⌃⌘9 your first nine; Fn+X Fn+L Fn+R reverses the window.")
+            }
+            // Zen's own layout, apart from the window's (Zen.swift).
+            Section {
+                ZenPicker(selection: Bindable(store.zen).layout)
+                    .padding(.vertical, 4)
+                // Centred's alone, but always there, so nothing below it
+                // moves as the layout changes.
+                Picker("Centred column", selection: Bindable(store.zen).columns) {
+                    ForEach(ZenModel.widths, id: \.self) { n in Text("\(n) columns").tag(n) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(store.zen.layout != .centred)
+                LabeledContent("Text size") {
+                    HStack(spacing: 10) {
+                        Stepper(value: Binding(get: { Int(store.zen.textSize ?? Double(store.windowFontSize)) },
+                                               set: { store.setZenText(Double($0)) }), in: 9...28) {
+                            Text(store.zen.textSize.map { "\(Int($0)) pt" } ?? "\(Int(store.windowFontSize)) pt, as the window")
+                                .monospacedDigit()
+                        }
+                        // Always there, so the stepper never moves.
+                        Button("Same as the Window") { store.setZenText(nil) }
+                            .disabled(store.zen.textSize == nil)
+                    }
+                }
+                Toggle("Fill the screen", isOn: Binding(get: { store.zen.fullScreen }, set: { store.setZenFullScreen($0) }))
+                // The calm settings, which the core keeps (Zen.swift).
+                Toggle("Ask the agent to be gentle", isOn: Binding(get: { store.zen.gentle }, set: { store.setZenCalm(gentle: $0) }))
+                    .help("Zen asks each agent it shows to keep its words short, plain and kind, one question at a time")
+                Picker("Rests", selection: Binding(get: { store.zen.breaks }, set: { store.setZenCalm(breaks: $0) })) {
+                    Text("Off").tag(0)
+                    Text("Every 25 minutes").tag(25)
+                    Text("Every 50 minutes").tag(50)
+                    Text("Every 90 minutes").tag(90)
+                    if ![0, 25, 50, 90].contains(store.zen.breaks) {
+                        Text("Every \(store.zen.breaks) minutes").tag(store.zen.breaks)
+                    }
+                }
+                .help("After this long at the computer, zen offers a rest with a breath to follow; five minutes away counts as one")
+                Toggle("A word late at night", isOn: Binding(get: { store.zen.night }, set: { store.setZenCalm(night: $0) }))
+                    .help("Between 23:00 and 05:00, zen says once that your agents can carry on without you")
+                LabeledContent("History") {
+                    Button("Your Zen…") { store.zen.historyShown = true }
+                        .help("Each zen you’ve had, and the way back to any of them")
+                }
+            } header: {
+                Text("Zen")
+            } footer: {
+                footnote("Zen is a calm place, where you come before the work. Fn+Z, or View › Enter Zen Mode, shows the session on show with only its own panes, its card a bubble over the terminal, full screen unless you turn that off; Fn+Z again gives the window back as it was. Another session that would like you shows as one soft line. Zen teaches one small thing at a time, only when the moment is calm, and each change you keep becomes a version of your zen, kept on this Mac: Your Zen… shows them all, and the way back to any. ⌘+ and ⌘- in zen change zen’s own text size. Zen is no treatment: if things feel heavy, findahelpline.com lists free, confidential helplines near you.")
             }
             Section {
                 Picker("On the right", selection: Bindable(store).showTerminal) {
@@ -680,8 +945,8 @@ private struct AppearanceSettings: View {
                 }
                 .pickerStyle(.segmented)
                 LabeledContent("Terminal text") {
-                    Stepper(value: Binding(get: { Int(store.fontSize) }, set: { store.setFontSize(CGFloat($0)) }), in: 9...28) {
-                        Text("\(Int(store.fontSize)) pt").monospacedDigit()
+                    Stepper(value: Binding(get: { Int(store.windowFontSize) }, set: { store.setWindowFontSize(CGFloat($0)) }), in: 9...28) {
+                        Text("\(Int(store.windowFontSize)) pt").monospacedDigit()
                     }
                 }
                 if TerminalEngine.built.count > 1 {
@@ -695,9 +960,41 @@ private struct AppearanceSettings: View {
                 Text("Window")
             } footer: {
                 footnote((TerminalEngine.built.count > 1
-                    ? "View > Terminal (⌥⌘T) and ⌘+ and ⌘- change these too. Ghostty draws the terminals with your own Ghostty config, and its split keys move between a session and its teammates."
-                    : "View > Terminal (⌥⌘T) and ⌘+ and ⌘- change these too.")
+                    ? "View › Show Terminal (⌥⌘T) and ⌘+ and ⌘- change these too. Ghostty draws the terminals with your own Ghostty config, and its split keys move between a session and its teammates."
+                    : "View › Show Terminal (⌥⌘T) and ⌘+ and ⌘- change these too.")
                     + " In the terminal, drag to select, double-click for a word and triple-click for a line; a click still goes to the agent.")
+            }
+            Section {
+                switch (store.link, model.config) {
+                case let (.online, c?):
+                    Picker("Open links in", selection: model.bind(c, \.ui.terminalLinks, "ui.terminal_links")) {
+                        Text("Panes").tag("rolodex")
+                        Text("Your Browser").tag("browser")
+                    }
+                    .pickerStyle(.segmented)
+                default:
+                    Picker("Open links in", selection: .constant(store.terminalLinks)) {
+                        Text("Panes").tag("rolodex")
+                        Text("Your Browser").tag("browser")
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(true)
+                }
+            } header: {
+                Text("Links in the Terminal")
+            } footer: {
+                footnote("⌘-click a link in a terminal to open it. In the panes, a page opens on a Browser card beside its session, or on the one that shows it already, and a file on the Code card at its line. ⇧⌘-click opens a link in the other place. A mail address, a folder or a picture opens in its own app either way; an app or a script is shown in Finder, never run.")
+            }
+            Section {
+                Picker("Code colours", selection: $codeTheme) {
+                    ForEach(CodeThemes.families) { f in Text(f.name).tag(f.id) }
+                }
+                CodeSample(theme: CodeThemes.theme(codeTheme, dark: scheme == .dark))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } header: {
+                Text("Code")
+            } footer: {
+                footnote("How code cards in the panes colour code. A theme with a light and a dark set follows the window’s appearance; \(Brand.name)’s own takes the terminal’s colours. A card’s ⋯ menu changes it too.")
             }
             Section {
                 switch (store.link, model.config) {
@@ -735,15 +1032,23 @@ private struct AppearanceSettings: View {
     }
 }
 
+extension AppearanceSettings {
+    /// Opens Make a Theme on what was asked for (ThemeMaker.swift).
+    fileprivate func make(_ r: LookBook.Request) {
+        LookBook.shared.request = r
+        openWindow(id: ThemeMaker.windowID)
+    }
+}
+
 /// The palettes as small pictures of the sidebar, in the mode the window
-/// is drawn in.
+/// is drawn in: Irie's, then yours.
 private struct PalettePicker: View {
     @Binding var selection: String
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 14) {
-            ForEach(Palette.all) { p in
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 120), spacing: 14)], spacing: 12) {
+            ForEach(Palette.all + LookBook.shared.themes.map(\.palette)) { p in
                 let on = selection == p.id
                 Button { selection = p.id } label: {
                     VStack(spacing: 6) {
@@ -870,7 +1175,7 @@ private struct ProfileEditor: View {
                 .foregroundStyle(.secondary)
         } else if profile.local != nil {
             LabeledContent("Runs") { Text("Claude Code on a local model").foregroundStyle(.secondary) }
-            CommitField(title: "Model", prompt: "the one irie setup local chose",
+            CommitField(title: "Model", prompt: "the one \(Brand.slug) setup local chose",
                         value: model.bind(profile: name, profile, \.model, "model"))
         } else {
             Picker("Model", selection: model.bind(profile: name, profile, \.model, "model")) {
@@ -903,6 +1208,8 @@ private struct RouteSection: View {
     let config: CoreConfig
     /// The floor while its slider is dragged; sent when it is let go.
     @State private var floor: Double?
+    /// The same for local models.
+    @State private var localFloor: Double?
 
     var body: some View {
         let c = config
@@ -922,10 +1229,25 @@ private struct RouteSection: View {
                         .frame(width: 40, alignment: .trailing)
                 }
             }
+            if let local = c.route.localMinAccuracy {
+                LabeledContent("Floor for local models") {
+                    HStack {
+                        Slider(value: Binding(get: { localFloor ?? local }, set: { localFloor = $0 }), in: 0.3...1) { editing in
+                            guard !editing, let f = localFloor else { return }
+                            model.binding(local, "route.local_min_accuracy") { $0.route.localMinAccuracy = $1 }.wrappedValue = (f * 100).rounded() / 100
+                            localFloor = nil
+                        }
+                        .frame(width: 200)
+                        Text("\(Int(((localFloor ?? local) * 100).rounded()))%")
+                            .monospacedDigit()
+                            .frame(width: 40, alignment: .trailing)
+                    }
+                }
+            }
         } header: {
             Text("Auto")
         } footer: {
-            footnote("Auto runs each task on the agent with the lowest cost per success among those at least this accurate for the task’s size. At 90% medium work stays on the strongest.")
+            footnote("Auto runs each task on the agent with the lowest cost per success among those at least this accurate for the task’s size. At 90% medium work stays on the strongest. A local model costs no tokens, so it can have a lower floor and take more of the work.")
         }
         Section {
             ForEach(routable, id: \.self) { name in
@@ -981,7 +1303,7 @@ private struct LocalSettings: View {
                         external = on
                         if !on, !c.local.url.isEmpty { model.reset("local.url") }
                     })) {
-                        Text("Irie runs its own").tag(false)
+                        Text("\(Brand.name) runs its own").tag(false)
                         Text("One you run").tag(true)
                     }
                     .pickerStyle(.radioGroup)
@@ -995,7 +1317,7 @@ private struct LocalSettings: View {
                 } header: {
                     Text("Server")
                 } footer: {
-                    footnote("+local and +ollama:<model> run Claude Code on a model of this server. Irie’s own listens on 127.0.0.1 only.")
+                    footnote("+local and +ollama:<model> run Claude Code on a model of this server. \(Brand.name)’s own listens on 127.0.0.1 only.")
                 }
                 Section {
                     Picker("Context", selection: model.bind(c, \.local.context, "local.context")) {
@@ -1012,9 +1334,9 @@ private struct LocalSettings: View {
                         }
                     }
                 } header: {
-                    Text("Irie’s own server")
+                    Text("\(Brand.name)’s own server")
                 } footer: {
-                    footnote("These apply when Irie’s own server next starts. Below 64k tokens a coding agent loses its instructions.")
+                    footnote("These apply when \(Brand.name)’s own server next starts. Below 64k tokens a coding agent loses its instructions.")
                 }
                 .disabled(ext)
             }
@@ -1044,17 +1366,26 @@ private struct LearningSettings: View {
                         .pickerStyle(.radioGroup)
                         Toggle("Draw a picture where it helps", isOn: model.bind(c, \.learn!.visual, "learn.visual"))
                             .disabled(l.tutor == "off")
+                        if let pictures = l.pictures {
+                            Picker("Drawn by", selection: model.binding(pictures, "learn.pictures") { $0.learn?.pictures = $1 }) {
+                                Text("A local model, in the Teach tile: no tokens").tag("tile")
+                                Text("The agent, in its replies: uses tokens").tag("agent")
+                            }
+                            .pickerStyle(.radioGroup)
+                            .disabled(l.tutor == "off" || !l.visual)
+                        }
                     } header: {
                         Text("Tutor mode")
                     } footer: {
-                        footnote(Self.about(l.tutor) + " Sessions started from now on follow this; +explain or +teach in a task sets it for that task alone.")
+                        footnote(Self.about(l.tutor) + " Sessions started from now on follow this; +explain or +teach in a task sets it for that task alone."
+                            + (l.pictures == nil ? "" : " In the Teach tile (Help › Teach Tile, ⌃⌘T), a local model draws what you ask to have explained, from the session’s conversation, and the agent is asked to draw none, which saves the tokens its diagrams cost."))
                     }
                     Section {
-                        Toggle("Show Irie’s tips under Claude Code’s spinner", isOn: model.bind(c, \.learn!.agentTips, "learn.agent_tips"))
+                        Toggle("Show \(Brand.name)’s tips under Claude Code’s spinner", isOn: model.bind(c, \.learn!.agentTips, "learn.agent_tips"))
                     } header: {
                         Text("Tips")
                     } footer: {
-                        footnote("Now and then, among Claude Code’s own tips, marked “Irie tip”. Claude Code’s own setting to hide tips hides these too.")
+                        footnote("Now and then, among Claude Code’s own tips, marked “\(Brand.name) tip”. Claude Code’s own setting to hide tips hides these too.")
                     }
                     Section {
                         ForEach(l.links.keys.sorted(), id: \.self) { name in
@@ -1088,11 +1419,11 @@ private struct LearningSettings: View {
                     } header: {
                         Text("Your links")
                     } footer: {
-                        footnote("They come first in Help > Learning Resources, before the free courses Irie links to.")
+                        footnote("They come first in Help > Learning Resources, before the free courses \(Brand.name) links to.")
                     }
                 } else {
                     Section {
-                        Text("This Irie’s core is older than the learning settings. Install the new build to set them here.")
+                        Text("This \(Brand.name)’s core is older than the learning settings. Install the new build to set them here.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -1118,6 +1449,198 @@ private struct LearningSettings: View {
     }
 }
 
+// MARK: Alerts
+
+/// Raffi's report as the Alerts tab reads it (op raphael): what he
+/// found of macOS's own alerts, and what you can do about each.
+struct RaphaelReport: Decodable, Equatable {
+    struct Finding: Decodable, Identifiable, Equatable {
+        var id: String
+        var area: String
+        var level: String
+        var text: String
+        var advice: String?
+        var evidence: [String]?
+        var fix: Fix?
+    }
+
+    struct Fix: Decodable, Equatable {
+        var label: String
+        var run: [String]
+        var about: String
+        var undo: String?
+    }
+
+    var on: Bool
+    var checking: Bool
+    var checked: Date?
+    var findings: [Finding]
+    var fine: [String]
+    var fixing: String?
+}
+
+struct RaphaelArgs: Encodable {
+    var check: Bool?
+    var fix: String?
+    var ok: Bool?
+    /// A tell the app showed (Tell), which no header then carries.
+    var told: String?
+}
+
+/// macOS's own notices about the app's work (DESIGN §4.11): the style
+/// of two kinds that System Settings doesn't let you change, ways into
+/// System Settings that don't crash it, and what Raffi found of the alerts
+/// and the access macOS asked for in the app's name.
+@MainActor
+private struct AlertsSettings: View {
+    @Environment(Store.self) private var store
+    @ObservedObject var model: SettingsModel
+    @State private var report: RaphaelReport?
+    /// A fix waiting for your OK.
+    @State private var asking: RaphaelReport.Finding?
+    /// Why the core turned the last ask down.
+    @State private var problem: String?
+
+    /// System Settings' panes, by the links macOS opens them with.
+    static let loginItems = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!
+    static let fullDiskAccess = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")!
+
+    var body: some View {
+        WithConfig(model: model) { c in
+            SettingsForm(model: model) {
+                if let a = c.alerts {
+                    Section {
+                        style("Background Items Added", a.background, "alerts.background") { $0.alerts?.background = $1 }
+                        style("Privacy & Security notices", a.privacy, "alerts.privacy") { $0.alerts?.privacy = $1 }
+                    } header: {
+                        Text("macOS’s own alerts")
+                    } footer: {
+                        footnote("macOS shows these until you close each one, and System Settings › Notifications doesn’t list them, so their style is set here. Background Items Added comes each time a program is set to start by itself; Privacy & Security’s say an app was kept from changing other apps, and the like. \(Brand.name) keeps your choice, and puts it back should macOS change it. Notices on screen close as macOS takes a change; they stay in Notification Center.")
+                    }
+                } else {
+                    Section {
+                        Text("This \(Brand.name)’s core is older than these settings. Install the new build to set them here.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    HStack {
+                        Button("Open Login Items") { NSWorkspace.shared.open(Self.loginItems) }
+                        Button("Open Full Disk Access") { NSWorkspace.shared.open(Self.fullDiskAccess) }
+                    }
+                } header: {
+                    Text("System Settings")
+                } footer: {
+                    footnote("On some versions of macOS, Login Items crashes when it opens from a Background Items Added alert, and shows an error: close the alert and open it here. \(Brand.name)’s own item there is \(Brand.slug)-lid, the check that turns the Mac’s sleep back on when no core keeps it off. Agents run their tools in \(Brand.name)’s name, so macOS asks you, for \(Brand.name), when one reaches for a folder it guards: Full Disk Access for \(Brand.name) answers them all at once.")
+                }
+                Section {
+                    if let r = report {
+                        let found = r.findings.filter { $0.area == "alerts" }
+                        if found.isEmpty && !r.checking {
+                            Text(r.checked == nil ? "\(Brand.raffi) hasn’t looked yet." : "Nothing to see to.").foregroundStyle(.secondary)
+                        }
+                        ForEach(found) { f in row(f, fixing: r.fixing == f.id) }
+                        HStack {
+                            if r.checking {
+                                ProgressView().controlSize(.small)
+                                Text("\(Brand.raffi) is looking over your Mac…").foregroundStyle(.secondary)
+                            } else {
+                                Button("Look again") { send(RaphaelArgs(check: true)) }
+                                if let at = r.checked {
+                                    Text("Looked at \(at.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } else {
+                        ProgressView()
+                    }
+                    if let p = problem {
+                        Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needs).textSelection(.enabled)
+                    }
+                } header: {
+                    Text("What \(Brand.raffi) found")
+                } footer: {
+                    footnote("\(Brand.raffi), the arch agent who heals, reads what macOS said in its log in the last two hours: the alerts it showed and the access it asked you for in \(Brand.name)’s name. \(Brand.raffi) also checks how \(Brand.name) is signed: macOS forgets what you allowed a build signed ad hoc.")
+                }
+            }
+        }
+        // What a fix will run, and your OK to it.
+        .alert(asking?.fix?.label ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { f in
+            Button(f.fix?.label ?? "OK") { send(RaphaelArgs(fix: f.id, ok: true)) }
+            Button("Cancel", role: .cancel) {}
+        } message: { f in
+            Text(Self.ask(f.fix))
+        }
+        // What he found changes as he looks: read it again while the tab shows.
+        .task {
+            while !Task.isCancelled {
+                await load()
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+    }
+
+    /// A picker for one of macOS's alerts.
+    private func style(_ title: String, _ value: String, _ key: String, _ apply: @escaping (inout CoreConfig, String) -> Void) -> some View {
+        Picker(title, selection: model.binding(value, key, apply)) {
+            Text("As macOS has them").tag("")
+            Text("Go by themselves (banners)").tag("banners")
+            Text("Stay until I close them (alerts)").tag("alerts")
+        }
+    }
+
+    /// One finding: a mark for how it stands, the line, his advice, and
+    /// his fix.
+    private func row(_ f: RaphaelReport.Finding, fixing: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: f.level == "warn" ? "exclamationmark.triangle" : "info.circle")
+                .foregroundStyle(f.level == "warn" ? Color.orange : Color.secondary)
+                .accessibilityLabel(f.level == "warn" ? "Needs care" : "Worth a look")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(f.text).fixedSize(horizontal: false, vertical: true)
+                if let a = f.advice, !a.isEmpty {
+                    Text(a).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                if let x = f.fix {
+                    Button(fixing ? "Working on it…" : x.label + "…") { asking = f }
+                        .controlSize(.small)
+                        .disabled(fixing)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// What you read before you say OK to a fix: what it runs, what it does
+    /// and how to undo it.
+    static func ask(_ x: RaphaelReport.Fix?) -> String {
+        guard let x else { return "" }
+        var s = "\(Brand.raffi) will run:\n" + x.run.map { "    " + $0 }.joined(separator: "\n") + "\n\n" + x.about
+        if let u = x.undo, !u.isEmpty { s += "\n\nTo undo it: " + u }
+        return s
+    }
+
+    private func load() async {
+        guard case .online = store.link else { return }
+        if let r = try? await store.client.call("raphael", RaphaelArgs(), timeout: 5, as: RaphaelReport.self), r != report {
+            report = r
+        }
+    }
+
+    private func send(_ args: RaphaelArgs) {
+        Task {
+            do {
+                report = try await store.client.call("raphael", args, timeout: 10, as: RaphaelReport.self)
+                problem = nil
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+}
+
 private struct RepoSettings: View {
     @ObservedObject var model: SettingsModel
 
@@ -1131,7 +1654,7 @@ private struct RepoSettings: View {
                         }
                     }
                     Button("Add a Folder…") {
-                        if let path = chooseFolder("Irie looks for git repos up to two levels under this folder."), !c.repos.roots.contains(path) {
+                        if let path = chooseFolder("\(Brand.name) looks for git repos up to two levels under this folder."), !c.repos.roots.contains(path) {
                             model.bind(c, \.repos.roots, "repos.roots").wrappedValue = c.repos.roots + [path]
                         }
                     }
@@ -1161,7 +1684,7 @@ private struct RepoSettings: View {
                     footnote("A name here wins over a repo of that name under the folders above.")
                 }
                 Section {
-                    CommitField(title: "Branch names start with", prompt: "irie/", value: model.bind(c, \.worktree.branchPrefix, "worktree.branch_prefix"))
+                    CommitField(title: "Branch names start with", prompt: "\(Brand.slug)/", value: model.bind(c, \.worktree.branchPrefix, "worktree.branch_prefix"))
                     CommitField(title: "New branches start from", prompt: "the land branch, else HEAD", value: model.bind(c, \.worktree.base, "worktree.base"))
                     Toggle("Check out submodules", isOn: model.bind(c, \.worktree.submodules, "worktree.submodules"))
                 } header: {
@@ -1229,7 +1752,7 @@ private struct ArchSettings: View {
     var body: some View {
         WithConfig(model: model) { _ in
             if store.archAgents.isEmpty {
-                ContentUnavailableView("This Irie has no arch agents yet", systemImage: "shield.lefthalf.filled",
+                ContentUnavailableView("This \(Brand.name) has no arch agents yet", systemImage: "shield.lefthalf.filled",
                                        description: Text("Install a newer build to meet them here."))
             } else {
                 SettingsForm(model: model) {
@@ -1391,7 +1914,7 @@ private struct TrodSettings: View {
             if let t = c.trod {
                 form(t)
             } else {
-                ContentUnavailableView("This Irie has no trod bot yet", systemImage: "moon.stars",
+                ContentUnavailableView("This \(Brand.name) has no trod bot yet", systemImage: "moon.stars",
                                        description: Text("Install a newer build to keep sessions going at night."))
             }
         }
@@ -1595,6 +2118,313 @@ private struct LineField: View {
     /// The text on one line, as each rule must be.
     static func oneLine(_ s: String) -> String {
         s.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+// MARK: Plugins
+
+/// Settings › Plugins: Irie's plugins, each with its switch, and each part
+/// with how far it is set up on the core's machine, its own switch and what
+/// sets it up (DESIGN §4.17). The core says how each part stands and which
+/// key a switch takes; this draws it, and sends a set-up's words to the
+/// task bar's core like any other words.
+@MainActor
+private struct PluginSettings: View {
+    @Environment(Store.self) private var store
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        if let all = model.plugins {
+            SettingsForm(model: model) {
+                // Your bundles first: one switch for several plugins.
+                ForEach(model.bundles) { b in
+                    BundleSection(bundle: b, plugins: all, model: model)
+                }
+                ForEach(all) { p in
+                    Section {
+                        if let problem = p.problem {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(p.title).font(.headline)
+                                Text(problem).font(.callout).foregroundStyle(Theme.needs)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                        } else {
+                            Toggle(isOn: Binding(get: { p.on }, set: { model.setPlugin(p.name, on: $0) })) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.title).font(.headline)
+                                    Text(p.summary).font(.callout).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        ForEach(p.parts) { x in
+                            PluginPartRow(plugin: p, part: x, model: model) { words in
+                                Task { _ = await store.input(words) }
+                            }
+                        }
+                    } header: {
+                        Text(p.manifest == nil ? "\(p.title) plugin" : "\(p.title) plugin, yours")
+                    } footer: {
+                        HStack(alignment: .firstTextBaseline) {
+                            if let manifest = p.manifest {
+                                ManifestNote(path: manifest, what: "this plugin")
+                            } else {
+                                footnote("Each part has a switch of its own too. With the plugin off, none of its parts runs, whatever its own switch says.")
+                            }
+                            if p.on, let setup = p.setup {
+                                Button("Set Up Each Part…") { Task { _ = await store.input(setup) } }
+                                    .help("Starts \(setup): a terminal that asks before it installs or changes anything")
+                            }
+                        }
+                    }
+                }
+                ConfigFileSection(path: model.path)
+            }
+        } else if case .online = store.link {
+            ContentUnavailableView("This \(Brand.name) has no plugins yet", systemImage: "puzzlepiece.extension",
+                                   description: Text("Install a newer build to see them here."))
+        } else {
+            ProgressView()
+        }
+    }
+}
+
+/// A bundle (docs/proposals/plugin-panes.md): its one switch, which turns
+/// each of its plugins on or off, and a row for each, with how it stands.
+/// The switch shows on only while all of them are, and says how many are
+/// when some are.
+@MainActor
+private struct BundleSection: View {
+    let bundle: BundleInfo
+    let plugins: [PluginInfo]
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section {
+            if let problem = bundle.problem {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(bundle.title).font(.headline)
+                    Text(problem).font(.callout).foregroundStyle(Theme.needs)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            } else {
+                Toggle(isOn: Binding(get: { bundle.state == "on" }, set: { model.setBundle(bundle.name, on: $0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(bundle.title).font(.headline)
+                        Text(bundle.summary.isEmpty ? "One switch for \(bundle.list)." : bundle.summary)
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if bundle.state == "some" {
+                            Text("Now \(bundle.stateWords): the switch turns the rest on.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                ForEach(bundle.plugins) { m in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(PluginPartRow.glyph(m.state))
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(PluginPartRow.color(m.state))
+                            .frame(width: 14)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(m.title)
+                                .foregroundStyle(m.on ? .primary : .secondary)
+                            Text(m.detail)
+                                .font(.callout)
+                                .foregroundStyle(m.state == "needs" || m.state == "missing" ? Theme.needs : .secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        Spacer(minLength: 8)
+                        Text(source(m))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(m.title), \(m.on ? "on" : "off"). \(m.detail)")
+                }
+            }
+        } header: {
+            Text("\(bundle.title) bundle")
+        } footer: {
+            ManifestNote(path: bundle.manifest, what: "this bundle", more: bundle.problem == nil
+                ? "The switch turns each of them on or off; each keeps its own switch below too. Add one to the bundle with a line in its plugins."
+                : nil)
+        }
+    }
+
+    /// Where a plugin or part comes from, as its plugin's name.
+    private func source(_ m: BundleInfo.Member) -> String {
+        guard m.part != nil, let p = plugins.first(where: { $0.name == m.plugin }) else { return "" }
+        return "\(p.title) plugin"
+    }
+}
+
+/// Where a plugin or bundle of your own comes from, with a button that opens
+/// its manifest.
+@MainActor
+private struct ManifestNote: View {
+    let path: String
+    let what: String
+    var more: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let more { footnote(more) }
+            HStack(alignment: .firstTextBaseline) {
+                footnote("From \((path as NSString).abbreviatingWithTildeInPath), a manifest of yours: \(Brand.name) reads it and runs nothing from it.")
+                Button("Open Manifest") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                    .help("Opens \((path as NSString).lastPathComponent), which says what \(what) brings")
+            }
+        }
+    }
+}
+
+/// One part of a plugin: its state as a glyph and a sentence, its switch,
+/// and a button for its words: Set Up… when they set it up, Start <part>…
+/// when they start a session.
+@MainActor
+private struct PluginPartRow: View {
+    let plugin: PluginInfo
+    let part: PluginInfo.Part
+    @ObservedObject var model: SettingsModel
+    let run: (String) -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(Self.glyph(part.state))
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Self.color(part.state))
+                .frame(width: 14)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(part.title)
+                    .foregroundStyle(plugin.on && part.state != "held" ? .primary : .secondary)
+                Text(part.detail)
+                    .font(.callout)
+                    .foregroundStyle(part.state == "needs" ? Theme.needs : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 8)
+            // Set Up… for :setup words, and Start <part>… for a word that
+            // starts a session, as the Plugins menu has them.
+            if let setup = part.setup, plugin.on {
+                Button(PluginCommands.setupTitle(part, setup)) { run(setup) }
+                    .help("Starts \(setup)")
+            }
+            // Bitwarden unlocks here too, as in a pane's key.
+            if plugin.name == "bitwarden", part.name == "autofill", plugin.on, part.state == "ready" {
+                BitwardenLockButton()
+            }
+            if part.switch != nil {
+                Toggle(part.title, isOn: Binding(get: { part.on }, set: { model.setPlugin(plugin.name, part: part.name, on: $0) }))
+                    .labelsHidden()
+                    .disabled(!plugin.on)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(part.title): \(part.stateWords). \(part.detail)")
+    }
+
+    /// Each state has a glyph of its own, so colour never carries it alone:
+    /// the same marks as irie plugins prints.
+    static func glyph(_ state: String) -> String {
+        switch state {
+        case "ready": return "●"
+        case "needs": return "!"
+        case "held": return "○"
+        case "missing": return "?"
+        default: return "·"
+        }
+    }
+
+    static func color(_ state: String) -> Color {
+        switch state {
+        case "ready": return Theme.done
+        case "needs", "missing": return Theme.needs
+        default: return Theme.muted
+        }
+    }
+}
+
+/// Settings › Tabs: where new sessions go, closing and moving the cards
+/// your way (Tabs.swift), and whether ⌘Z asks first (Undo.swift).
+@MainActor
+private struct TabsSettings: View {
+    @Environment(Store.self) private var store
+    @ObservedObject var model: SettingsModel
+    @AppStorage(CloseFromPointer.defaultsKey) private var closeFromPointer = true
+    @AppStorage(UndoConfirm.defaultsKey) private var confirmUndo = true
+    @AppStorage(KeyPeek.holdKey) private var peekHold = true
+
+    var body: some View {
+        SettingsForm(model: model) {
+            Section {
+                switch (store.link, model.config) {
+                case let (.online, c?):
+                    Picker("New sessions go", selection: model.bind(c, \.ui.newTabs, "ui.new_tabs")) {
+                        Text("Last in the list").tag("last")
+                        Text("First, under Pinned").tag("first")
+                        Text("Next to the one that started it").tag("next")
+                    }
+                default:
+                    Picker("New sessions go", selection: .constant("last")) {
+                        Text("Last in the list").tag("last")
+                    }
+                    .disabled(true)
+                }
+            } header: {
+                Text("New sessions")
+            } footer: {
+                footnote("Next puts a session an agent starts just under that agent’s card, and a task you type just under the card you have selected, as a browser opens a tab beside the one it came from.")
+            }
+            if case let (.online, c?) = (store.link, model.config) {
+                Section {
+                    Picker("The strip under the terminal shows", selection: model.bind(c, \.ui.bar, "ui.bar")) {
+                        Text("Words of encouragement").tag("cheer")
+                        Text("Tips for beginners").tag("tips")
+                    }
+                } header: {
+                    Text("Bottom bar")
+                } footer: {
+                    footnote("One at a time, a new one every half minute. Tips explain the cards, the keys and the task bar to someone new to \(Brand.name).")
+                }
+            }
+            Section {
+                Toggle("Close a card from under the pointer", isOn: $closeFromPointer)
+            } header: {
+                Text("Closing")
+            } footer: {
+                footnote("The card under the pointer shows a × in place of its mark, and a middle click closes it. ⌘W closes the selected card, or every card you picked with ⌘-click or ⇧-click. A card’s menu closes the others, those below it, or all finished, and a group’s header closes its group: ⌘Z brings back all that one close took. Pinned cards stay through all of these, and through close when done.")
+            }
+            Section {
+                Toggle("Ask before ⌘Z undoes or ⇧⌘Z redoes", isOn: $confirmUndo)
+            } header: {
+                Text("Undo")
+            } footer: {
+                footnote("The question names the step, as Undo Close “api-fix”?, and says when it was taken. Return or the same key again goes ahead, and Esc leaves everything as it is. Edit › Undo, clicked, and a notice’s Undo name their step already, so they take it at once.")
+            }
+            Section {
+                LabeledContent("Move up or down", value: "⌥⌘↑  ⌥⌘↓")
+                LabeledContent("To the top or bottom of its group", value: "⇧⌥⌘↑  ⇧⌥⌘↓")
+            } header: {
+                Text("Moving")
+            } footer: {
+                footnote("Or drag a card. Dropped across Pinned’s edge it is pinned, and across Parked’s it is parked. Pin to the Top is in a card’s menu and in File; Boost gives a card the machine first and leaves it where it is.")
+            }
+            Section {
+                Toggle("Show what a key held alone does", isOn: $peekHold)
+                LabeledContent("The key tree", value: "Fn+X, then keys with fn")
+            } header: {
+                Text("Keys")
+            } footer: {
+                footnote("Hold fn, ⌘, ⌃ or ⌥ by itself a moment and the keys that go with it show, those of where you type first: Claude Code’s in its terminal, a code card’s in the card. A chord shows its next keys a moment in: Fn+X for \(Brand.name)’s tree, and Ctrl+X in Claude Code, whose S then sends at once. Fn+, opens these settings and Fn+S a new task. Your own chords go in keys.json, beside your layouts.")
+            }
+        }
     }
 }
 

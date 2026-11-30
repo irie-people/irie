@@ -91,7 +91,7 @@ The rhythm is the user's: 14, 2 and 16 days are what the guide suggests.
 
 ### 2.2 The session
 
-The user types `:setup switch` in any task bar, or picks **File › Set Up a Dead Man's Switch…** in the Mac app. The core starts a Claude Code session called "Dead Man's Switch" on `+claude`, in a folder of its own, `<data>/guides/dead-mans-switch`, with `/irie:dead-mans-switch` as its task. The folder is the same every time, so Claude Code asks only once whether to trust it, and the reply says to choose Yes; the guide's files go in the folder the user picks. `+claude` is the most careful profile, and this session decides who can reach everything a person owns. The skill then takes the user through it, a step at a time, and they can stop after any step and reopen the session later:
+The user types `:setup switch` in any task bar, or picks **Plugins › Dead man's switch › Set Up…** in the Mac app. The core starts a Claude Code session called "Dead Man's Switch" on `+claude`, in a folder of its own, `<data>/guides/dead-mans-switch`, with `/irie:dead-mans-switch` as its task. The folder is the same every time, so Claude Code asks only once whether to trust it, and the reply says to choose Yes; the guide's files go in the folder the user picks. `+claude` is the most careful profile, and this session decides who can reach everything a person owns. The skill then takes the user through it, a step at a time, and they can stop after any step and reopen the session later:
 
 1. **Ask.** Who should be told, and for each of them an email address and whether they get full access or only a view; any number of people. Which password manager, and its plan. Which phone. Whether they have Google and Apple accounts. The rhythm. Where to keep the files, by default `~/Documents/Dead Man's Switch`.
 2. **Plan.** The agent writes `switch.md`, every step marked *agent* or *you*, and shows it.
@@ -175,7 +175,7 @@ The guide asks which one the user has, and follows that vendor's own page, read 
 | The skill, `internal/skills/builtin/dead-mans-switch/` | `SKILL.md`: the rules of §1.3 for this guide and the steps of §2.2, `disable-model-invocation: true`, no grants. `reference/`: `letter.md` (the outline of READ ME FIRST), `healthchecks.md`, `phone.md`, `password-managers.md`, `backups.md`, `helpers.md`. Markdown only, no personal data, and every vendor page by its URL |
 | `irie dms` | `key [--paste] [--api URL]`; `checks --alarm-name … [--alarm-desc-file …] [--every 14] [--remind 2] [--alarm 16]`; `status`; `ping`; `pause`, `resume`; `calendar --out FILE`; `shortcut --out FILE [--sign]`; `contact --out FILE` |
 | The core | `:setup switch`, a tool of its own that starts a Claude Code session on `+claude` with `/irie:dead-mans-switch` and Irie's plugin folder, again when it is reopened (§1.2) |
-| The Mac app | File › Set Up a Dead Man's Switch…, which sends `:setup switch` |
+| The Mac app | Plugins › Dead man's switch › Set Up…, which sends `:setup switch` |
 | The phone apps | Nothing new: their task bars send `:setup switch` too, and the session is theirs to follow and answer |
 
 ### 2.8 What it needs from the user
@@ -260,9 +260,33 @@ The answer must come from the user, not from an agent: agents run as the same us
 
 On one Mac account every agent runs as the user. A process of the same user can read another's environment while it runs, and can read `bw`'s encrypted data file. Irie's broker keeps secrets out of transcripts, logs and argv, and stops an agent that uses Irie's own path, including one a prompt injection steers. It doesn't stop a determined program running as the user. For that, run agents as another user, or in Claude Code's sandbox, which can keep a command away from `bw`'s files and from the network.
 
+### 3.8 Review, 2026-11-09: held back
+
+Before Bitwarden for agents came into the privacy plugin (DESIGN §4.17), a review of the branch `irie/irie-extensions` (64a5e54, 83bcd01) found that §3.7's middle claim doesn't hold: an agent steered by a prompt injection can get past the person's Touch ID with its own shell alone, no daemon needed. So it stays on its branch, and the plugin shows it as held. What must change first, most severe first:
+
+1. **Allowing its own request.** `agentOf` counts a process whose parent is pid 1, or one already gone, as the person's: `( irie vault keys --reset & )` passes, as do `tmux new-window`, a process that connects, forks and exits, and every command `vault run` starts. The keys that may allow are read from `<state>/vault-keys.json` at each check, which any of the user's processes can write, and the first key needs no signature. Fix: fail closed for every vault op from a process Irie can't place; keep the keys in the core's memory, changed only through the op with the app's signature, `--reset` included; and say plainly that only another user or a sandbox stops a determined agent.
+2. **Settings an agent can change.** The `config` op has no peer check, and an agent can edit config.toml anyway: `vault.bw` pointed at a wrapper of its own records the master password; `vault.terminal_approve` and `vault.idle` can be set too. Fix: read `vault.*` only as the core starts, refuse their changes through the op from an agent, and check that `bw` is no file the user's processes can replace, or name its path in the Allow.
+3. **The master password and the session key in `ps`.** Homebrew's bw runs on node, whose environment another process of the same user reads with `ps -E` on macOS 14: `IRIE_BW_*` and `BW_SESSION` show while bw runs, and `irie vault find` makes bw run with no approval. Fix: the password through a pipe (`--passwordfile /dev/fd/3` with `ExtraFiles`, to be tried with bw), and `find` from a list read at unlock, so agents can't make bw run.
+4. **An Allow that doesn't bind what runs.** The signature covers the request's id only; the environment the command runs with comes from the agent and isn't shown (`BASH_ENV`, `NODE_OPTIONS`, `PATH`, `HOME`, `GIT_TRACE_CURL`, `DYLD_INSERT_LIBRARIES` each leak a secret from an innocent command); the variable names aren't shown, and `GIT_SSH_COMMAND` or `LD_PRELOAD` pass `EnvName`; and the app allows whichever request is first at the click, so a request dropped just before it hands the touch to the next. Fix: sign a SHA-256 of the whole request (id, item, the VAR=field pairs, argv, the folder and the environment's digest), check it against the core's copy, show the command and the variables, and build the environment in the core.
+5. **The scrubber.** It misses base64 except a secret alone at the start (so `curl -v -u user:$PW` prints the header whole), URL encodings other than Go's, a secret cut by the 4 MiB limit, and secrets under 4 bytes. Fix: base64 at all three alignments, `%XX` in both cases, scrub before cutting; and say the scrubber protects only honest commands.
+6. **Lifecycle.** Children a command leaves behind keep the secret: kill its process group after every run. Requests that keep waiting hold the idle lock off. After a crash the session key stays good: `bw lock` as the core starts.
+7. **Smaller.** A lookup by id reaches notes and cards, not only logins; bw's stdout may reach the agent in an error; an Allow after its deadline says it was allowed.
+
+The review found sound: request ids from `crypto/rand`, each answered once and dropped, so a signature can't be replayed; domain-separated messages checked with P-256 over SHA-256; ids checked before they reach bw; a new item on stdin; no stdin for the command; logs with names and never values; `BW_SESSION` and `BW_PASSWORD` kept from agents; vault ops never forwarded to peers or the phone.
+
+### 3.9 Filling the person's own sign-ins, 2026-11-15
+
+The owner asked for Bitwarden "as a pluggin to auto fill accounts and pw from bw". That is a different job from this section's: the logins go to the person, into the sign-in pages of their own web panes, never to an agent. So it was built apart, as the Bitwarden plugin's first part (DESIGN §4.17), and Bitwarden for agents moved into that plugin, still held. What it takes from this review:
+
+- **No request an agent can make.** The Mac app unlocks, reads and fills by itself; the core has no op for it, so §3.8's first, second and fourth findings have nothing to work on: no Allow, no keys file, no setting that names bw, and no command run with a secret.
+- **The master password through a pipe** (finding 3): `bw unlock --raw --passwordfile /dev/stdin`, which bw 2025.9.0 reads with `NodeUtils.readFirstLine` like any file. The session key is still in `BW_SESSION` while `bw sync` and `bw list items` run, readable to a process of the same user with `ps -E`, so the app runs bw only right after the person unlocks, never at anyone else's word, and `bw lock` ends the key at once.
+- **What stays.** The panes' logins, in the app's memory, until the screen locks, the Mac sleeps, its user switches away, four hours pass or the person locks them. §3.7's limit holds here too: a determined program of the same user can read what that user can.
+
 ---
 
 ## 4. Mullvad VPN control
+
+**Since 2026-11-14** VPN control is a plugin of its own, the VPN plugin, for any VPN with a command line, and Mullvad VPN is the first of its kinds (DESIGN §4.18): `vpn.provider` chooses, and Tailscale, NetBird, Cloudflare WARP, NordVPN, Cisco Secure Client, GlobalProtect, FortiClient, the system's own VPNs and commands of the person's own drive it the same way. What follows is Mullvad's part, which stands as it was.
 
 ### 4.1 What it lets a user do
 
@@ -283,7 +307,7 @@ The status strip and the Mac app show a small mark: green with the city when con
 | Item | Rule |
 |---|---|
 | Finding it | `vpn.mullvad`, else `mullvad` on the PATH, else `/usr/local/bin/mullvad` (macOS) and `/usr/bin/mullvad` (Linux) |
-| State | `mullvad status listen --json`, kept running by the core while `[vpn] on`, prints the state, then a JSON line for each event of the daemon: each change of the tunnel's state, and also new settings, a new relay list (a long line), device and version events, which Irie skips, as it does the warning line printed when the device is logged out. The core restarts it with backoff if it ends |
+| State | `mullvad status --json listen` (`--json` before `listen`: mullvad-cli 2026.3 refuses it after), kept running by the core while `[vpn] on`, prints the state, then a JSON line for each event of the daemon: each change of the tunnel's state, and also new settings, a new relay list (a long line), device and version events, which Irie skips, as it does the warning line printed when the device is logged out. The core restarts it with backoff if it ends |
 | Account time | `mullvad account get`, once an hour. Only its `Expires at:` line is read |
 | Lockdown | `mullvad lockdown-mode get`, at start and after each change |
 | Changes | Each word runs its command with a 30-second limit, and the reply is the command's own message when it fails |
@@ -345,6 +369,8 @@ For Irie to offer it, a session option such as a profile's `browser = "mullvad"`
 
 **Recommendation:** not to build it yet. Write it up as a recipe in the docs instead: a user who wants it can run the steps above by hand with Mozilla's server. An automated Mullvad Browser gives up the thing that makes it Mullvad Browser, a fingerprint shared with everyone else, and it can't use the user's logins. What most users want from it, an agent's traffic away from their own address, Mullvad VPN gives every browser (§4). Build `irie browser mcp` when users ask for it.
 
+**Built after all, 2026-11-08** (DESIGN §4.15). The owner's jot of 2026-10-31, "deep research browser connector for irie, can we use mullvad browser", was the ask the recommendation waited for. What was built differs from the sketch above: `irie browser` is the MCP server itself, in Go, speaking WebDriver BiDi through a WebSocket client of its own, so Mozilla's server, Node and Marionette are not needed, and nothing is fetched at run time. It keeps §5.3's costs in view: `browser.connector` is off until `irie setup browser`, every profile has `remote.prefs.recommended = false`, Irie starts the browser itself so its add-ons stay, and the docs say plainly that pages can tell it is automated and that it has no logins. What it gives is not a fingerprint shared with other users but pages a fetch cannot read, a search for agents on local models, and an exit through `browser.proxy`, such as Mullvad's SOCKS5 proxies, away from the user's own address.
+
 ---
 
 ## 6. Which to build first
@@ -387,7 +413,7 @@ For Irie to offer it, a session option such as a profile's `browser = "mullvad"`
 | 6 | The guide's profile | a. `+claude`. b. `spawn.default_profile` | **a**: routing would read `/irie:dead-mans-switch` as a small task |
 | 7 | The VPN extension's default | a. Off, offered in Settings when `mullvad` is found. b. On when found | **a** |
 | 8 | Vault approvals from a phone | a. Deny only, at first. b. Allow, signed by the native iPhone app's own Secure Enclave key after Face ID | **a**, then **b** with the native app |
-| 9 | Mullvad Browser | a. A recipe in the docs, for now (§5.4). b. `irie browser mcp` now | **a** |
+| 9 | Mullvad Browser | a. A recipe in the docs, for now (§5.4). b. `irie browser mcp` now | **a**; built on 2026-11-08 at the owner's ask, off by default (§5.4) |
 
 **Decided 2026-11-01:**
 - **Decision 1:** a, the dead man's switch first.

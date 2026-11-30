@@ -8,11 +8,16 @@ import * as L from './js/look.js';
 import { esc } from './js/md.js';
 import { loadMachines, saveMachines, call, pair, info, forget, normalize, host, Stream } from './js/net.js';
 import { SessionView, grow, looseWords } from './js/conv.js';
+import * as List from './js/list.js';
 import * as Push from './js/push.js';
+import * as Z from './js/zen.js';
 
 const params = new URLSearchParams(location.search);
 const root = document.documentElement;
 const app = document.getElementById('app');
+// The product's name: the gateway serves this file with the brand's own
+// name in place of this one (internal/brand, Text).
+const BRAND = 'Irie';
 
 // ---- The viewport ---------------------------------------------------------
 // The app is as tall as the visual viewport, so the bottom bar sits right
@@ -32,22 +37,27 @@ if (window.visualViewport) {
 window.addEventListener('resize', fit);
 fit();
 
-// The agents' own colours, worked out once for both modes.
-(function agentColours() {
-  const rules = L.agentRules();
-  const link = document.querySelector('link[href$="app.css"]');
-  const add = () => {
-    try {
-      const sheet = link.sheet;
-      for (const r of rules) sheet.insertRule(r, sheet.cssRules.length);
-    } catch {
-      document.head.append(h('style', { text: rules.join('\n') }));
-    }
-  };
-  if (link && link.sheet) add();
-  else if (link) link.addEventListener('load', add, { once: true });
-  else document.head.append(h('style', { text: rules.join('\n') }));
-})();
+// The agents' own colours for both modes, after app.css so they win, and
+// the palette's own once a core says what its Mac app draws in.
+const look = h('style', { id: 'irie-look' });
+document.head.append(look);
+
+function paint(palette) {
+  look.textContent = [...(palette ? L.paletteRules() : []), ...L.agentRules()].join('\n');
+  if (!palette) return;
+  const bar = L.barColours();
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) {
+    const dark = (m.getAttribute('media') || '').includes('dark');
+    m.setAttribute('content', '#' + (dark ? bar.dark : bar.light).toString(16).padStart(6, '0'));
+  }
+}
+paint(false);
+
+/** The palette of the first machine whose core says one. */
+function takePalette() {
+  const t = conns().map((c) => c.header && c.header.theme).find(Boolean);
+  if (t && L.usePalette(t)) paint(true);
+}
 
 // ---- State ----------------------------------------------------------------
 
@@ -74,6 +84,8 @@ const S = {
   filter: false,
   parkedOpen: read('irie.parkedOpen', {}),
   closedOpen: {},
+  outsideOpen: {},
+  folded: read('irie.folded', {}), // machine id|pinned or g:<group id> → folded
   task: read('irie.task', { mid: '', by: {} }),
   welcome: !STANDALONE && MOBILE && !localStorage.getItem('irie.browser'),
   screen: '',
@@ -90,6 +102,10 @@ class Conn {
     this.header = {};
     this.history = { undo: '', redo: '' };
     this.closed = [];
+    this.outside = [];
+    this.pick = null; // the space picked on the phone, while its screen stays where it was then (pickAt)
+    this.pickAt = null;
+    this.lastScreen = null;
     this.loaded = false;
     this.features = null;
     this.info = null;
@@ -125,6 +141,7 @@ class Conn {
         this.sessions = new Map((f.sessions || []).map((s) => [s.id, s]));
         if (f.header) this.header = f.header;
         this.loaded = true;
+        takePalette();
         break;
       case 'upsert':
         if (f.session) this.sessions.set(f.session.id, f.session);
@@ -134,12 +151,16 @@ class Conn {
         break;
       case 'header':
         this.header = f.header || {};
+        takePalette();
         break;
       case 'history':
         this.history = { undo: f.undo || '', redo: f.redo || '' };
         break;
       case 'closed':
         this.closed = f.closed || [];
+        break;
+      case 'outside':
+        this.outside = f.outside || [];
         break;
       default:
         return;
@@ -186,6 +207,21 @@ class Conn {
 
   get redOnDone() {
     return !!(this.header && this.header.red_on_done);
+  }
+
+  /** Its spaces, as the Mac's chips under its list: [{id, name}], the first first. */
+  spaceList() {
+    return this.header && Array.isArray(this.header.spaces) ? this.header.spaces : [];
+  }
+
+  /** The space its own screen shows: that of the session shown there; null while none shows. */
+  screenSpace() {
+    return List.screenSpace(this.sessions.values());
+  }
+
+  /** The space the phone shows: the one its screen shows, unless the phone picked another since. */
+  spaceShown() {
+    return List.shownSpace(this, this.spaceList(), this.screenSpace());
   }
 }
 
@@ -300,21 +336,29 @@ function sessionActions(conn, s, { inSession = false } = {}) {
   const lk = L.look(s);
   const ended = lk === 'exited' || lk === 'exitedError' || lk === 'failed';
   const items = [];
+  // Zen, first: the conversation alone, calm (docs/proposals/zen.md).
+  const v = S.view;
+  if (inSession && v && v.sid === s.id && conn.can('zen') && Z.served(conn.header)) {
+    items.push(v.zen
+      ? { label: 'Leave Zen', run: () => v.leaveZen() }
+      : { label: 'Zen', note: 'This conversation alone, calm: you come first', run: () => v.enterZen() });
+  }
   if (!inSession) items.push({ label: 'Open', run: () => openSession(conn.m.id, s.id) });
   if (conn.can('park')) {
     items.push(s.parked
-      ? { label: 'Unpark', note: 'Back to its place in the list', run: () => op(conn, 'unpark', { session: s.id }, { undo: `Unparked “${s.name}”` }) }
+      ? { label: 'Unpark', note: 'Last in the list, above Parked', run: () => op(conn, 'unpark', { session: s.id }, { undo: `Unparked “${s.name}”` }) }
       : { label: 'Park', note: 'Out of the way, still running', run: () => op(conn, 'park', { session: s.id }, { undo: `Parked “${s.name}”` }) });
   }
   if (!ended && conn.can('freeze')) {
     items.push(frozen
-      ? { label: 'Thaw', note: 'It carries on where it stopped', run: () => op(conn, 'thaw', { session: s.id }, { done: `Thawed “${s.name}”` }) }
+      // Once its prompt cache has run out, the price of waking it (DESIGN §6.3).
+      ? { label: 'Thaw', note: s.cold ? `It carries on where it stopped · ${s.cold.words}` : 'It carries on where it stopped', run: () => op(conn, 'thaw', { session: s.id }, { done: `Thawed “${s.name}”` }) }
       : { label: 'Freeze', note: 'Stops it at once, every process', run: () => op(conn, 'freeze', { session: s.id }, { done: `Froze “${s.name}”` }) });
   }
   if (!ended && conn.can('priority')) {
     items.push(s.priority
-      ? { label: 'Put back', note: 'Among the rest again', run: () => op(conn, 'priority', { session: s.id, level: 0 }, { done: `Put “${s.name}” back` }) }
-      : { label: 'Promote', note: 'To the top, and the machine first', run: () => op(conn, 'priority', { session: s.id, level: 1 }, { done: `Promoted “${s.name}”` }) });
+      ? { label: 'Stop boosting', note: 'Among the rest again', run: () => op(conn, 'priority', { session: s.id, level: 0 }, { done: `Put “${s.name}” back` }) }
+      : { label: 'Boost', note: 'The machine first, where it is', run: () => op(conn, 'priority', { session: s.id, level: 1 }, { done: `Boosted “${s.name}”` }) });
   }
   if (conn.can('rate')) {
     items.push({ row: [
@@ -343,13 +387,10 @@ function sessionActions(conn, s, { inSession = false } = {}) {
   if (inSession && !ended && lk !== 'starting' && conn.can('keys')) {
     items.push({ label: 'Stop the turn', note: 'As Esc in its terminal', run: () => op(conn, 'keys', { session: s.id, keys: ['Escape'] }, { done: 'Sent Esc.' }) });
   }
+  // A close stays inside Irie and undo brings it back, so it goes at once,
+  // with Undo in its notice (DESIGN §4.5).
   if (conn.can('close')) {
-    items.push({
-      label: 'Close',
-      destructive: true,
-      confirm: { title: `Close “${s.name}”?`, message: 'Its agent stops and its card goes. Undo brings it back.', label: 'Close' },
-      run: () => closeSession(conn, s),
-    });
+    items.push({ label: 'Close', destructive: true, run: () => closeSession(conn, s) });
   }
   return items;
 }
@@ -543,7 +584,9 @@ function buildHome() {
   refs.chips = h('div', { class: 'machine-chips', role: 'list' });
   const header = h('header', { class: 'bar home-bar on-dark' },
     h('div', { class: 'title-row' },
-      h('h1', { class: 'large-title' }, h('span', { class: 'title-mark', html: L.sun('sun') }), 'Irie'),
+      h('h1', { class: 'large-title' }, h('span', { class: 'title-mark', html: L.sun('sun') }),
+        // A long name (up to 30 characters) shrinks, then trails off.
+        h('span', { class: 'title-name' + (BRAND.length > 12 ? ' long' : ''), title: BRAND }, BRAND)),
       refs.needsPill),
     refs.chips);
   refs.filterNote = h('div', { class: 'filter-note', hidden: true });
@@ -634,6 +677,8 @@ function buildSection(c) {
   sec._conn = c;
   sec._head = h('h2', { class: 'msec-head' });
   sec._note = h('div', { class: 'msec-note', hidden: true });
+  sec._spaces = h('div', { class: 'space-chips', role: 'tablist', 'aria-label': 'Spaces', hidden: true });
+  sec._spaceNote = h('div', { class: 'space-note', hidden: true });
   sec._live = h('div', { class: 'cards' });
   sec._parkedHead = h('button', { class: 'divider', 'aria-expanded': 'false', onclick: () => {
     S.parkedOpen[c.m.id] = !S.parkedOpen[c.m.id];
@@ -641,14 +686,82 @@ function buildSection(c) {
     invalidate();
   } });
   sec._parked = h('div', { class: 'cards parked' });
+  sec._outsideHead = h('button', { class: 'divider', 'aria-expanded': 'false', onclick: () => {
+    S.outsideOpen[c.m.id] = !S.outsideOpen[c.m.id];
+    invalidate();
+  } });
+  sec._outside = h('div', { class: 'closed-list' });
   sec._closedHead = h('button', { class: 'divider', 'aria-expanded': 'false', onclick: () => {
     S.closedOpen[c.m.id] = !S.closedOpen[c.m.id];
     invalidate();
   } });
   sec._closed = h('div', { class: 'closed-list' });
-  sec.append(sec._head, sec._note, sec._live, sec._parkedHead, sec._parked, sec._closedHead, sec._closed);
+  sec.append(sec._head, sec._note, sec._spaces, sec._spaceNote, sec._live, sec._parkedHead, sec._parked, sec._outsideHead, sec._outside, sec._closedHead, sec._closed);
   sec._rows = new Map();
+  sec._heads = new Map();
   return sec;
+}
+
+// ---- Spaces and groups, as the Mac's sidebar draws them --------------------
+// One space at a time, the one the machine's own screen shows unless the
+// person picked another on the phone; in it Pinned, your groups and the
+// cards of none, then Parked (js/list.js).
+
+function pickSpace(c, key) {
+  List.pickSpace(c, key, c.screenSpace());
+  if (refs.homeScroll) refs.homeScroll.scrollTop = 0;
+  invalidate();
+}
+
+function renderSpaces(sec, c, list, key) {
+  const screen = c.screenSpace() ?? c.lastScreen;
+  const k = JSON.stringify([list, key, screen]);
+  if (sec._spacesKey === k) return;
+  sec._spacesKey = k;
+  sec._spaces.hidden = list.length < 2;
+  sec._spaces.replaceChildren(...list.map((sp, i) => {
+    const sk = List.spaceKey(list, i);
+    const here = screen != null && sk === screen;
+    return h('button', {
+      class: 'schip', role: 'tab', 'aria-selected': String(sk === key),
+      'aria-label': sp.name + (here ? `, the space ${c.m.name}’s own screen shows` : ''),
+      onclick: () => pickSpace(c, sk),
+    }, h('span', { class: 'schip-name', text: sp.name }), here ? h('span', { class: 'schip-here', 'aria-hidden': 'true', html: ICON.machine }) : null);
+  }));
+}
+
+/** Whether a group of this machine's, or Pinned, is folded on this phone. */
+const folded = (c, key) => !!S.folded[c.m.id + '|' + key];
+
+function toggleFold(c, key) {
+  const k = c.m.id + '|' + key;
+  if (S.folded[k]) delete S.folded[k];
+  else S.folded[k] = true;
+  try {
+    localStorage.setItem('irie.folded', JSON.stringify(S.folded));
+  } catch {
+    // Private mode: the fold lasts while the app is open.
+  }
+  invalidate();
+}
+
+/** The space's rows as the Mac's List view draws them (js/list.js). */
+const arrange = (c, rows) => List.arrange(rows, c.header && c.header.groups, (key) => folded(c, key));
+
+function groupHead(c, key) {
+  const el = h('button', { class: 'ghead', 'aria-expanded': 'true', onclick: () => toggleFold(c, key) });
+  el.dataset.head = key;
+  return el;
+}
+
+function fillHead(el, e) {
+  const sig = JSON.stringify([e.title, e.n, e.loud, e.open]);
+  if (el._sig === sig) return;
+  el._sig = sig;
+  el.setAttribute('aria-expanded', String(e.open));
+  el.replaceChildren(...[h('span', { class: 'chev', html: ICON.chevron }), h('span', { class: 'gh-title', text: e.title }),
+    e.loud && !e.open ? h('span', { class: 'dv-loud', text: `· ${e.loud} need${e.loud === 1 ? 's' : ''} you` }) : null,
+    h('span', { class: 'cnt', text: String(e.n) })].filter(Boolean));
 }
 
 /** Draws one machine's section; says whether it shows any card. */
@@ -679,60 +792,112 @@ function renderSection(sec, c, multi, now) {
   }
   sec.classList.toggle('stale', c.status !== 'connected');
   const { live, parked } = c.rows();
-  const pick = (list) => (S.filter ? list.filter((s) => L.loud(L.look(s))) : list);
-  const liveShown = c.status === 'unpaired' ? [] : pick(live);
-  const parkedShown = c.status === 'unpaired' ? [] : pick(parked);
+  const unpaired = c.status === 'unpaired';
+  // The space shown, as the Mac shows one; the filter shows what needs you in every space.
+  const spaces = S.filter || unpaired ? [] : c.spaceList();
+  const key = c.spaceShown();
+  renderSpaces(sec, c, spaces, key);
+  const inSpace = (s) => spaces.length < 2 || (s.space || '') === key;
+  const pick = (list) => (S.filter ? list.filter((s) => L.loud(L.look(s))) : list.filter(inSpace));
+  const liveShown = unpaired ? [] : pick(live);
+  const parkedShown = unpaired ? [] : pick(parked);
   const open = S.filter || !!S.parkedOpen[c.m.id];
-  placeRows(sec, sec._live, c, liveShown, now);
+  placeEntries(sec, sec._live, c, S.filter ? liveShown.map((s) => ({ s, depth: 0 })) : arrange(c, liveShown), now);
   placeRows(sec, sec._parked, c, open ? parkedShown : [], now);
+  // A space with nothing in it says so, where its cards would be.
+  const spaceName = spaces.length > 1 ? (spaces.find((sp, i) => List.spaceKey(spaces, i) === key) || spaces[0]).name : '';
+  const bare = spaces.length > 1 && !liveShown.length && !parkedShown.length;
+  sec._spaceNote.hidden = !bare;
+  if (bare && sec._spaceNote.textContent !== `Nothing in ${spaceName} now. A task you start here goes in it.`) {
+    sec._spaceNote.textContent = `Nothing in ${spaceName} now. A task you start here goes in it.`;
+  }
   // The Parked divider: its size, and in red how many of it need you.
-  const parkedLoud = parked.filter((s) => L.loud(L.look(s))).length;
+  const parkedLoud = parkedShown.filter((s) => L.loud(L.look(s))).length;
   sec._parkedHead.hidden = !parkedShown.length;
   const pk = `${parkedShown.length}|${parkedLoud}|${open}`;
   if (sec._pk !== pk) {
     sec._pk = pk;
     sec._parkedHead.setAttribute('aria-expanded', String(open));
-    sec._parkedHead.replaceChildren(h('span', { class: 'chev', html: ICON.chevron }), h('span', { class: 'dv-title' + (parkedLoud ? ' loud' : ''), text: 'Parked' }),
+    // replaceChildren would write a null as the word "null": left out instead.
+    sec._parkedHead.replaceChildren(...[h('span', { class: 'chev', html: ICON.chevron }), h('span', { class: 'dv-title' + (parkedLoud ? ' loud' : ''), text: 'Parked' }),
       parkedLoud && !open ? h('span', { class: 'dv-loud', text: `· ${parkedLoud} need${parkedLoud === 1 ? 's' : ''} you` }) : null,
-      h('span', { class: 'cnt', text: String(parkedShown.length) }));
+      h('span', { class: 'cnt', text: String(parkedShown.length) })].filter(Boolean));
   }
   // Closed: what reopen can bring back.
   const closed = S.filter || c.status === 'unpaired' ? [] : c.closed;
   const cOpen = !!S.closedOpen[c.m.id];
   sec._closedHead.hidden = !closed.length;
-  const ck = closed.map((x) => x.id).join() + cOpen + Math.floor(now / 60000);
+  const ck = closed.map((x) => x.id + (x.cold ? x.cold.words : '')).join() + cOpen + Math.floor(now / 60000);
   if (sec._ck !== ck) {
     sec._ck = ck;
     sec._closedHead.setAttribute('aria-expanded', String(cOpen));
     sec._closedHead.replaceChildren(h('span', { class: 'chev', html: ICON.chevron }), h('span', { class: 'dv-title', text: 'Closed' }), h('span', { class: 'cnt', text: String(closed.length) }));
     sec._closed.replaceChildren(...(cOpen ? closed.map((x) => h('div', { class: 'closed-item' },
       h('div', { class: 'ci-body' }, h('div', { class: 'ci-name', text: x.name }),
-        h('div', { class: 'ci-when', text: (x.auto ? 'Closed itself ' : 'Closed ') + L.ageSpoken(x.closed, now) })),
+        h('div', { class: 'ci-when', text: (x.auto ? 'Closed itself ' : 'Closed ') + L.ageSpoken(x.closed, now) + (x.cold ? ' · ' + x.cold.words : '') })),
       h('button', { class: 'btn small', text: 'Reopen', onclick: () => reopen(c, x.id) }))) : []));
   }
+  // Outside Irie: Claude Code sessions it doesn't run, which the Mac lists in every space.
+  const outside = S.filter || unpaired ? [] : c.outside;
+  const oOpen = !!S.outsideOpen[c.m.id];
+  sec._outsideHead.hidden = !outside.length;
+  const ok = JSON.stringify([outside.map((x) => [x.vendor_id || x.id, x.name, x.status, x.waiting_for, x.state, x.cwd]), oOpen]);
+  if (sec._ok !== ok) {
+    sec._ok = ok;
+    sec._outsideHead.setAttribute('aria-expanded', String(oOpen));
+    sec._outsideHead.replaceChildren(h('span', { class: 'chev', html: ICON.chevron }), h('span', { class: 'dv-title', text: 'Outside Irie' }), h('span', { class: 'cnt', text: String(outside.length) }));
+    sec._outside.replaceChildren(...(oOpen ? outside.map((x) => h('div', { class: 'closed-item' },
+      h('div', { class: 'ci-body' }, h('div', { class: 'ci-name', text: x.name || (x.cwd ? L.base(x.cwd) : 'Claude Code') }),
+        h('div', { class: 'ci-when', text: outsideWords(x) }))))
+      : []));
+  }
   sec.hidden = S.filter && !liveShown.length && !parkedShown.length;
-  return liveShown.length + parkedShown.length > 0 || (!!closed.length && !S.filter);
+  return liveShown.length + parkedShown.length > 0 || (!!closed.length && !S.filter) || (spaces.length > 1 && c.sessions.size > 0) || !!outside.length;
+}
+
+/** How a session outside Irie is: what it waits for, or its state, and where. */
+function outsideWords(x) {
+  const how = x.status === 'waiting' && x.waiting_for ? `Waiting: ${x.waiting_for}` : x.state || x.status || 'Not running';
+  return [how.charAt(0).toUpperCase() + how.slice(1), x.kind === 'background' ? 'in the background' : '', x.cwd ? L.base(x.cwd) : ''].filter(Boolean).join(' · ');
 }
 
 /** Puts these rows in this list, in this order, drawing only what changed. */
 function placeRows(sec, list, c, rows, now) {
+  placeEntries(sec, list, c, rows.map((s) => ({ s, depth: 0 })), now);
+}
+
+/** Puts these cards and heads in this list, in this order, each at its depth, drawing only what changed. */
+function placeEntries(sec, list, c, entries, now) {
   let cursor = list.firstElementChild;
-  const want = new Set(rows.map((s) => s.id));
-  for (const s of rows) {
-    let row = sec._rows.get(s.id);
-    if (!row) {
-      row = cardRow(c, s.id);
-      sec._rows.set(s.id, row);
+  const want = new Set();
+  for (const e of entries) {
+    let el;
+    if (e.s) {
+      el = sec._rows.get(e.s.id);
+      if (!el) {
+        el = cardRow(c, e.s.id);
+        sec._rows.set(e.s.id, el);
+      }
+      fillCard(el, c, e.s, now);
+    } else {
+      el = sec._heads.get(e.key);
+      if (!el) {
+        el = groupHead(c, e.key);
+        sec._heads.set(e.key, el);
+      }
+      fillHead(el, e);
     }
-    fillCard(row, c, s, now);
-    if (row === cursor) cursor = cursor.nextElementSibling;
-    else list.insertBefore(row, cursor);
+    want.add(el);
+    const depth = String(e.depth || 0);
+    if (el.style.getPropertyValue('--depth') !== depth) el.style.setProperty('--depth', depth);
+    if (el === cursor) cursor = cursor.nextElementSibling;
+    else list.insertBefore(el, cursor);
   }
-  for (const row of [...list.children]) {
-    if (!want.has(row.dataset.id)) {
-      row.remove();
-      if (!sec._live.contains(row) && !sec._parked.contains(row) && !c.sessions.has(row.dataset.id)) sec._rows.delete(row.dataset.id);
-    }
+  for (const el of [...list.children]) {
+    if (want.has(el)) continue;
+    el.remove();
+    const id = el.dataset.id;
+    if (id && !sec._live.contains(el) && !sec._parked.contains(el) && !c.sessions.has(id)) sec._rows.delete(id);
   }
 }
 
@@ -767,7 +932,11 @@ function fillCard(row, c, s, now) {
   const helpers = (s.subagents || []).slice(0, 2);
   const more = (s.subagents || []).length - helpers.length;
   const age = L.age(s.created, now);
-  const sig = JSON.stringify([s.name, lk, detail, meta, age, s.parked, s.priority, !!s.loose, helpers, more, c.redOnDone]);
+  // How often it woke cold today, once that matters (DESIGN §6.3).
+  const rebuilt = s.rebuilds && s.rebuilds.words ? s.rebuilds.words : '';
+  // A known advisory for its harness or a package its lock names (DESIGN §4.21).
+  const advised = s.lock && s.lock.words ? s.lock.words : '';
+  const sig = JSON.stringify([s.name, lk, detail, meta, age, s.parked, s.priority, !!s.loose, helpers, more, c.redOnDone, rebuilt, advised]);
   if (row._sig === sig) return;
   row._sig = sig;
   const card = row._card;
@@ -775,14 +944,16 @@ function fillCard(row, c, s, now) {
   card.innerHTML =
     `<span class="${L.markClass(s, c.redOnDone)}">${L.glyph(lk)}</span>` +
     '<div class="c-main">' +
-    `<div class="c-top"><span class="c-name">${esc(s.name)}</span>${s.priority ? '<span class="c-prio" title="Promoted">▲</span>' : ''}<span class="c-age">${esc(age)}</span></div>` +
+    `<div class="c-top"><span class="c-name">${esc(s.name)}</span>${s.priority ? '<span class="c-prio" title="Boosted">▲</span>' : ''}<span class="c-age">${esc(age)}</span></div>` +
     `<div class="c-detail">${esc(detail)}</div>` +
     (meta ? `<div class="c-meta">${esc(meta)}</div>` : '') +
+    (rebuilt ? `<div class="c-meta">${esc(rebuilt)}</div>` : '') +
+    (advised ? `<div class="c-meta c-wrap">${esc(advised)}</div>` : '') +
     (helpers.length ? '<div class="c-helpers">' + helpers.map((a) =>
       `<div class="c-helper${a.needs_you ? ' loud' : ''}"><span class="arrow">↳</span><b>${esc(a.type || 'Helper')}</b> ${esc(a.detail || '')}</div>`).join('') +
       (more > 0 ? `<div class="c-helper">and ${more} more helper${more === 1 ? '' : 's'}</div>` : '') + '</div>' : '') +
     '</div>';
-  card.setAttribute('aria-label', [s.name, L.label(s), detail !== L.label(s) ? detail : '', s.priority ? 'promoted' : '', 'started ' + L.ageSpoken(s.created, now)].filter(Boolean).join(', '));
+  card.setAttribute('aria-label', [s.name, L.label(s), detail !== L.label(s) ? detail : '', s.priority ? 'boosted' : '', 'started ' + L.ageSpoken(s.created, now)].filter(Boolean).join(', '));
   // The actions under it, for a swipe to the left.
   row._acts.replaceChildren(
     h('button', { class: 'sa park', tabindex: '-1', text: s.parked ? 'Unpark' : 'Park', onclick: () => {
@@ -1088,6 +1259,9 @@ async function submitTask() {
   const args = { text };
   if (prefs.repo) args.repo = prefs.repo;
   if (prefs.profile) args.profile = prefs.profile;
+  // It starts in the space the phone shows, as the Mac's task bar starts one in its own.
+  const space = c.spaceShown();
+  if (space) args.space = space;
   t.busy = true;
   t.send.disabled = true;
   t.send.classList.add('busy');
@@ -1157,7 +1331,7 @@ function machineCard(c) {
     kids.push(h('div', { class: 'meters', 'aria-label': 'Claude plan use' },
       plan.five_hour ? meter('5 hours', plan.five_hour) : null, plan.seven_day ? meter('Week', plan.seven_day) : null));
   }
-  // Mullvad VPN on that machine, while its vpn.on (docs/proposals/extensions.md §4.1).
+  // The VPN on that machine, whichever its vpn.provider names, while its vpn.on (DESIGN §4.18).
   const vpn = c.header && c.header.vpn;
   if (vpn) {
     const on = vpn.state === 'connected' || vpn.state === 'connecting';
@@ -1463,6 +1637,7 @@ const ctx = {
   reopen,
   sessionActions,
   op: (c, name, args) => op(c, name, args),
+  open: (c, sid) => openSession(c.m.id, sid),
 };
 
 function openSession(mid, sid) {
@@ -1492,11 +1667,15 @@ function route() {
     return;
   }
   if (S.view && S.view.conn === c && S.view.sid === sid) return;
+  // Zen goes on to the next session of its machine, rather than ending.
+  const zen = !!(S.view && S.view.zen && S.view.conn === c);
+  if (zen) S.view.zenCarried = true;
   closeView(true);
   closeSheet();
   if (S.openRow) setOpen(S.openRow, false);
   const v = new SessionView(ctx, c, sid);
   S.view = v;
+  if (zen) v.enterZen();
   app.append(v.el);
   trackBottom();
   refs.home.setAttribute('aria-hidden', 'true');
@@ -1628,7 +1807,7 @@ function kickAll() {
     if (c.stream) c.stream.kick();
     if (!c.info) c.fetchInfo();
   }
-  if (S.view && S.view.conn.status !== 'unpaired') S.view.stream.kick();
+  if (S.view && S.view.conn.status !== 'unpaired') S.view.kick();
 }
 
 document.addEventListener('visibilitychange', () => {

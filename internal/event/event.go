@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // Version is the envelope version.
@@ -58,6 +60,11 @@ const (
 	UIRenamed        = "ui.renamed"
 	UIParked         = "ui.parked"
 	UIUnparked       = "ui.unparked"
+	UIPinned         = "ui.pinned"
+	UIUnpinned       = "ui.unpinned"
+	UISubStopped     = "ui.sub_stopped"
+	UISpaced         = "ui.spaced"
+	UIGrouped        = "ui.grouped"
 	UIClosed         = "ui.closed"
 	UIReopened       = "ui.reopened"
 	UIUndo           = "ui.undo"
@@ -66,7 +73,7 @@ const (
 	// session idle (DESIGN §5.3). It is an addition to the table of §5.2.
 	UIShown = "ui.shown"
 	// UIReordered records that the user put a session elsewhere in the
-	// list, by dragging it or by promoting it to the top (DESIGN §4.1).
+	// list, by dragging it or moving it up or down (DESIGN §4.1).
 	UIReordered = "ui.reordered"
 	// Outcomes teach the router how accurate each profile is (DESIGN §6.4):
 	// the user's rating of a session, and a task run again on a more
@@ -75,6 +82,19 @@ const (
 	OutcomeRated     = "outcome.rated"
 	OutcomeEscalated = "outcome.escalated"
 	RouteFailover    = "route.failover"
+	// DelegateTimedOut records that a delegated session was still at work
+	// when its caller's wait ran out (wait_ms), so Irie stopped it and handed
+	// the subtask on (to_profile): the router counts it as an answer that took at
+	// least the wait (DESIGN §6.4).
+	DelegateTimedOut = "delegate.timed_out"
+	// RouteFallback records that Irie switched a session to its profile's
+	// fallback model, in place, after its own model's usage limit stopped
+	// a turn (DESIGN §6.4).
+	RouteFallback = "route.fallback"
+	// ModelSwitched records that a session's model changed while it ran:
+	// by /model, at a fallback, or as a resume restored it. Its model is
+	// the one it runs from then on.
+	ModelSwitched = "model.switched"
 	// DogNudged records that the jot dog sent a finished turn back to work,
 	// because the jot's work had not landed (DESIGN §4.8). It stands in for
 	// the turn.ended of that stop.
@@ -85,6 +105,28 @@ const (
 	// the question's tool.started and input.needed; or by a message it
 	// typed, whose prompt.submitted follows.
 	TrodSent = "trod.sent"
+	// BoostOn records that Irie boosted a session whose turns failed on an
+	// API error twice in a row (DESIGN §4.3): its whole process tree comes
+	// out of the background until BoostOff, which a turn that ends without
+	// an API error records, or the end of the boost's time.
+	BoostOn  = "boost.on"
+	BoostOff = "boost.off"
+	// RestOn records that a session's agent ended to free memory while its
+	// card stays (DESIGN §4.3): why, and the memory it took; RestOff, that
+	// its agent started again, carrying its conversation on.
+	RestOn  = "rest.on"
+	RestOff = "rest.off"
+	// CacheRebuilt records a request that wrote most of its conversation's
+	// context into the prompt cache again instead of reading it, from the
+	// session's transcript (DESIGN §6.3): what it wrote again, what that
+	// cost and, when Irie knows, what woke the session.
+	CacheRebuilt = "cache.rebuilt"
+	// WorktreeDropped records that Irie removed a closed session's worktree
+	// once its branch was in its repo's land branch, keeping the branch, so
+	// it can be put back by hand; WorktreeRestored, that reopen added it
+	// back from the branch (DESIGN §4.5).
+	WorktreeDropped  = "worktree.dropped"
+	WorktreeRestored = "worktree.restored"
 )
 
 var kinds = map[string]bool{}
@@ -94,8 +136,9 @@ func init() {
 		SpawnRequested, SpawnFailed, SessionStarted, PromptSubmitted, ToolStarted, ToolFinished, ToolFailed,
 		InputNeeded, TurnEnded, TurnFailed, SubagentStarted, SubagentFinished, SessionEnded, PaneExited,
 		GateSet, GateHeld, GateReleased, FreezeOn, FreezeOff, PrioritySet, NoteQueued, NoteDelivered,
-		UIRenamed, UIParked, UIUnparked, UIClosed, UIReopened, UIUndo, UIRedo, UIShown, UIReordered,
-		OutcomeRated, OutcomeEscalated, RouteFailover, DogNudged, TrodSent,
+		UIRenamed, UIParked, UIUnparked, UIPinned, UIUnpinned, UISubStopped, UISpaced, UIGrouped, UIClosed, UIReopened, UIUndo, UIRedo, UIShown, UIReordered,
+		OutcomeRated, OutcomeEscalated, RouteFailover, DelegateTimedOut, RouteFallback, ModelSwitched, DogNudged, TrodSent, BoostOn, BoostOff, RestOn, RestOff, CacheRebuilt,
+		WorktreeDropped, WorktreeRestored,
 	} {
 		kinds[k] = true
 	}
@@ -198,6 +241,28 @@ func Cap(s string) string {
 	return s[:cut]
 }
 
+// capGap stands where CapEnds cut a string's middle out.
+const capGap = "\n…\n"
+
+// CapEnds caps s at MaxString bytes as Cap does, but by cutting out its
+// middle: it keeps a quarter for the head and the rest for the tail. A
+// command's output says how it went at its end, as a test run's FAIL lines
+// do, and a failed call's error starts with its exit code.
+func CapEnds(s string) string {
+	if len(s) <= MaxString {
+		return s
+	}
+	head := MaxString / 4
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
+	}
+	tail := len(s) - (MaxString - head - len(capGap))
+	for tail < len(s) && !utf8.RuneStart(s[tail]) {
+		tail++
+	}
+	return s[:head] + capGap + s[tail:]
+}
+
 // CapAll caps every string inside v, which holds decoded JSON (maps, slices
 // and scalars), in place where it can, and returns the result.
 func CapAll(v any) any {
@@ -232,7 +297,7 @@ func Validate(e Event) error {
 		bad("ts %q is not RFC 3339 UTC with milliseconds", e.TS)
 	}
 	if !sessionID.MatchString(e.Session) {
-		bad("session %q is not an Irie session id", e.Session)
+		bad("session %q is not an "+brand.Name+" session id", e.Session)
 	}
 	if e.Agent != "" && e.Agent != Main && (!strings.HasPrefix(e.Agent, "sub:") || e.Agent == "sub:") {
 		bad("agent %q is not main or sub:<id>", e.Agent)

@@ -18,9 +18,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/localmodel"
+	"github.com/irie-people/irie/internal/skills"
 )
 
 // tabWait bounds what Tab waits for the local server's model list.
@@ -39,6 +41,9 @@ const (
 // lists its models; Tab never waits for it.
 func (c *Core) tabModels() ([]ipc.LocalModel, string) {
 	o, own, err := c.ollama(false)
+	if errors.Is(err, localmodel.ErrOffHere) {
+		return nil, serverNone
+	}
 	if errors.Is(err, errLocalDown) {
 		if _, err := localmodel.FindOllama(c.cfg().Local.Ollama); err != nil {
 			return nil, serverNone
@@ -164,7 +169,7 @@ func (c *Core) profileNote(name string, p config.Profile, models []ipc.LocalMode
 		}
 		if model == "" {
 			add(cost)
-			add("no model yet: irie setup local")
+			add("no model yet: " + brand.Slug + " setup local")
 			break
 		}
 		add(model)
@@ -172,10 +177,14 @@ func (c *Core) profileNote(name string, p config.Profile, models []ipc.LocalMode
 		if i := slices.IndexFunc(models, func(m ipc.LocalModel) bool { return localmodel.SameModel(m.Name, model) }); i >= 0 {
 			add(memoryNote(models[i], mem))
 		} else if server == serverStarting {
-			add("starting Irie's Ollama server")
+			add("starting " + brand.Name + "'s Ollama server")
 		}
 	case p.Harness == "claude-code":
 		add(strings.TrimSpace(strings.TrimPrefix(p.Model, "claude-") + " " + p.Effort))
+		// What a profile that starts on a skill does, such as +chaos.
+		if p.Skill != "" {
+			add("runs /" + skills.Plugin + ":" + p.Skill)
+		}
 		if base := p.Env["ANTHROPIC_BASE_URL"]; base != "" {
 			if u, err := url.Parse(base); err == nil && u.Host != "" {
 				base = u.Host
@@ -199,8 +208,8 @@ func (c *Core) profileNote(name string, p config.Profile, models []ipc.LocalMode
 }
 
 // sessionCosts is what the live sessions of a profile take on average: in
-// memory, and in dollars at list price as their status lines said. The
-// caller holds c.mu.
+// memory, and in dollars at list price as their ledgers say. The caller
+// holds c.mu.
 func (c *Core) sessionCosts(profile string) (memory int64, cost float64) {
 	var mems, costs int
 	for _, x := range c.sessions {
@@ -211,8 +220,8 @@ func (c *Core) sessionCosts(profile string) (memory int64, cost float64) {
 			memory += x.memory
 			mems++
 		}
-		if x.usage.CostUSD != nil && *x.usage.CostUSD > 0 && !x.local {
-			cost += *x.usage.CostUSD
+		if usd := x.costUSD(); usd != nil && *usd > 0 {
+			cost += *usd
 			costs++
 		}
 	}

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
+	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/proc"
 	"github.com/irie-people/irie/internal/sysload"
@@ -29,7 +31,7 @@ func (c *coreEnv) withOldHosts() {
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		c.t.Fatal(err)
 	}
-	c.t.Setenv("IRIE_BIN", wrapper)
+	c.t.Setenv(brand.Env("BIN"), wrapper)
 }
 
 func (c *coreEnv) hostPID(s ipc.Session) int {
@@ -263,16 +265,126 @@ func TestFreezeAllAndThawAll(t *testing.T) {
 			t.Errorf("%s is %s", s.Name, s.State)
 		}
 	}
-	if err := c.call(ipc.OpThaw, ipc.FreezeArgs{All: true}, &r); err != nil || len(r.Sessions) != 2 {
-		t.Fatalf("thaw all: %v, %v", r.Sessions, err)
+	// Two thaw in turn: the first at once, the other a gap later
+	// (TestAThawOfSeveralGoesInTurn).
+	if err := c.call(ipc.OpThaw, ipc.FreezeArgs{All: true}, &r); err != nil || len(r.Sessions) != 1 || len(r.Queued) != 1 {
+		t.Fatalf("thaw all: %+v, %v", r, err)
 	}
-	for _, s := range c.list() {
-		if s.State == ipc.StateFrozen {
-			t.Errorf("%s is still frozen", s.Name)
-		}
-	}
+	c.waitState(r.Sessions[0], ipc.StateWorking)
 	if err := c.call(ipc.OpFreeze, ipc.FreezeArgs{}, nil); err == nil {
 		t.Error("a freeze of nothing went through")
+	}
+}
+
+// A thaw of several goes in turn, one session every thawGap, so that each
+// agent frozen long finds the sign-in the one before renewed (DESIGN
+// §4.3): the first at once and the next a gap later, which its row says
+// while it waits, even across a restart of the core, since state.json
+// keeps the queue.
+func TestAThawOfSeveralGoesInTurn(t *testing.T) {
+	c := setup(t)
+	a := c.spawnArgs(ipc.SpawnArgs{Task: "prompt", Name: "alpha"})
+	b := c.spawnArgs(ipc.SpawnArgs{Task: "prompt", Name: "beta"})
+	c.waitState(a.ID, ipc.StateWorking)
+	c.waitState(b.ID, ipc.StateWorking)
+	var r ipc.FreezeResult
+	if err := c.call(ipc.OpFreeze, ipc.FreezeArgs{All: true}, &r); err != nil {
+		t.Fatal(err)
+	}
+	c.waitState(a.ID, ipc.StateFrozen)
+	c.waitState(b.ID, ipc.StateFrozen)
+	if err := c.call(ipc.OpThaw, ipc.FreezeArgs{All: true}, &r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Sessions, []string{a.ID}) || !slices.Equal(r.Queued, []string{b.ID}) {
+		t.Fatalf("thaw all = %+v; want alpha now and beta in turn", r)
+	}
+	c.waitState(a.ID, ipc.StateWorking)
+	waits := func(when string) {
+		t.Helper()
+		if s, _ := c.row(b.ID); s.State != ipc.StateFrozen || !strings.Contains(s.Detail, thawsInTurn) {
+			t.Errorf("%s, beta is %s, %q; want frozen, waiting its turn", when, s.State, s.Detail)
+		}
+	}
+	waits("at first")
+	c.restartCore()
+	waits("after a restart")
+	testutil.Eventually(t, thawGap+20*time.Second, "beta never thawed", func() bool {
+		s, _ := c.row(b.ID)
+		return s.State == ipc.StateWorking
+	})
+	var at []time.Time
+	for _, s := range []ipc.Session{a, b} {
+		for _, e := range c.events(s.ID) {
+			if e.Kind == event.FreezeOff {
+				at = append(at, e.Time())
+			}
+		}
+	}
+	// The core looks once a second, and stamps a thaw once its processes
+	// go on, so allow a second.
+	if len(at) != 2 || at[1].Sub(at[0]) < thawGap-time.Second {
+		t.Errorf("thawed at %v; want two, %v apart", at, thawGap)
+	}
+}
+
+// A thaw in turn waits thawGap after the last thaw, and holds while an
+// agent's turn has failed for want of a sign-in since it began, which its
+// rows say; a session gone or thawed by another hand leaves the queue, and
+// one waiting its turn counts as thawed. Nothing here gets as far as a
+// thaw, so it needs no tmux.
+func TestAThawInTurnWaitsItsTurnAndForASignIn(t *testing.T) {
+	c := newPeerCore(t)
+	now := time.Now().UTC()
+	frozen := func(id string) *session {
+		x := &session{id: id, name: id}
+		x.track.frozen = &event.Event{TS: event.Stamp(now.Add(-time.Hour)), Kind: event.FreezeOn}
+		c.sessions[id] = x
+		return x
+	}
+	a, b := frozen("s1"), frozen("s2")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.steps.thaws = thawQueue{IDs: []string{"s1", "s2", "s9"}, Since: now.Add(-time.Minute)}
+	c.lastThaw = now.Add(-10 * time.Second)
+	if got := c.thawNext(now); len(got) != 0 || !slices.Equal(c.steps.thaws.IDs, []string{"s1", "s2"}) {
+		t.Fatalf("too soon: thawed %v, queue %v; want none, and s9, which is gone, out", got, c.steps.thaws.IDs)
+	}
+	if w := c.thawWait(a); w != thawsInTurn {
+		t.Errorf("a row waiting its turn says %q", w)
+	}
+	if c.frozenNow(a) || !c.frozenNow(&session{id: "s7", track: track{frozen: a.track.frozen}}) {
+		t.Error("a session waiting its turn counts as frozen, or one frozen as not")
+	}
+
+	// Its turn has come, but an agent signed out since the thaw began.
+	login := &session{id: "s3", name: "login"}
+	login.track.needs = map[string]event.Event{event.Main: {TS: event.Stamp(now.Add(-30 * time.Second)), Kind: event.TurnFailed,
+		Data: map[string]any{"error": "authentication_failed"}}}
+	c.sessions[login.id] = login
+	if got := c.thawNext(now.Add(time.Hour)); len(got) != 0 || len(c.steps.thaws.IDs) != 2 {
+		t.Errorf("signed out: thawed %v, queue %v; want none, both waiting", got, c.steps.thaws.IDs)
+	}
+	if w := c.thawWait(b); w != thawsHeld {
+		t.Errorf("a row held for a sign-in says %q", w)
+	}
+	// A sign-in that failed before the thaw began holds nothing.
+	login.track.needs[event.Main] = event.Event{TS: event.Stamp(now.Add(-2 * time.Minute)), Kind: event.TurnFailed,
+		Data: map[string]any{"error": "authentication_failed"}}
+	if w := c.thawWait(b); w != thawsInTurn {
+		t.Errorf("after an older failure the row says %q", w)
+	}
+
+	// Thawed by another hand, it leaves the queue; frozen by hand, so does
+	// the other, and the queue is done.
+	b.track.frozen = nil
+	c.thawNext(now)
+	if !slices.Equal(c.steps.thaws.IDs, []string{"s1"}) || c.thawWait(b) != "" {
+		t.Errorf("queue %v after beta thawed by hand", c.steps.thaws.IDs)
+	}
+	c.unqueue("s1")
+	if len(c.steps.thaws.IDs) != 0 || !c.steps.thaws.Since.IsZero() || !c.frozenNow(a) {
+		t.Errorf("after a freeze by hand: %+v", c.steps.thaws)
 	}
 }
 
@@ -343,6 +455,18 @@ func parked(rows []ipc.Session) []string {
 	return out
 }
 
+// unparked are the names of the rows that are not parked, in the list's
+// order.
+func unparked(rows []ipc.Session) []string {
+	var out []string
+	for _, s := range rows {
+		if !s.Parked {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
 // park parks a session (on) or unparks it, as the sidebars' z does.
 func (c *coreEnv) park(id string, on bool) {
 	c.t.Helper()
@@ -355,56 +479,63 @@ func (c *coreEnv) park(id string, on bool) {
 	}
 }
 
-func TestParkKeepsThePlaceThroughARestartAndPromoteUnparks(t *testing.T) {
+// Parking a session puts it last, in Parked, and unparking it puts it last
+// among the rest, just above Parked, not back where it was. Both last
+// through a restart, and boosting a parked session leaves it where it is.
+func TestParkAndUnparkPutASessionLastAndABoostMovesNone(t *testing.T) {
 	c := setup(t)
-	for _, n := range []string{"alpha", "beta", "gamma"} {
+	for _, n := range []string{"alpha", "beta", "gamma", "delta"} {
 		c.spawnArgs(ipc.SpawnArgs{Task: "prompt", Name: n})
 	}
 	id := map[string]string{}
 	for _, s := range c.list() {
 		id[s.Name] = s.ID
 	}
-	order := []string{"alpha", "beta", "gamma"}
-	for _, n := range []string{"alpha", "gamma"} {
-		if err := c.call(ipc.OpPark, ipc.ParkArgs{Session: id[n]}, nil); err != nil {
-			t.Fatal(err)
-		}
+	for _, n := range []string{"beta", "alpha"} {
+		c.park(id[n], true)
 	}
-	// Parking twice changes nothing.
-	if err := c.call(ipc.OpPark, ipc.ParkArgs{Session: id["gamma"]}, nil); err != nil {
-		t.Fatal(err)
-	}
+	// Parking twice changes nothing, and moves nothing.
+	c.park(id["beta"], true)
+	want := []string{"gamma", "delta", "beta", "alpha"}
 	rows := c.list()
-	if got := parked(rows); !slices.Equal(got, []string{"alpha", "gamma"}) {
-		t.Errorf("parked = %v, want alpha and gamma", got)
+	if got := parked(rows); !slices.Equal(got, []string{"beta", "alpha"}) {
+		t.Errorf("parked = %v, want beta then alpha, the last parked last", got)
 	}
-	// Parking leaves the order be, so unparking brings a session back to
-	// its place.
-	if got := names(rows); !slices.Equal(got, order) {
-		t.Errorf("order = %v, want %v", got, order)
+	if got := names(rows); !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
 	}
 	c.restartCore()
-	if got := parked(c.list()); !slices.Equal(got, []string{"alpha", "gamma"}) {
+	rows = c.list()
+	if got := parked(rows); !slices.Equal(got, []string{"beta", "alpha"}) {
 		t.Errorf("after a restart, parked = %v", got)
 	}
-	if err := c.call(ipc.OpUnpark, ipc.ParkArgs{Session: id["alpha"]}, nil); err != nil {
-		t.Fatal(err)
+	if got := names(rows); !slices.Equal(got, want) {
+		t.Errorf("after a restart, order = %v, want %v", got, want)
 	}
-	if got := parked(c.list()); !slices.Equal(got, []string{"gamma"}) {
-		t.Errorf("after unparking alpha, parked = %v", got)
+	// Unparked, beta comes last among the rest, below delta, and unparking
+	// it twice moves nothing.
+	c.park(id["beta"], false)
+	c.park(id["beta"], false)
+	rows = c.list()
+	if got := parked(rows); !slices.Equal(got, []string{"alpha"}) {
+		t.Errorf("after unparking beta, parked = %v", got)
 	}
-	// Promoting a parked session unparks it (DESIGN §4.3).
-	if err := c.call(ipc.OpPriority, ipc.PriorityArgs{Session: id["gamma"], Level: 1}, nil); err != nil {
+	if got := unparked(rows); !slices.Equal(got, []string{"gamma", "delta", "beta"}) {
+		t.Errorf("after unparking beta, the rest = %v", got)
+	}
+	// Boosting a parked session leaves it parked, where it is (DESIGN §4.3).
+	before := names(c.list())
+	if err := c.call(ipc.OpPriority, ipc.PriorityArgs{Session: id["alpha"], Level: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows = c.list()
-	if got := parked(rows); len(got) > 0 {
-		t.Errorf("after promoting gamma, parked = %v", got)
+	if got := parked(rows); !slices.Equal(got, []string{"alpha"}) {
+		t.Errorf("after boosting alpha, parked = %v", got)
 	}
-	if got := names(rows); !slices.Equal(got, []string{"gamma", "alpha", "beta"}) {
-		t.Errorf("after promoting gamma: %v", got)
+	if got := names(rows); !slices.Equal(got, before) {
+		t.Errorf("after boosting alpha: %v, want %v", got, before)
 	}
-	if err := c.call(ipc.OpPriority, ipc.PriorityArgs{Session: id["gamma"], Level: 0}, nil); err != nil {
+	if err := c.call(ipc.OpPriority, ipc.PriorityArgs{Session: id["alpha"], Level: 0}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, op := range []string{ipc.OpPark, ipc.OpUnpark} {
@@ -446,6 +577,16 @@ func slow(t *testing.T) bool {
 	return true
 }
 
+// patience is how long a test waits for something that must happen: d,
+// or four times d when slow says the scheduler sets the time. Unlike a
+// bound skipped when slow, the thing must still happen.
+func patience(t *testing.T, d time.Duration) time.Duration {
+	if slow(t) {
+		return 4 * d
+	}
+	return d
+}
+
 // skipIfDemoted skips a test that looks for processes out of the
 // background once the test itself went there, as when the machine got busy
 // meanwhile and Gabriel put the test's session in the background (an
@@ -454,16 +595,40 @@ func slow(t *testing.T) bool {
 func skipIfDemoted(t *testing.T) {
 	t.Helper()
 	if demoted(t) {
-		t.Skip("the test went into the background, as a session's processes do while another is promoted or Gabriel holds it back")
+		t.Skip("the test went into the background, as a session's processes do while another is promoted or " + brand.Gabriel + " holds it back")
 	}
 }
 
-func TestPromoteGoesToTheTopAndPutsTheOthersInTheBackground(t *testing.T) {
+// backState is where a session's processes run, by ps: whether its agent
+// is in the background, and which of the rest are and are not. The hook
+// shims the agent runs are left out, as they come and go.
+func (c *coreEnv) backState(s ipc.Session, agent int) (agentBack bool, back, up []string) {
+	c.t.Helper()
+	for _, p := range tree(c.t, c.hostPID(s)) {
+		in := pri(c.t, p.PID) == "4"
+		switch {
+		case p.PID == agent:
+			agentBack = in
+		case p.Name == filepath.Base(c.bin):
+		case in:
+			back = append(back, p.Name)
+		default:
+			up = append(up, p.Name)
+		}
+	}
+	return agentBack, back, up
+}
+
+// A boost gives a session's tree the machine first and moves no card. The
+// other sessions' tools step back, a session's that starts meanwhile too,
+// but never their agents, which keep their network (DESIGN §4.3).
+func TestABoostMovesNoCardAndPutsTheOthersToolsInTheBackground(t *testing.T) {
 	c := setup(t)
 	var all []ipc.Session
+	agents := map[string]int{}
 	for _, n := range []string{"alpha", "beta", "gamma"} {
 		s := c.spawnArgs(ipc.SpawnArgs{Task: "prompt,kids", Name: n})
-		c.kids(s)
+		agents[s.ID] = c.kids(s)
 		all = append(all, s)
 	}
 	gamma := all[2]
@@ -471,47 +636,42 @@ func TestPromoteGoesToTheTopAndPutsTheOthersInTheBackground(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := c.list()
-	if got := names(rows); !slices.Equal(got, []string{"gamma", "alpha", "beta"}) {
-		t.Errorf("order = %v, want gamma on top", got)
+	if got := names(rows); !slices.Equal(got, []string{"alpha", "beta", "gamma"}) {
+		t.Errorf("order = %v, want it as it was: a boost moves no card", got)
 	}
-	if rows[0].Priority != 1 || rows[1].Priority != 0 {
-		t.Errorf("priorities = %d, %d", rows[0].Priority, rows[1].Priority)
+	if rows[2].Priority != 1 || rows[0].Priority != 0 {
+		t.Errorf("priorities = %d, %d", rows[2].Priority, rows[0].Priority)
 	}
 	if !proc.CanBackground {
 		t.Skip("no background state here")
 	}
-	// While a session is promoted, the running Irie keeps the others' trees
+	// While a session is boosted, the running Irie keeps the others' tools
 	// in the background, a test one of them runs and all it starts as well,
 	// so nothing here could show a difference.
 	if pri(t, os.Getpid()) == "4" {
-		t.Skip("the test runs in the background, as a session's processes do while another is promoted")
+		t.Skip("the test runs in the background, as a session's processes do while another is boosted")
 	}
 	// At once: the call returns once it is done.
-	inBackground := func(s ipc.Session) (in, out []string) {
-		for _, p := range tree(t, c.hostPID(s)) {
-			if pri(t, p.PID) == "4" {
-				in = append(in, p.Name)
-			} else {
-				out = append(out, p.Name)
-			}
-		}
-		return in, out
-	}
 	for _, s := range all[:2] {
-		if _, out := inBackground(s); len(out) > 0 {
-			t.Errorf("%s: %v not in the background", s.Name, out)
+		agentBack, _, up := c.backState(s, agents[s.ID])
+		if agentBack {
+			t.Errorf("%s: its agent is in the background", s.Name)
+		}
+		if len(up) > 0 {
+			t.Errorf("%s: %v not in the background", s.Name, up)
 		}
 	}
 	skipIfDemoted(t)
-	if in, _ := inBackground(gamma); len(in) > 0 {
-		t.Errorf("the promoted session's %v are in the background", in)
+	if agentBack, back, _ := c.backState(gamma, agents[gamma.ID]); agentBack || len(back) > 0 {
+		t.Errorf("the boosted session's %v are in the background (its agent: %v)", back, agentBack)
 	}
-	// A session that starts meanwhile goes in the background too.
+	// A session that starts meanwhile: its tools, which its agent starts
+	// at normal priority, step back at the core's next tick.
 	delta := c.spawnArgs(ipc.SpawnArgs{Task: "prompt,kids", Name: "delta"})
-	c.kids(delta)
-	testutil.Eventually(t, 3*time.Second, "a new session is not in the background", func() bool {
-		_, out := inBackground(delta)
-		return len(out) == 0
+	agents[delta.ID] = c.kids(delta)
+	testutil.Eventually(t, 3*time.Second, "a new session's tools are not in the background", func() bool {
+		agentBack, back, up := c.backState(delta, agents[delta.ID])
+		return !agentBack && len(back) > 0 && len(up) == 0
 	})
 
 	if err := c.call(ipc.OpPriority, ipc.PriorityArgs{Session: gamma.ID, Level: 0}, nil); err != nil {
@@ -519,11 +679,11 @@ func TestPromoteGoesToTheTopAndPutsTheOthersInTheBackground(t *testing.T) {
 	}
 	skipIfDemoted(t)
 	for _, s := range append(all, delta) {
-		if in, _ := inBackground(s); len(in) > 0 {
-			t.Errorf("%s: %v still in the background", s.Name, in)
+		if agentBack, back, _ := c.backState(s, agents[s.ID]); agentBack || len(back) > 0 {
+			t.Errorf("%s: %v still in the background (its agent: %v)", s.Name, back, agentBack)
 		}
 	}
-	if got := names(c.list()); !slices.Equal(got, []string{"gamma", "alpha", "beta", "delta"}) {
+	if got := names(c.list()); !slices.Equal(got, []string{"alpha", "beta", "gamma", "delta"}) {
 		t.Errorf("putting it back moved it: %v", got)
 	}
 	if err := c.call(ipc.OpPriority, ipc.PriorityArgs{Session: gamma.ID, Level: 2}, nil); err == nil {

@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
 )
 
@@ -143,10 +144,10 @@ func Line(u Usage, st *ipc.StatusReply, width int) string {
 }
 
 // state leads the line with the session's state, working in own, the
-// session's colour, when it has one. A turn that ended while its helpers
-// still run is not done: the line says what it waits on. A parked session
-// is out of the way, so its turn that is over is quiet and not to verify,
-// as the sidebars count it.
+// session's colour, when it has one. A turn that ended while its helpers or
+// teammates still work is not done: the line says what it waits on. A
+// parked session is out of the way, so its turn that is over is quiet and
+// not to verify, as the sidebars count it.
 func state(r ipc.StatusReply, own string) seg {
 	var s seg
 	n := len(r.Subagents)
@@ -171,14 +172,22 @@ func state(r ipc.StatusReply, own string) seg {
 			s.add(own, "◐ working + "+helpers(n))
 		}
 	case ipc.StateDone, ipc.StateIdle:
-		if n == 0 && r.Parked {
+		// What it waits on: a core from before Subs sends only the helpers.
+		words := ""
+		if r.Subs != nil {
+			words = r.Subs.Words()
+		} else if n > 0 {
+			words = helpers(n)
+		}
+		switch {
+		case words == "" && r.Parked:
 			s.add(faint, "✓ parked")
-		} else if n == 0 {
+		case words == "":
 			s.add(green, "✓ to verify")
-		} else if k := kinds(r.Subagents); k != "" {
-			s.add("", "◐ waiting on "+helpers(n)+": "+k)
-		} else {
-			s.add("", "◐ waiting on "+helpers(n))
+		case kinds(r.Subagents) != "":
+			s.add("", "◐ waiting on "+words+": "+kinds(r.Subagents))
+		default:
+			s.add("", "◐ waiting on "+words)
 		}
 	}
 	return s
@@ -320,14 +329,14 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	case len(args) == 2 && args[0] == "--then":
 		then = args[1]
 	default:
-		fmt.Fprintln(stderr, "usage: irie statusline [--then COMMAND]")
+		fmt.Fprintln(stderr, "usage: "+brand.Slug+" statusline [--then COMMAND]")
 		return 2
 	}
 	raw, _ := io.ReadAll(io.LimitReader(stdin, maxInput))
 	st := forward(raw, getenv)
 	if then != "" {
 		err := execShell(then, raw)
-		fmt.Fprintln(stderr, "irie statusline:", err)
+		fmt.Fprintln(stderr, brand.Slug+" statusline:", err)
 		return 1
 	}
 	if u, err := Parse(raw); err == nil {
@@ -342,7 +351,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 // and returns the core's answer: the session's state and helpers. It never
 // fails: without Irie the status line goes on, with no state.
 func forward(raw []byte, getenv func(string) string) *ipc.StatusReply {
-	session, socket := getenv("IRIE_SESSION"), getenv("IRIE_SOCKET")
+	session, socket := getenv(brand.Env("SESSION")), getenv(brand.Env("SOCKET"))
 	if session == "" || socket == "" || !json.Valid(raw) {
 		return nil
 	}
@@ -362,7 +371,7 @@ func forward(raw []byte, getenv func(string) string) *ipc.StatusReply {
 // execShell replaces this process with `sh -c command`, whose stdin holds
 // input: a file already unlinked, so nothing is left behind.
 func execShell(command string, input []byte) error {
-	f, err := os.CreateTemp("", "irie-status-")
+	f, err := os.CreateTemp("", brand.Slug+"-status-")
 	if err != nil {
 		return err
 	}

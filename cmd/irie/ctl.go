@@ -8,61 +8,87 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	irie "github.com/irie-people/irie/core"
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
+	"github.com/irie-people/irie/internal/localmodel"
 	"github.com/irie-people/irie/internal/paths"
+	"github.com/irie-people/irie/internal/plugins"
+	"github.com/irie-people/irie/internal/rebuild"
 )
 
-const ctlUsage = `usage: irie ctl <command>
+const ctlUsage = `usage: ` + brand.Slug + ` ctl <command>
 
-  irie ctl list [--json]                 the sessions and their states
-  irie ctl spawn [--wait] [--force] [--cwd DIR] [--name NAME] [@REPO[!]] [+PROFILE] TASK...
+  ` + brand.Slug + ` ctl list [--json]                 the sessions and their states
+  ` + brand.Slug + ` ctl spawn [--wait] [--force] [--top] [--cwd DIR] [--name NAME] [--space NAME] [--group NAME] [@REPO[!]] [+PROFILE] TASK...
                                          start a task and print its session id,
-                                         starting Irie if needed. @REPO runs it in
+                                         starting ` + brand.Name + ` if needed. @REPO runs it in
                                          a new worktree of that repo, @REPO! in the
                                          repo's own checkout; +PROFILE picks the
                                          agent, +ollama:MODEL a local model. TASK -
                                          reads the task from stdin. --wait waits
                                          until the agent is ready, and fails if it
                                          is not; --force spawns a local profile even
-                                         when its context or memory falls short
-  irie ctl input [--json] [--session SESSION] TEXT...
-                                         type to Irie as into a task bar, and
+                                         when its context or memory falls short;
+                                         --space starts it in the space of that
+                                         name, made when none has it (else in the
+                                         space of the session this runs in, or the
+                                         first); --group puts it in the group of
+                                         that name or path, Work/Sidebar, in its
+                                         space, made when none has it (else it goes
+                                         in the group of the session this runs in);
+                                         --top sends it to the top, first in
+                                         Pinned, and boosts it
+  ` + brand.Slug + ` ctl input [--json] [--top] [--session SESSION] TEXT...
+                                         type to ` + brand.Name + ` as into a task bar, and
                                          print what it says: a task with its @
                                          and + words, a question such as "hows
                                          the parser?", or a : command, which acts
                                          on SESSION, by id or name. TEXT - reads
-                                         stdin
-  irie ctl history [--json] [QUERY...]   the sessions that closed, newest first, whose
+                                         stdin. --top sends a task to the top, as
+                                         the Mac app's Send to Top does
+  ` + brand.Slug + ` ctl history [--json] [QUERY...]   the sessions that closed, newest first, whose
                                          name or id has every QUERY word. With
                                          spawn.close_when_done a finished session
                                          closes itself, so the sidebar has no
                                          To verify group: look here instead
-  irie ctl dog [--json]                  the jots that are not through: those whose
+  ` + brand.Slug + ` ctl find [--json] [-n N] WORDS...
+                                         the sessions, open or closed, most like
+                                         WORDS by their names, their tasks and what
+                                         their agents said last, by words and by
+                                         meaning (route.embed's model): each with
+                                         whether reopen can bring it back and the
+                                         start of what its agent said
+  ` + brand.Slug + ` ctl dog [--json]                  the jots that are not through: those whose
                                          turn is over but whose work is not committed,
                                          or not yet in their repo's land branch
                                          (dog.land), with those that closed on their
                                          own in the last day. A jot you close is
-                                         done, so it is never listed
-  irie ctl arch [--json]                 Irie's arch agents: each one's icon, name
+                                         done, listed only for a week after, when
+                                         you closed it with commits not landed
+` + rebuildsUsage + costsUsage + materializeUsage + chainUsage + `  ` + brand.Slug + ` ctl arch [--json]                 ` + brand.Name + `'s arch agents: each one's icon, name
                                          and work, what he does now, and what you
                                          can do with him
-  irie ctl gabriel [on|off|boost [--for 30m]|boost off] [--json]
-                                         Gabriel: whether you are at the computer
+  ` + brand.Slug + ` ctl gabriel [on|off|boost [--for 30m]|boost always|boost off] [--json]
+                                         ` + brand.Gabriel + `: whether you are at the computer
                                          and it is busy, what is in your focus,
                                          and the sessions and apps he holds back
                                          for it; on and off turn him on or off
                                          (arch.gabriel.on); boost gives your focus
                                          the machine first for a while (an hour,
                                          arch.gabriel.boost) busy or not, and frees
-                                         idle local models; boost off ends it
-  irie ctl raphael [look|fix N [--yes]|mine N|on|off] [--json]
-                                         Raphael (Raffi): what his last look over
-                                         your Mac found, with his advice: what runs
+                                         idle local models; boost always puts it
+                                         first whenever you are at the computer
+                                         (arch.gabriel.always); boost off ends
+                                         either
+  ` + brand.Slug + ` ctl raphael [look|fix N [--yes]|mine N|on|off] [--json]
+                                         ` + brand.Raffi + `: what ` + brand.His + ` last look over
+                                         your Mac found, with ` + brand.His + ` advice: what runs
                                          hot, memory and swap, the disk and the
                                          caches safe to clear, startup items with
                                          warning signs, macOS's protections, and
@@ -72,7 +98,7 @@ const ctlUsage = `usage: irie ctl <command>
                                          it on your OK; mine N tells him a startup
                                          item is yours; on and off turn him on or
                                          off (arch.raphael.on)
-  irie ctl trod [on|off|now [--until HH:MM]|stop] [--json]
+` + councilUsage + lessonsUsage + `  ` + brand.Slug + ` ctl trod [on|off|now [--until HH:MM]|stop] [--json]
                                          the trod bot: whether it works now,
                                          the rules and guidelines it gives each
                                          agent it sends on, and what it did
@@ -82,56 +108,99 @@ const ctlUsage = `usage: irie ctl <command>
                                          watch until no session has work left
                                          or the plan is as full as it may get;
                                          stop ends it
-  irie ctl close [SESSION]               close a session, by id or name, or with
+  ` + brand.Slug + ` ctl close [SESSION]               close a session, by id or name, or with
                                          none the one this runs in: an agent
                                          closes its own once you approve its
                                          work. It is done: the jot dog lets it
                                          be. history lists it and reopen
-                                         brings it back
-  irie ctl reopen [SESSION]              bring a closed session back, by id or name
+                                         brings it back. It never waits: what
+                                         of its work has not landed it says
+  ` + brand.Slug + ` ctl reopen [--rest] [--lost [--awake] | SESSION]
+                                         bring a closed session back, by id or name
                                          (the one closed last with none), carrying
-                                         on its conversation; prints its new id
-  irie ctl show [--focus] SESSION        show a session in the slot
-  irie ctl rename SESSION NAME...        rename a session, by its id or name,
+                                         on its conversation; prints its new id.
+                                         --rest brings it back resting: its card,
+                                         with no agent until it is opened or sent a
+                                         message. --lost brings back every session
+                                         the last restart lost, in its place,
+                                         pinned, parked or frozen as it was: those
+                                         at work, or boosted, with their agents,
+                                         one at a time, and the rest resting;
+                                         --awake starts every one's agent
+` + worktreesUsage + `  ` + brand.Slug + ` ctl show [--focus] SESSION        show a session in the slot
+  ` + brand.Slug + ` ctl card KIND [SESSION]           show a card of KIND (terminal, browser, code,
+                                         or a plugin's: ` + brand.Slug + ` ctl card lists them) beside
+                                         SESSION, the one this runs in by default, in
+                                         the Mac app's panes; the app alone reads what
+                                         it shows
+  ` + brand.Slug + ` ctl open FILE[:LINE[:COL]] [SESSION]
+                                         show a file in a code card beside SESSION,
+                                         the one this runs in by default, in the
+                                         Mac app's panes, at LINE and COL: the
+                                         user reads and edits it there
+  ` + brand.Slug + ` ctl rename SESSION NAME...        rename a session, by its id or name,
                                          and print the name it got: numbered
                                          when another session has it
-  irie ctl flip                          flip the slot between the shown session's
+  ` + brand.Slug + ` ctl flip                          flip the slot between the shown session's
                                          conversation and its raw terminal
-  irie ctl send SESSION TEXT...          type a message to a session's agent, as
-                                         a person would; TEXT - reads stdin
-  irie ctl conversation [--json] [--follow] SESSION
+  ` + brand.Slug + ` ctl send SESSION TEXT...          type a message to a session's agent, by
+                                         id or name, as a person would; TEXT -
+                                         reads stdin
+  ` + brand.Slug + ` ctl continue SESSION              send a session's agent on, by id or
+                                         name: type "continue" and Enter, only
+                                         while its prompt shows with nothing
+                                         typed in it
+  ` + brand.Slug + ` ctl conversation [--json] [--follow] SESSION
                                          print a session's conversation, read
                                          from its transcript; --follow keeps
                                          printing what changes
-  irie ctl watch [--session SESSION]     print events as NDJSON until interrupted
-  irie ctl move [--wait] [+PROFILE] SESSION
+  ` + brand.Slug + ` ctl watch [--session SESSION]     print events as NDJSON until interrupted
+  ` + brand.Slug + ` ctl move [--wait] [+PROFILE] SESSION
                                          carry an idle Claude Code session that
-                                         runs outside Irie on in Irie, and print
+                                         runs outside ` + brand.Name + ` on in ` + brand.Name + `, and print
                                          its new session id. SESSION is its id or
-                                         name, as ctl list shows under OUTSIDE IRIE
-  irie ctl local [--json]                the local Ollama server, the machine's
+                                         name, as ctl list shows it under OUTSIDE
+  ` + brand.Slug + ` ctl local [--json]                the local Ollama server, the machine's
                                          memory, and each model weighed against it
-  irie ctl preflight [--model MODEL] [--force] [PROFILE]
+  ` + brand.Slug + ` ctl preflight [--model MODEL] [--force] [PROFILE]
                                          check a local profile's model (default
                                          +local) as a spawn would, loading it
-  irie ctl route [--json] TASK...        where +auto would run a task, and why:
+  ` + brand.Slug + ` ctl route [--json] [--wait D] TASK...
+                                         where +auto would run a task, and why:
                                          each profile's accuracy for the task's
-                                         class, its cost and its cost per success
-  irie ctl delegate [--to PROFILE] [--mode MODE] [--timeout D] TASK...
+                                         class, its cost, its cost per success and
+                                         how long it takes to answer; --wait as a
+                                         subtask its caller waits D for
+  ` + brand.Slug + ` ctl route --label small|medium|hard TASK... | --import FILE
+                                         give tasks their classes: a task takes
+                                         the class of the nearest of them, by
+                                         route.embed's model. FILE has JSON lines,
+                                         each with text and class
+  ` + brand.Slug + ` ctl delegate [--to PROFILE] [--mode MODE] [--timeout D] TASK...
                                          from an agent: run a subtask in this
                                          directory on the cheapest profile accurate
-                                         enough for it, wait, and print its result.
+                                         enough for it that answers within D, wait,
+                                         and print its result. One still at work
+                                         at D is stopped and handed on to the next.
                                          Exits 3 when it needs a stronger model
                                          than the caller's cheaper ones, 4 when it
-                                         is still running at the timeout
-  irie ctl rate SESSION good|bad         rate a session's work; the router learns
+                                         is still running at the timeout and no
+                                         other profile can take it over
+  ` + brand.Slug + ` ctl rate SESSION good|bad         rate a session's work; the router learns
                                          each profile's accuracy from it
-  irie ctl perf [--json]                 the core's own counters since it started:
+  ` + brand.Slug + ` ctl bench [--runs N] [--judge PROFILE] [--wait] [^HOST] [+PROFILE] [@REPO] TASK...
+                                         run a task on several sessions of one
+                                         profile (default the first local one),
+                                         here or on HOST; a judge then scores
+                                         each, makes the one result and rewrites
+                                         the profile's playbook. With no task,
+                                         list the benches
+  ` + brand.Slug + ` ctl perf [--json]                 the core's own counters since it started:
                                          each request and how long it took, waits
                                          on its lock, frames sent, ticks, and its
                                          runs of claude agents. go run ./tools/perf
                                          reports one window of them
-` + controlUsage + contextUsage + psUsage + raceUsage
+` + controlUsage + spacesUsage + contextUsage + psUsage + raceUsage + zenUsage + foundingUsage
 
 // ctl is `irie ctl`: Irie from scripts, through the core's socket.
 func ctl(args []string) error {
@@ -147,18 +216,40 @@ func ctl(args []string) error {
 		return ctlInput(args[1:])
 	case "history":
 		return ctlHistory(args[1:])
+	case "find":
+		return ctlFind(args[1:])
+	case "chain":
+		return ctlChain(args[1:])
 	case "close":
 		return ctlClose(args[1:])
 	case "reopen":
 		return ctlReopen(args[1:])
+	case "worktrees":
+		return ctlWorktrees(args[1:])
 	case "dog":
 		return ctlDog(args[1:])
+	case "rebuilds":
+		return ctlRebuilds(args[1:])
+	case "costs":
+		return ctlCosts(args[1:])
+	case "materialize":
+		return ctlMaterialize(args[1:])
+	case "zen":
+		return ctlZen(args[1:])
+	case "charters", "founding":
+		return ctlFounding(args[1:])
+	case "schools":
+		return ctlSchools(args[1:])
 	case "trod":
 		return ctlTrod(args[1:])
 	case "gabriel":
 		return ctlGabriel(args[1:])
 	case "raphael", "raffi":
 		return ctlRaphael(args[1:])
+	case "council", "ragu", "raguel":
+		return ctlCouncil(args[1:])
+	case "lessons", "lesson":
+		return ctlLessons(args[1:])
 	case "arch":
 		return ctlArch(args[1:])
 	case "show":
@@ -169,6 +260,8 @@ func ctl(args []string) error {
 		return ctlConversation(args[1:])
 	case "send":
 		return ctlSend(args[1:])
+	case "continue":
+		return ctlContinue(args[1:])
 	case "flip":
 		return ctlFlip(args[1:])
 	case "watch":
@@ -183,22 +276,42 @@ func ctl(args []string) error {
 		return ctlRoute(args[1:])
 	case "delegate":
 		return ctlDelegate(args[1:])
+	case "bench":
+		return ctlBench(args[1:])
 	case "rate":
 		return ctlRate(args[1:])
 	case "perf":
 		return ctlPerf(args[1:])
 	case "freeze", "thaw":
 		return ctlFreeze(args[1:], args[0] == "freeze")
-	case "promote", "unpromote":
-		return ctlPromote(args[1:], map[string]int{"promote": 1}[args[0]])
+	case "rest", "wake":
+		return ctlRest(args[1:], args[0] == "rest")
+	case "boost", "unboost", "promote", "unpromote":
+		return ctlPromote(args[0], args[1:])
 	case "reorder":
 		return ctlReorder(args[1:])
 	case "park", "unpark":
 		return ctlPark(args[1:], args[0] == "park")
+	case "pin", "unpin":
+		return ctlPin(args[1:], args[0] == "pin")
+	case "group":
+		return ctlGroup(args[1:])
+	case "ungroup":
+		return ctlUngroup(args[1:])
+	case "nest":
+		return ctlNest(args[1:])
+	case "spaces":
+		return ctlSpaces(args[1:])
+	case "space":
+		return ctlSpace(args[1:])
 	case "ctx", "context":
 		return ctlContext(args[1:])
 	case "fork":
 		return ctlFork(args[1:])
+	case "card":
+		return ctlCard(args[1:])
+	case "open":
+		return ctlOpen(args[1:])
 	case "ps":
 		return ctlPs(args[1:])
 	case "race":
@@ -215,7 +328,7 @@ func socket() (string, error) {
 		return "", err
 	}
 	if _, err := os.Stat(p.Socket()); err != nil {
-		return "", errors.New("Irie is not running; `irie up` starts it")
+		return "", errors.New(brand.Name + " is not running; `" + brand.Slug + " up` starts it")
 	}
 	return p.Socket(), nil
 }
@@ -241,21 +354,39 @@ func ctlList(args []string) error {
 }
 
 // printList prints the list as text, in the sidebars' order: the sessions
-// that are not parked, then the parked ones and those that run outside
-// Irie, each under a heading of their own.
+// that are not parked, then the parked ones, each paired machine's and
+// those that run outside Irie, each under a heading of their own.
 func printList(w io.Writer, r ipc.ListResult) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	rows := func(list []ipc.Session) {
 		fmt.Fprintln(tw, "SESSION\tSTATE\tNAME\tDETAIL")
 		for _, s := range list {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.ID, s.State, s.Name, s.Detail)
+			detail := s.Detail
+			// What its card says of its prompt-cache rebuilds today.
+			if r := s.Rebuilds; r != nil && r.Words != "" {
+				detail = strings.TrimPrefix(detail+" · "+r.Words, " · ")
+			}
+			// What its card says of an advisory for its harness or a
+			// package its lock names (DESIGN §4.21).
+			if l := s.Lock; l != nil && l.Words != "" {
+				detail = strings.TrimPrefix(detail+" · "+l.Words, " · ")
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.ID, s.State, s.Name, detail)
 		}
 	}
 	var rest, parked []ipc.Session
+	var hosts []string
+	byHost := map[string][]ipc.Session{}
 	for _, s := range r.Sessions {
-		if s.Parked {
+		switch {
+		case s.Parked:
 			parked = append(parked, s)
-		} else {
+		case s.Host != "":
+			if _, ok := byHost[s.Host]; !ok {
+				hosts = append(hosts, s.Host)
+			}
+			byHost[s.Host] = append(byHost[s.Host], s)
+		default:
 			rest = append(rest, s)
 		}
 	}
@@ -264,10 +395,15 @@ func printList(w io.Writer, r ipc.ListResult) error {
 		fmt.Fprintln(tw, "\nPARKED")
 		rows(parked)
 	}
+	// A paired machine's sessions (DESIGN §2.8), in the order it keeps.
+	for _, h := range hosts {
+		fmt.Fprintln(tw, "\nON "+strings.ToUpper(h))
+		rows(byHost[h])
+	}
 	// Claude Code sessions that run outside Irie, under a heading of their
 	// own; ctl move takes them by id or name.
 	if len(r.Outside) > 0 || r.OutsideProblem != "" {
-		fmt.Fprintln(tw, "\nOUTSIDE IRIE")
+		fmt.Fprintln(tw, "\nOUTSIDE "+strings.ToUpper(brand.Name))
 		if r.OutsideProblem != "" {
 			fmt.Fprintln(tw, r.OutsideProblem)
 		}
@@ -288,6 +424,7 @@ func ctlInput(args []string) error {
 	fs := flag.NewFlagSet("ctl input", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the core's reply as JSON")
 	session := fs.String("session", "", "the session a : command acts on, by id or name")
+	top := fs.Bool("top", false, "send a task to the top: first in Pinned, and boosted")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -300,13 +437,13 @@ func ctlInput(args []string) error {
 		text = string(b)
 	}
 	if strings.TrimSpace(text) == "" {
-		return errors.New("usage: irie ctl input [--json] [--session SESSION] TEXT...")
+		return errors.New("usage: " + brand.Slug + " ctl input [--json] [--top] [--session SESSION] TEXT...")
 	}
 	sock, err := socket()
 	if err != nil {
 		return err
 	}
-	in := ipc.InputArgs{Text: text, Session: *session}
+	in := ipc.InputArgs{Text: text, Session: *session, Top: *top}
 	if *session != "" {
 		var l ipc.ListResult
 		if err := ipc.Call(sock, 5*time.Second, ipc.OpList, nil, &l); err != nil {
@@ -339,7 +476,7 @@ func ctlInput(args []string) error {
 
 func ctlRename(args []string) error {
 	if len(args) < 2 {
-		return errors.New("usage: irie ctl rename SESSION NAME...")
+		return errors.New("usage: " + brand.Slug + " ctl rename SESSION NAME...")
 	}
 	sock, err := socket()
 	if err != nil {
@@ -373,7 +510,7 @@ func or(s, fallback string) string {
 // ctlMove moves a session that runs outside Irie in. It finds the session
 // by its full id, its short id or its name in the core's list.
 func ctlMove(args []string) error {
-	const usage = "usage: irie ctl move [--wait] [+PROFILE] SESSION"
+	const usage = "usage: " + brand.Slug + " ctl move [--wait] [+PROFILE] SESSION"
 	fs := flag.NewFlagSet("ctl move", flag.ContinueOnError)
 	wait := fs.Bool("wait", false, "wait until the moved session is ready, and fail if it is not")
 	if err := fs.Parse(args); err != nil {
@@ -436,7 +573,7 @@ func pickOutside(r ipc.ListResult, what string) (string, error) {
 		if len(what) == 36 && strings.Count(what, "-") == 4 {
 			return what, nil
 		}
-		msg := fmt.Sprintf("no Claude Code session %q runs outside Irie; `irie ctl list` shows them", what)
+		msg := fmt.Sprintf("no Claude Code session %q runs outside "+brand.Name+"; `"+brand.Slug+" ctl list` shows them", what)
 		if r.OutsideProblem != "" {
 			msg += " (" + r.OutsideProblem + ")"
 		}
@@ -459,6 +596,9 @@ func ctlSpawn(args []string) error {
 	name := fs.String("name", "", "name the session")
 	wait := fs.Bool("wait", false, "wait until the agent is ready, and fail if it is not")
 	force := fs.Bool("force", false, "spawn a local profile even when its context or memory falls short")
+	space := fs.String("space", "", "start the session in the space of this name, made when none has it")
+	group := fs.String("group", "", "put the session in the group of this name, made when none has it")
+	top := fs.Bool("top", false, "send the session to the top: first in Pinned, and boosted")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -478,7 +618,7 @@ func ctlSpawn(args []string) error {
 		task = string(b)
 	}
 	if strings.TrimSpace(task) == "" {
-		return errors.New("usage: irie ctl spawn [--wait] [--force] [--cwd DIR] [--name NAME] [@REPO[!]] [+PROFILE] TASK...")
+		return errors.New("usage: " + brand.Slug + " ctl spawn [--wait] [--force] [--top] [--cwd DIR] [--name NAME] [--space NAME] [--group NAME] [@REPO[!]] [+PROFILE] TASK...")
 	}
 	if *cwd != "" && a.Repo != "" {
 		return errors.New("--cwd runs a task in place, so it cannot go with @REPO")
@@ -499,7 +639,11 @@ func ctlSpawn(args []string) error {
 	if err != nil {
 		return err
 	}
-	a.Task, a.Cwd, a.Name, a.Force = task, dir, *name, *force
+	a.Task, a.Cwd, a.Name, a.Force, a.Group, a.Top = task, dir, *name, *force, strings.TrimSpace(*group), *top
+	a.Space = strings.TrimSpace(*space)
+	// An agent's spawn goes beside its own session when ui.new_tabs is
+	// next.
+	a.After = os.Getenv(brand.Env("SESSION"))
 	var r ipc.SpawnResult
 	if err := ipc.Call(p.Socket(), spawnTimeout, ipc.OpSpawn, a, &r); err != nil {
 		return err
@@ -549,7 +693,7 @@ func ctlShow(args []string) error {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: irie ctl show [--focus] SESSION")
+		return errors.New("usage: " + brand.Slug + " ctl show [--focus] SESSION")
 	}
 	sock, err := socket()
 	if err != nil {
@@ -596,7 +740,7 @@ func ctlConversation(args []string) error {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: irie ctl conversation [--json] [--follow] SESSION")
+		return errors.New("usage: " + brand.Slug + " ctl conversation [--json] [--follow] SESSION")
 	}
 	sock, err := socket()
 	if err != nil {
@@ -607,7 +751,7 @@ func ctlConversation(args []string) error {
 			return json.NewEncoder(os.Stdout).Encode(cv)
 		}
 		if cv.Reset && len(cv.Items) == 0 && cv.Transcript == "" {
-			fmt.Println("(no transcript: this session started before Irie followed transcripts; its terminal has everything)")
+			fmt.Println("(no transcript: this session started before " + brand.Name + " followed transcripts; its terminal has everything)")
 		}
 		for _, it := range cv.Items {
 			fmt.Println(conversationLine(it))
@@ -673,9 +817,11 @@ func conversationLine(it ipc.Item) string {
 	return line
 }
 
+// ctlSend types TEXT to the agent of SESSION, named by id or name, as close
+// and park take it: an agent that started another names it as it named it.
 func ctlSend(args []string) error {
 	if len(args) < 2 {
-		return errors.New("usage: irie ctl send SESSION TEXT...")
+		return errors.New("usage: " + brand.Slug + " ctl send SESSION TEXT...")
 	}
 	text := strings.Join(args[1:], " ")
 	if text == "-" {
@@ -689,7 +835,27 @@ func ctlSend(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ipc.Call(sock, 10*time.Second, ipc.OpSend, ipc.SendArgs{Session: args[0], Text: text}, nil)
+	ids, err := groupTargets(sock, "send", args[:1])
+	if err != nil {
+		return err
+	}
+	return ipc.Call(sock, 10*time.Second, ipc.OpSend, ipc.SendArgs{Session: ids[0], Text: text}, nil)
+}
+
+// ctlContinue sends the agent of SESSION, by id or name, on.
+func ctlContinue(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: " + brand.Slug + " ctl continue SESSION")
+	}
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	ids, err := groupTargets(sock, "continue", args)
+	if err != nil {
+		return err
+	}
+	return ipc.Call(sock, 10*time.Second, ipc.OpContinue, ipc.ContinueArgs{Session: ids[0]}, nil)
 }
 
 // matchClosed are the closed sessions whose name or id holds every word of
@@ -738,49 +904,211 @@ func ctlHistory(args []string) error {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "SESSION\tCLOSED\tNAME")
 	for _, c := range got {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", c.ID, c.Closed.Local().Format("Jan 2 15:04"), c.Name)
+		closed := c.Closed.Local().Format("Jan 2 15:04")
+		if c.Lost {
+			// Its agent ended with Irie's tmux server, as in a restart.
+			closed += " lost"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", c.ID, closed, c.Name)
 	}
 	return tw.Flush()
 }
 
 // ctlReopen brings a closed session back, found by id or name; with none
-// named, the one closed last.
+// named, the one closed last. --lost brings back what the last restart
+// lost.
 func ctlReopen(args []string) error {
-	if len(args) > 1 {
-		return errors.New("usage: irie ctl reopen [SESSION]")
+	fs := flag.NewFlagSet("ctl reopen", flag.ContinueOnError)
+	lost := fs.Bool("lost", false, "bring back every session the last restart lost: those at work with their agents, one at a time, the rest resting")
+	awake := fs.Bool("awake", false, "with --lost, start every lost session's agent, not only those that were at work")
+	rest := fs.Bool("rest", false, "bring it back resting, with no agent until it is opened or sent a message")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	args = fs.Args()
+	if len(args) > 1 || *lost && (len(args) > 0 || *rest) || *awake && !*lost {
+		return errors.New("usage: " + brand.Slug + " ctl reopen [--rest] [--lost [--awake] | SESSION]")
 	}
 	sock, err := socket()
 	if err != nil {
 		return err
 	}
+	if *lost {
+		return reopenLost(sock, *awake)
+	}
+	// The closed list finds a session by name, and says what its next turn
+	// will cost; with none named, reopen needs it only for the price.
+	var l ipc.ListResult
+	if err := ipc.Call(sock, 5*time.Second, ipc.OpList, nil, &l); err != nil && len(args) == 1 {
+		return err
+	}
+	// With none named, the core reopens the session closed last, which the
+	// closed list has first.
 	id := ""
+	var cold *ipc.Cold
+	if len(args) == 0 && len(l.Closed) > 0 {
+		cold = l.Closed[0].Cold
+	}
 	if len(args) == 1 {
-		var l ipc.ListResult
-		if err := ipc.Call(sock, 5*time.Second, ipc.OpList, nil, &l); err != nil {
-			return err
-		}
 		id = args[0]
 		for _, c := range l.Closed {
 			if c.ID == args[0] || strings.EqualFold(c.Name, args[0]) {
-				id = c.ID
+				id, cold = c.ID, c.Cold
 				break
 			}
 		}
 	}
 	var r ipc.ReopenResult
-	if err := ipc.Call(sock, 10*time.Minute, ipc.OpReopen, ipc.ReopenArgs{Session: id}, &r); err != nil {
+	if err := ipc.Call(sock, 10*time.Minute, ipc.OpReopen, ipc.ReopenArgs{Session: id, Rest: *rest}, &r); err != nil {
 		return err
 	}
 	fmt.Println(r.Session.ID)
+	// What its next turn costs: its prompt cache has run out (DESIGN §6.3).
+	if cold != nil {
+		fmt.Fprintf(os.Stderr, "%s: its prompt cache has run out, so its next turn writes %s tokens into it again, ~%s\n",
+			r.Session.Name, rebuild.Tokens(cold.Tokens), rebuild.Dollars(cold.USD))
+	}
 	return nil
+}
+
+// lostGap is how long reopenLost waits after one agent has started before
+// it brings back the next.
+var lostGap = 5 * time.Second
+
+// reopenLost brings back the sessions the last restart lost, the one that
+// started first first, each in its place. Those that were at work when
+// they were lost, or boosted, come back with their agents, or all with
+// awake: one at a time, each agent started before the next comes back,
+// so that if their sign-in to Claude Code needs renewing, the first renews
+// it and the rest find it renewed (DESIGN §4.5, §4.10), and only while a
+// quarter of the memory is free. The rest come back resting, with no
+// agent until they are opened or sent a message (§4.3): on 2026-11-23, 53
+// cards started at once would have taken about 20 GB of an 18 GB Mac.
+func reopenLost(sock string, awake bool) error {
+	var l ipc.ListResult
+	if err := ipc.Call(sock, 5*time.Second, ipc.OpList, nil, &l); err != nil {
+		return err
+	}
+	batch := lastLost(l.Closed)
+	if len(batch) == 0 {
+		fmt.Println("no lost sessions to bring back")
+		return nil
+	}
+	failed, resting, started := 0, 0, 0
+	for i, c := range batch {
+		rest := !awake && !c.Working
+		if !rest && !roomForOne(os.Stderr) {
+			return fmt.Errorf("%d of %d lost sessions wait for memory: run `%s ctl reopen --lost` again once there is more", len(batch)-i, len(batch), brand.Slug)
+		}
+		var r ipc.ReopenResult
+		if err := ipc.Call(sock, 10*time.Minute, ipc.OpReopen, ipc.ReopenArgs{Session: c.ID, Rest: rest}, &r); err != nil {
+			fmt.Fprintf(os.Stderr, brand.Slug+": %s did not come back: %v\n", c.Name, err)
+			failed++
+			continue
+		}
+		how := "started"
+		if r.Session.State == ipc.StateResting {
+			how = "resting"
+			resting++
+		} else {
+			started++
+		}
+		fmt.Printf("%s\t%s\t%s\n", r.Session.ID, how, r.Session.Name)
+		if how == "started" && i < len(batch)-1 {
+			waitStarted(sock, r.Session.ID, time.Minute)
+			time.Sleep(lostGap)
+		}
+	}
+	if resting > 0 {
+		fmt.Fprintf(os.Stderr, "%d came back with their agents and %d resting: a resting card starts its agent when you open it or send it a message\n", started, resting)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d lost sessions did not come back", failed, len(batch))
+	}
+	return nil
+}
+
+// lostFreeFloor is the share of the machine's memory, in percent, that
+// must be free before reopenLost brings back another session: each agent
+// takes some, and a machine short of it swaps, which slows every agent and
+// the person's own work. lostMemoryWait is the longest it waits for that
+// memory, looking every lostMemoryPoll, before it stops.
+const lostFreeFloor = 25
+
+var (
+	lostMemoryWait = 10 * time.Minute
+	lostMemoryPoll = 5 * time.Second
+	readMemory     = localmodel.ReadMachine
+)
+
+// roomForOne waits while less than lostFreeFloor percent of the machine's
+// memory is free, saying so to w once, and says whether there is room now.
+// A machine whose memory can't be read has room.
+func roomForOne(w io.Writer) bool {
+	said := false
+	for end := time.Now().Add(lostMemoryWait); ; {
+		m, err := readMemory()
+		if err != nil || m.Total <= 0 {
+			return true
+		}
+		free := int(m.Available * 100 / m.Total)
+		if free >= lostFreeFloor {
+			return true
+		}
+		if !time.Now().Before(end) {
+			return false
+		}
+		if !said {
+			fmt.Fprintf(w, "%s: waiting for memory: %d%% is free, and the next session comes back at %d%%\n", brand.Slug, free, lostFreeFloor)
+			said = true
+		}
+		time.Sleep(lostMemoryPoll)
+	}
+}
+
+// lastLost are the closed sessions the last restart lost, the one that
+// started first first: those lost within a minute of the one lost last.
+// The closed list is newest first, and the core records the sessions a
+// restart lost the newest last, so they come back the other way round.
+func lastLost(closed []ipc.ClosedSession) []ipc.ClosedSession {
+	var last time.Time
+	for _, c := range closed {
+		if c.Lost && c.Closed.After(last) {
+			last = c.Closed
+		}
+	}
+	var out []ipc.ClosedSession
+	for _, c := range closed {
+		if c.Lost && last.Sub(c.Closed) < time.Minute {
+			out = append(out, c)
+		}
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// waitStarted waits until session id has started, or is gone, for at most
+// d.
+func waitStarted(sock, id string, d time.Duration) {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(time.Second) {
+		var l ipc.ListResult
+		if ipc.Call(sock, 5*time.Second, ipc.OpList, nil, &l) != nil {
+			continue
+		}
+		i := slices.IndexFunc(l.Sessions, func(s ipc.Session) bool { return s.ID == id })
+		if i < 0 || l.Sessions[i].State != ipc.StateStarting {
+			return
+		}
+	}
 }
 
 // ctlClose closes a session, found by id or name; with none named, the one
 // it runs in, which is how an agent closes its own once the user approves
-// its work (DESIGN §4.5).
+// its work (DESIGN §4.5). It never waits for a word on it: when commits of
+// the session's work had not landed, it closes it and says so on stderr.
 func ctlClose(args []string) error {
 	if len(args) > 1 {
-		return errors.New("usage: irie ctl close [SESSION]")
+		return errors.New("usage: " + brand.Slug + " ctl close [SESSION]")
 	}
 	sock, err := socket()
 	if err != nil {
@@ -790,21 +1118,34 @@ func ctlClose(args []string) error {
 	if err := ipc.Call(sock, 5*time.Second, ipc.OpList, nil, &l); err != nil {
 		return err
 	}
-	id, err := sessionTarget("close", args, os.Getenv("IRIE_SESSION"), l.Sessions)
+	id, err := sessionTarget("close", args, os.Getenv(brand.Env("SESSION")), l.Sessions)
 	if err != nil {
 		return err
 	}
-	return ipc.Call(sock, 10*time.Second, ipc.OpClose, ipc.CloseArgs{Session: id}, nil)
+	var r ipc.CloseResult
+	if err := ipc.Call(sock, 30*time.Second, ipc.OpClose, ipc.CloseArgs{Session: id}, &r); err != nil {
+		return err
+	}
+	for _, n := range r.NotLive {
+		fmt.Fprintln(os.Stderr, notLiveWarning(n))
+	}
+	return nil
 }
 
-// sessionTarget is the id of the session ctl close, park or unpark, the
-// command verb, acts on: the one args names, by id or name, or else own,
-// the session the command runs in. A name that fits no session goes to the
-// core as it is, which says so.
+// notLiveWarning is ctl close's line for a session closed with commits of
+// its work not landed.
+func notLiveWarning(n ipc.NotLive) string {
+	return fmt.Sprintf("%s: closed %q with %s. Its branch keeps them, and %s ctl dog lists it for a week.", brand.Slug, n.Name, n.Words(), brand.Slug)
+}
+
+// sessionTarget is the id of the session ctl close, park, unpark, send or
+// continue, the command verb, acts on: the one args names, by id or name,
+// or else own, the session the command runs in. A name that fits no
+// session goes to the core as it is, which says so.
 func sessionTarget(verb string, args []string, own string, sessions []ipc.Session) (string, error) {
 	if len(args) == 0 {
 		if own == "" {
-			return "", fmt.Errorf("usage: irie ctl %s [SESSION]: with no SESSION it %ss the session it runs in, and it runs in none", verb, verb)
+			return "", fmt.Errorf("usage: "+brand.Slug+" ctl %s [SESSION]: with no SESSION it %ss the session it runs in, and it runs in none", verb, verb)
 		}
 		return own, nil
 	}
@@ -818,7 +1159,7 @@ func sessionTarget(verb string, args []string, own string, sessions []ipc.Sessio
 
 func ctlFlip(args []string) error {
 	if len(args) > 0 {
-		return errors.New("usage: irie ctl flip")
+		return errors.New("usage: " + brand.Slug + " ctl flip")
 	}
 	sock, err := socket()
 	if err != nil {
@@ -826,4 +1167,65 @@ func ctlFlip(args []string) error {
 	}
 	var r ipc.FlipResult
 	return ipc.Call(sock, 10*time.Second, ipc.OpFlip, nil, &r)
+}
+
+// ctlCard asks the Mac app to show a card of a kind beside a session, the
+// one it runs in unless named: an agent asked to open its person's mail
+// beside it runs `irie ctl card mail`.
+func ctlCard(args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return errors.New("usage: " + brand.Slug + " ctl card KIND [SESSION]: KIND is " + strings.Join(plugins.CardKinds(), ", "))
+	}
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	var l ipc.ListResult
+	if err := ipc.Call(sock, 5*time.Second, ipc.OpList, nil, &l); err != nil {
+		return err
+	}
+	id, err := sessionTarget("card", args[1:], os.Getenv(brand.Env("SESSION")), l.Sessions)
+	if err != nil {
+		return err
+	}
+	return ipc.Call(sock, 10*time.Second, ipc.OpCard, ipc.CardArgs{Session: id, Kind: args[0]}, nil)
+}
+
+// ctlOpen asks the Mac app to show a file in a code card beside a session,
+// the one it runs in unless named: an agent asked to pull up a file for its
+// person runs `irie ctl open FILE:LINE`. A relative FILE is the current
+// directory's, as the agent's is.
+func ctlOpen(args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return errors.New("usage: " + brand.Slug + " ctl open FILE[:LINE[:COL]] [SESSION]")
+	}
+	name := args[0]
+	if strings.HasPrefix(name, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		name = filepath.Join(home, name[2:])
+	}
+	if !filepath.IsAbs(name) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		name = filepath.Join(wd, name)
+	}
+	file, line, col := irie.SplitFilePos(name, func(p string) bool { _, err := os.Stat(p); return err == nil })
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	var l ipc.ListResult
+	if err := ipc.Call(sock, 5*time.Second, ipc.OpList, nil, &l); err != nil {
+		return err
+	}
+	id, err := sessionTarget("open", args[1:], os.Getenv(brand.Env("SESSION")), l.Sessions)
+	if err != nil {
+		return err
+	}
+	return ipc.Call(sock, 10*time.Second, ipc.OpCard, ipc.CardArgs{Session: id, Kind: "code", Path: filepath.Clean(file), Line: line, Col: col}, nil)
 }

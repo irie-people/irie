@@ -1,17 +1,23 @@
 package core
 
 // The list's order (DESIGN §4.1). The core keeps one order, which both
-// sidebars draw: a new session goes last, the user drags one elsewhere
-// (reorder) or promotes it to the top, and a state change never moves one.
+// sidebars draw: a new session goes last, and only the user moves one, by a
+// drag (reorder), a park, a pin or a group of theirs (groups.go). Neither a
+// state change nor a boost, a promotion included, ever moves one: a boost
+// changes only how the machine serves a session (priority.go).
 // The order lives in a user option of the agents' tmux session, as the
-// registry lives in pane options, so a restarted core keeps it. A closed
+// registry lives in pane options, so a restarted core keeps it, and in a
+// copy in the state folder, so a new tmux server does too (layout.go). A closed
 // session keeps its place for its reopen.
 //
-// Parking a session puts it in the Parked group at the end of the list and
-// leaves the order be, so unparking brings it back to its place. Park is
-// in the journal (ui.parked, ui.unparked), which a restarted core replays.
-// A park or unpark the user asks for is a step of the history (DESIGN
-// §4.5), so undo takes it back.
+// Parking a session puts it last in the Parked group at the end of the
+// list, and unparking it puts it last among the rest, just above Parked;
+// parking a pinned one unpins it (pin.go):
+// either way it goes to the end of the one order, which the sidebars draw
+// with the parked sessions apart. Park is in the journal (ui.parked,
+// ui.unparked), which a restarted core replays. A park or unpark the user
+// asks for is a step of the history (DESIGN §4.5), so undo takes it back,
+// to the place it left.
 
 import (
 	"cmp"
@@ -19,6 +25,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/tmux"
@@ -32,7 +39,7 @@ const agentsTarget = "=" + tmux.AgentsSession + ":"
 
 // loadOrder reads the order a previous core kept.
 func (c *Core) loadOrder() {
-	out, err := c.tmux.Run("show-options", "-qv", "-t", agentsTarget, optOrder)
+	out, err := c.layoutOption(optOrder)
 	if err != nil {
 		c.log.Warn("order", "err", err)
 		return
@@ -94,10 +101,13 @@ func (c *Core) fullOrder() []string {
 	return ids
 }
 
-// setOrder makes ids the order and keeps it in tmux. The caller holds c.mu.
+// setOrder makes ids the order, with each of your groups' sessions kept
+// together as the sidebars draw them (groups.go), and keeps it in tmux and
+// the layout's copy (layout.go). The caller holds c.mu.
 func (c *Core) setOrder(ids []string) {
+	ids = c.together(ids)
 	c.order = ids
-	if _, err := c.tmux.Run("set-option", "-t", agentsTarget, optOrder, strings.Join(ids, " ")); err != nil {
+	if err := c.setLayoutOption(optOrder, strings.Join(ids, " ")); err != nil {
 		c.log.Warn("order", "err", err)
 	}
 }
@@ -234,23 +244,77 @@ func (c *Core) putBefore(id, before string) error {
 	return nil
 }
 
-// toTop puts session id first in the list. The caller holds c.mu.
-func (c *Core) toTop(id string) {
-	ids := slices.DeleteFunc(c.fullOrder(), func(s string) bool { return s == id })
-	c.setOrder(slices.Insert(ids, 0, id))
+// placeNew puts session id, just spawned by a, where ui.new_tabs says
+// (DESIGN §4.1): last, where the order puts any session it does not name
+// yet; first among the rest, just under Pinned; or next, just after the
+// session that started it, as a browser opens a tab beside the one it came
+// from. That is a.After, the session whose agent spawned it or the one
+// selected where it was typed, else the session it is a subtask of or a
+// failover from; when that one is pinned, first among the rest, and when
+// it is closed or there is none, last. It records nothing: a new session
+// is not a move of yours. The caller holds c.mu.
+func (c *Core) placeNew(id string, a ipc.SpawnArgs) {
+	switch c.cfg().UI.NewTabs {
+	case "first":
+		c.toFirstUnpinned(id)
+	case "next":
+		from := cmp.Or(a.After, a.Parent, a.Continues)
+		y := c.sessions[from]
+		switch {
+		case y == nil || from == id:
+		case y.track.pinned:
+			c.toFirstUnpinned(id)
+		default:
+			ids := slices.DeleteFunc(c.fullOrder(), func(s string) bool { return s == id })
+			c.setOrder(slices.Insert(ids, slices.Index(ids, from)+1, id))
+		}
+	}
 }
 
-// park parks a session (on) or unparks it, and reports whether that
-// changed anything: parking one that is parked already, or unparking one
-// that is not, changes nothing. It records no step: the op does
-// (control.go), and undo and redo park through it too.
-func (c *Core) park(a ipc.ParkArgs, on bool) (bool, error) {
+// toEnd puts session id last in the list. The caller holds c.mu.
+func (c *Core) toEnd(id string) {
+	ids := slices.DeleteFunc(c.fullOrder(), func(s string) bool { return s == id })
+	c.setOrder(append(ids, id))
+}
+
+// park parks a session (on) or unparks it, and puts it last in the order,
+// so it goes to the end of the group it joins, Parked or the rest; or,
+// for a drag across Parked's edge, just before a.Before. Parking one that
+// is parked already, or unparking one that is not, changes nothing and
+// moves nothing. When it changed something, step is what undoing and
+// redoing it need (§4.5): the sessions that came after it before, and
+// those that do now. It records no step of its own: the op does
+// (control.go).
+func (c *Core) park(a ipc.ParkArgs, on bool) (step map[string]any, err error) {
 	c.mu.Lock()
+	defer func() {
+		frames := c.changes()
+		c.mu.Unlock()
+		c.publish(frames)
+	}()
+	if a.Before != "" && c.sessions[a.Before] == nil {
+		return nil, ipc.Errorf(ipc.CodeNotFound, "no session %q", a.Before)
+	}
+	from := c.nextOf(a.Session)
+	// Parking a pinned session unpins it (pin.go).
+	unpins := on && c.sessions[a.Session] != nil && c.sessions[a.Session].track.pinned
 	changed, err := c.setParked(a.Session, on)
-	frames := c.changes()
-	c.mu.Unlock()
-	c.publish(frames)
-	return changed, err
+	if !changed {
+		return nil, err
+	}
+	if unpins {
+		c.setPinned(a.Session, false)
+	}
+	if a.Before != "" && a.Before != a.Session {
+		c.putBefore(a.Session, a.Before)
+	} else {
+		c.toEnd(a.Session)
+	}
+	step = map[string]any{"from": from, "to": c.nextOf(a.Session)}
+	if unpins {
+		step["pinned"] = true
+	}
+	return step, nil
 }
 
 // setParked parks or unparks session id, and reports whether that changed
@@ -277,11 +341,15 @@ const (
 	actUnpark = "unpark"
 )
 
+// Undoing a park unparks the session in the place it left, and redoing it
+// parks it again where the park put it; an unpark the same way round.
 func init() {
-	parkEff := effect{check: checkPark(true), do: doPark(true)}
-	unparkEff := effect{check: checkPark(false), do: doPark(false)}
-	registerAction(actPark, actionKind{verb: "park", undo: unparkEff, redo: parkEff})
-	registerAction(actUnpark, actionKind{verb: "unpark", undo: parkEff, redo: unparkEff})
+	registerAction(actPark, actionKind{verb: "park",
+		undo: effect{check: checkPark(false), do: doPark(false, "from")},
+		redo: effect{check: checkPark(true), do: doPark(true, "to")}})
+	registerAction(actUnpark, actionKind{verb: "unpark",
+		undo: effect{check: checkPark(true), do: doPark(true, "from")},
+		redo: effect{check: checkPark(false), do: doPark(false, "to")}})
 }
 
 // checkPark is what makes parking a's session (on), or unparking it,
@@ -303,23 +371,39 @@ func checkPark(on bool) func(c *Core, a action) []problem {
 		if x.track.parked == on {
 			return []problem{{code: "already", question: fmt.Sprintf("%q %s.", x.name, already),
 				options: []ipc.ChoiceOption{{Key: ipc.ChoiceSettle, Label: "Leave it as it is and move on",
-					Detail: fmt.Sprintf("Nothing needs %sing, so the history moves on as if Irie had %sed it.", verb, verb)}},
+					Detail: fmt.Sprintf("Nothing needs %sing, so the history moves on as if "+brand.Name+" had %sed it.", verb, verb)}},
 				recommend: ipc.ChoiceSettle}}
 		}
 		return nil
 	}
 }
 
-// doPark parks a's session (on) or unparks it the way the op does, with no
-// step of its own, and takes the name it has now.
-func doPark(on bool) func(c *Core, a action) (action, error) {
+// doPark parks a's session (on) or unparks it, and puts it in the place its
+// data keeps as k: where the session was before the step (from), or where
+// the step put it (to). A step kept from before park and unpark moved a
+// session has no place, and the session stays where it is, as it did then.
+// It takes the name the session has now.
+func doPark(on bool, k string) func(c *Core, a action) (action, error) {
 	return func(c *Core, a action) (action, error) {
-		if _, err := c.park(ipc.ParkArgs{Session: a.Session}, on); err != nil {
-			return a, err
-		}
 		c.mu.Lock()
-		defer c.mu.Unlock()
-		a.Name = c.nameOf(a.Session)
+		x := c.sessions[a.Session]
+		if x == nil {
+			c.mu.Unlock()
+			return a, ipc.Errorf(ipc.CodeNotFound, "no session %q", a.Session)
+		}
+		c.setParked(x.id, on)
+		// A park that unpinned the session pins it again when undone, and
+		// unpins it again when redone.
+		if a.flag("pinned") {
+			c.setPinned(x.id, !on)
+		}
+		if _, ok := a.Data[k]; ok {
+			c.putBack(x.id, a.strs(k))
+		}
+		a.Name = x.name
+		frames := c.changes()
+		c.mu.Unlock()
+		c.publish(frames)
 		return a, nil
 	}
 }

@@ -14,7 +14,7 @@ import GhosttyKit
 // (SurfaceView_AppKit.swift, MIT; PROVENANCE.md).
 
 /// What draws the app's terminals: Ghostty's engine when this build has it
-/// and it starts, else SwiftTerm (View > Terminal Engine, Settings).
+/// and it starts, else SwiftTerm (Settings › Appearance, Terminal drawn by).
 enum TerminalEngine: String, CaseIterable, Identifiable {
     case ghostty, swiftterm
 
@@ -97,10 +97,27 @@ final class GhosttyRuntime {
         center.addObserver(forName: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil, queue: .main) { _ in
             ghostty_app_keyboard_changed(app)
         }
+        center.addObserver(forName: .irieTerminalColors, object: nil, queue: .main) { _ in
+            GhosttyRuntime.shared.useColors()
+        }
     }
 
     private func tick() {
         if let app { ghostty_app_tick(app) }
+    }
+
+    /// Gives every terminal the colours of the palette in use, which a
+    /// theme of yours may set: a config made afresh, as Ghostty's own app
+    /// does when its config changes, to the app and each surface, and the
+    /// old one freed once they have read it.
+    func useColors() {
+        guard let app, let fresh = Self.makeConfig() else { return }
+        ghostty_app_update_config(app, fresh)
+        for box in GhosttySurfaceBox.live.allObjects {
+            if let surface = box.surface { ghostty_surface_update_config(surface, fresh) }
+        }
+        if let old = config { ghostty_config_free(old) }
+        config = fresh
     }
 
     /// The owner's Ghostty config, then Irie's on top: the terminal's ground
@@ -114,7 +131,7 @@ final class GhosttyRuntime {
         guard let config = ghostty_config_new() else { return nil }
         ghostty_config_load_default_files(config)
         ghostty_config_load_recursive_files(config)
-        let mine = FileManager.default.temporaryDirectory.appendingPathComponent("irie-ghostty-\(getpid()).conf")
+        let mine = FileManager.default.temporaryDirectory.appendingPathComponent("\(Brand.slug)-ghostty-\(getpid()).conf")
         let text = """
             background = \(hex(Theme.terminalBackground))
             foreground = \(hex(Theme.terminalForeground))
@@ -145,8 +162,9 @@ final class GhosttyRuntime {
 
     /// The engine's actions. Most are the business of Ghostty's own app and
     /// none of Irie's, and returning false says so. A child that exited
-    /// attaches again, the pointer takes the shape the terminal asks, and
-    /// the split keys go to the split.
+    /// attaches again, the pointer takes the shape the terminal asks, a
+    /// link clicked opens where ui.terminal_links says (TerminalLinks.swift),
+    /// and the split keys go to the split.
     private static func perform(_ action: ghostty_action_s, on target: ghostty_target_s) -> Bool {
         guard target.tag == GHOSTTY_TARGET_SURFACE, let surface = target.target.surface,
               let box = GhosttySurfaceBox.of(surface) else { return false }
@@ -156,8 +174,22 @@ final class GhosttyRuntime {
             DispatchQueue.main.async { box.view?.childExited() }
             return true
         case GHOSTTY_ACTION_MOUSE_SHAPE:
+            // At once on the main thread, where the view asked where the
+            // pointer is: a link under it turns it to a hand
+            // (GhosttyTerminalView.lookForLink).
             let shape = action.action.mouse_shape
-            DispatchQueue.main.async { box.view?.pointer(shape) }
+            onMain { box.view?.pointer(shape) }
+            return true
+        case GHOSTTY_ACTION_OPEN_URL:
+            // A link ⌘-clicked: an address or a path the engine found, or
+            // a link a program wrote. One the engine opens for itself, such
+            // as its config as text, goes on as Ghostty does it.
+            let v = action.action.open_url
+            guard v.kind == GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN, let p = v.url else { return false }
+            let link = String(decoding: UnsafeRawBufferPointer(start: UnsafeRawPointer(p), count: Int(v.len)), as: UTF8.self)
+            DispatchQueue.main.async {
+                if let view = box.view { view.linkClicked(link) } else { TerminalLinks.openHere(link) }
+            }
             return true
         case GHOSTTY_ACTION_GOTO_SPLIT:
             switch action.action.goto_split {
@@ -192,12 +224,23 @@ final class GhosttyRuntime {
     }
 }
 
+/// Runs work at once on the main thread, as for a callback the view's own
+/// call into the engine made, else on the main queue soon.
+private func onMain(_ work: @escaping () -> Void) {
+    if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+}
+
 /// What the engine's callbacks reach for one surface: its handle and its
 /// view, kept apart from the view, so a callback never touches the view
 /// off the main thread.
 final class GhosttySurfaceBox {
     var surface: ghostty_surface_t?
     weak var view: GhosttyTerminalView?
+
+    /// Every box with a view, for a change of colours (GhosttyRuntime.useColors).
+    static let live = NSHashTable<GhosttySurfaceBox>.weakObjects()
+
+    init() { Self.live.add(self) }
 
     static func of(_ surface: ghostty_surface_t) -> GhosttySurfaceBox? {
         from(ghostty_surface_userdata(surface))
@@ -240,7 +283,7 @@ final class GhosttySurfaceBox {
 }
 
 /// One terminal: a Ghostty surface running a tmux client of `target`.
-final class GhosttyTerminalView: NSView, NSTextInputClient {
+final class GhosttyTerminalView: NSView, NSTextInputClient, TerminalScreen, TerminalExplaining {
     struct Attach: Equatable {
         var tmux: String
         var socket: String
@@ -322,7 +365,8 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     private static func command(_ a: Attach) -> String {
         let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let attach = (["attach-session"] + Preview.clientFlags).joined(separator: " ")
-        let client = "sleep 0.1; exec \(q(a.tmux)) -S \(q(a.socket)) \(attach) -t \(q(a.target))"
+        let flags = TerminalLinks.tmuxFlags.joined(separator: " ")
+        let client = "sleep 0.1; exec \(q(a.tmux)) \(flags) -S \(q(a.socket)) \(attach) -t \(q(a.target))"
         return "/usr/bin/env -u TMUX -u TMUX_PANE /bin/sh -c \(q(client))"
     }
 
@@ -384,6 +428,39 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         return (Int(s.columns), Int(s.rows))
     }
 
+    /// The grid the terminal would have as wide as width, as high as it is:
+    /// Ghostty's cells across its pixels, with no padding (the config
+    /// above), as sizeDidChange hands it the pixels. What the panes beside
+    /// a session would leave it (PaneSizes.swift), which checks this
+    /// against the grid it has.
+    func grid(width: CGFloat) -> (columns: Int, rows: Int)? {
+        guard let surface, width > 0 else { return nil }
+        let s = ghostty_surface_size(surface)
+        guard s.cell_width_px > 0, s.rows > 0 else { return nil }
+        let px = UInt32(max(0, convertToBacking(NSSize(width: width, height: 1)).width))
+        return (max(1, Int(px / s.cell_width_px)), Int(s.rows))
+    }
+
+    /// The lines the terminal shows, a row each, read as a block so that
+    /// no wrapped line joins the next (TerminalScreen).
+    func screenLines() -> [String]? {
+        guard let surface else { return nil }
+        let size = ghostty_surface_size(surface)
+        guard size.columns > 0, size.rows > 0 else { return nil }
+        func point(_ x: Int, _ y: Int) -> ghostty_point_s {
+            ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: UInt32(x), y: UInt32(y))
+        }
+        let all = ghostty_selection_s(top_left: point(0, 0), bottom_right: point(Int(size.columns) - 1, Int(size.rows) - 1), rectangle: true)
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, all, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let start = text.text else { return nil }
+        let s = String(decoding: UnsafeRawBufferPointer(start: start, count: Int(text.text_len)), as: UTF8.self)
+        return s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
+    var composing: Bool { hasMarkedText() }
+
     private func sizeDidChange(_ size: CGSize) {
         guard let surface, size.width > 0, size.height > 0 else { return }
         let px = convertToBacking(size)
@@ -440,16 +517,27 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     /// on. With no selection, or only blanks, the pasteboard keeps what it
     /// has.
     private func copySelection(asked: Bool) {
-        guard asked || TerminalSelection.copies, let surface, ghostty_surface_has_selection(surface) else { return }
+        guard asked || TerminalSelection.copies, let text = selectedText(), TerminalSelection.worthCopying(text) else { return }
+        _ = binding("copy_to_clipboard")
+        TerminalSelection.copied(text)
+    }
+
+    /// The selection's text, as Ghostty reads it; nil with none.
+    private func selectedText() -> String? {
+        guard let surface, ghostty_surface_has_selection(surface) else { return nil }
         var selected = ghostty_text_s()
-        guard ghostty_surface_read_selection(surface, &selected) else { return }
+        guard ghostty_surface_read_selection(surface, &selected) else { return nil }
         let text = selected.text.map {
             String(decoding: UnsafeRawBufferPointer(start: $0, count: Int(selected.text_len)), as: UTF8.self)
         } ?? ""
         ghostty_surface_free_text(surface, &selected)
-        guard TerminalSelection.worthCopying(text) else { return }
-        _ = binding("copy_to_clipboard")
-        TerminalSelection.copied(text)
+        return text
+    }
+
+    /// Explain in the terminal's menu: the selection, explained with a
+    /// picture in the Teach tile.
+    @objc func explainSelection(_ sender: Any?) {
+        if let text = selectedText() { TerminalSelection.explain(text) }
     }
 
     @objc func paste(_ sender: Any?) {
@@ -463,6 +551,8 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     // MARK: Pointer
 
     func pointer(_ shape: ghostty_action_mouse_shape_e) {
+        // The engine turns the pointer to a hand over a link it found.
+        overLink = shape == GHOSTTY_MOUSE_SHAPE_POINTER
         switch shape {
         case GHOSTTY_MOUSE_SHAPE_TEXT: cursor = .iBeam
         case GHOSTTY_MOUSE_SHAPE_POINTER: cursor = .pointingHand
@@ -494,36 +584,133 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     private var pressed: NSEvent?
     /// The press is selecting, with mouse reporting off until it ends.
     private var selecting = false
+    /// The press went to the program, on a rule it drags (TerminalRule),
+    /// and so do the moves and the release that follow it.
+    private var passing = false
     /// The presses of a double- or triple-click that Ghostty has counted.
     /// A first click that went to tmux reached it reported, which it does
     /// not count, so the next press is given what it missed.
     private var counted = 0
+    /// A ⌘-click on a link (TerminalLinks.swift): the engine opens it, and
+    /// tmux and the program in the terminal hear nothing of it. While a
+    /// program has the mouse, as tmux always does here, the engine looks
+    /// for a link under the pointer only with Shift held, the key that takes
+    /// the mouse back in Ghostty's own app; so with ⌘ held it is told Shift
+    /// is held too, and a real Shift asks for the other place.
+
+    /// The pointer is over a link, as the engine said last (pointer).
+    private(set) var overLink = false
+    /// The press is a ⌘-click on a link, which opens it as it comes up.
+    private var onLink = false
+    /// The keys held at the last click, which the engine opens a link at.
+    private var linkFlags: NSEvent.ModifierFlags = []
+    /// The engine may hold a Shift it was told of only to find links.
+    private var shifted = false
+
+    /// A link the engine found under a ⌘-click, or one a program wrote.
+    func linkClicked(_ link: String) {
+        TerminalLinks.clicked(link, other: linkFlags.contains(.shift))
+    }
+
+    /// The keys the engine is told of for the pointer: with ⌘ alone, or
+    /// ⇧⌘, held, Shift as well, so it looks for a link under it.
+    private static func linkMods(_ flags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
+        flags.intersection([.command, .control, .option]) == .command ? flags.union(.shift) : flags
+    }
+
+    /// Asks the engine whether a link lies under a point, with ⌘ held: it
+    /// is told the pointer left the view and came back there, since it
+    /// takes no news of a pointer that stays put and looks again only in a
+    /// cell other than the one it looked in last, which leaving forgets. A
+    /// pointer off the view reports nothing to tmux. Its answer, the
+    /// pointer's shape, comes back at once.
+    private func lookForLink(at event: NSEvent, point: NSPoint? = nil) -> Bool {
+        guard let surface, event.modifierFlags.intersection([.command, .control, .option]) == .command else { return false }
+        let p = point ?? convert(event.locationInWindow, from: nil)
+        let mods = Self.mods(Self.linkMods(event.modifierFlags))
+        overLink = false
+        shifted = true
+        ghostty_surface_mouse_pos(surface, -1, -1, mods)
+        ghostty_surface_mouse_pos(surface, p.x, frame.height - p.y, mods)
+        return overLink
+    }
+
+    /// Tells the engine the keys really held, where it was told of a Shift
+    /// only to find links, so the wheel scrolls as before: Shift would turn
+    /// tmux's wheel into one it does nothing with.
+    private func unshift(_ event: NSEvent) {
+        guard shifted, let surface else { return }
+        shifted = false
+        let p = convert(event.locationInWindow, from: nil)
+        let mods = Self.mods(event.modifierFlags)
+        ghostty_surface_mouse_pos(surface, -1, -1, mods)
+        ghostty_surface_mouse_pos(surface, p.x, frame.height - p.y, mods)
+    }
+
+    /// Opens the link a ⌘-click came up on: the engine is given the click
+    /// with mouse reporting off, so tmux hears nothing, and opens the link
+    /// (OPEN_URL), which linkClicked hands on.
+    /// The release carries the press's keys, so a ⌘ let go a moment before
+    /// the button still opens the link.
+    private func clickLink(_ down: NSEvent, _ up: NSEvent) {
+        guard binding("toggle_mouse_reporting") else { return }
+        _ = lookForLink(at: down)
+        let keys = down.modifierFlags.subtracting(.shift)
+        button(GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, down, mods: keys)
+        button(GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, up, mods: keys)
+        _ = binding("toggle_mouse_reporting")
+    }
 
     private func button(_ state: ghostty_input_mouse_state_e, _ button: ghostty_input_mouse_button_e, _ event: NSEvent,
                         mods flags: NSEvent.ModifierFlags? = nil) {
         guard let surface else { return }
+        // The engine takes these keys as the ones held, a Shift for links
+        // or not.
+        shifted = false
         _ = ghostty_surface_mouse_button(surface, state, button, Self.mods(flags ?? event.modifierFlags))
     }
 
     /// Tells the engine where the pointer is.
-    private func position(_ event: NSEvent) {
+    private func position(_ event: NSEvent, mods flags: NSEvent.ModifierFlags? = nil) {
         guard let surface else { return }
         let p = convert(event.locationInWindow, from: nil)
-        ghostty_surface_mouse_pos(surface, p.x, frame.height - p.y, Self.mods(event.modifierFlags))
+        ghostty_surface_mouse_pos(surface, p.x, frame.height - p.y, Self.mods(flags ?? event.modifierFlags))
+    }
+
+    /// Tells the engine where the pointer is as it moves with no button
+    /// down: with ⌘ held it shows the link under it, underlined, with a
+    /// hand; once ⌘ is let go the hand goes.
+    private func hover(_ event: NSEvent) {
+        let keys = Self.linkMods(event.modifierFlags)
+        if keys != event.modifierFlags { shifted = true }
+        position(event, mods: keys)
+        if overLink, !event.modifierFlags.contains(.command) { pointer(GHOSTTY_MOUSE_SHAPE_TEXT) }
     }
 
     /// A press also claims the keyboard, as it did when the click itself
     /// went to tmux. A second or third click selects a word or a line at
-    /// once, and a Shift-click extends the selection at once; a plain press
+    /// once, and a Shift-click extends the selection at once, but for a
+    /// ⇧⌘-click on a link, which opens it in the other place; a plain press
     /// waits to be known as a click or a drag.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         pressed = nil
+        passing = false
         if selecting { finishSelecting(event) } // its button-up went astray
-        guard surface != nil else { return }
+        guard let surface else { return }
         if event.clickCount == 1 { counted = 0 }
+        if event.clickCount == 1, !event.modifierFlags.contains(.shift), let x = ruleUnder(event, surface) {
+            // On a rule the program drags, such as the edge of Claude Code's
+            // diff panel: the press goes to it, from the rule itself.
+            passing = true
+            let p = convert(event.locationInWindow, from: nil)
+            ghostty_surface_mouse_pos(surface, x, frame.height - p.y, Self.mods(event.modifierFlags))
+            button(GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, event)
+            return
+        }
         if event.clickCount > 3 { return } // a fourth click keeps the line
-        if event.clickCount > 1 || event.modifierFlags.contains(.shift) {
+        onLink = event.clickCount == 1 && lookForLink(at: event)
+        if !onLink && (event.clickCount > 1 || event.modifierFlags.contains(.shift)) {
             select(from: event)
         } else {
             pressed = event
@@ -531,6 +718,10 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if passing {
+            position(event)
+            return
+        }
         if let down = pressed, TerminalSelection.isDrag(from: down, to: event) {
             pressed = nil
             select(from: down)
@@ -539,7 +730,21 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let down = pressed {
+        linkFlags = event.modifierFlags
+        if passing {
+            passing = false
+            position(event)
+            button(GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, event)
+        } else if let down = pressed, onLink {
+            // A ⌘-click on a link opens it; Shift held as it went down or
+            // came up asks for the other place.
+            pressed = nil
+            onLink = false
+            linkFlags.formUnion(down.modifierFlags.intersection(.shift))
+            clickLink(down, event)
+            // The engine counted this press itself, as tmux never had it.
+            counted = 1
+        } else if let down = pressed {
             // A click: tmux has it where the button went down, and the
             // program in the terminal too, if it asks for the mouse.
             pressed = nil
@@ -551,6 +756,45 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
             finishSelecting(event)
         }
         if let surface { ghostty_surface_mouse_pressure(surface, 0, 0) }
+    }
+
+    /// The x, in points, of the middle of a rule the program draws under a
+    /// press or beside it, while the program has asked for the mouse; nil
+    /// for anywhere else (TerminalRule).
+    private func ruleUnder(_ event: NSEvent, _ surface: ghostty_surface_t) -> CGFloat? {
+        guard ghostty_surface_mouse_captured(surface) else { return nil }
+        let size = ghostty_surface_size(surface)
+        let scale = window?.backingScaleFactor ?? 2
+        guard size.columns > 0, size.rows > 0, size.cell_width_px > 0, size.cell_height_px > 0 else { return nil }
+        let cw = CGFloat(size.cell_width_px) / scale, ch = CGFloat(size.cell_height_px) / scale
+        let p = convert(event.locationInWindow, from: nil)
+        let col = Int(p.x / cw), row = Int((frame.height - p.y) / ch)
+        guard row >= 0, row < Int(size.rows) else { return nil }
+        let top = max(0, row - TerminalRule.reach), bottom = min(Int(size.rows) - 1, row + TerminalRule.reach)
+        for c in TerminalRule.columns(near: col, of: Int(size.columns)) {
+            if let cells = column(surface, c, top, bottom), TerminalRule.isRule(cells, press: row - top) {
+                return (CGFloat(c) + 0.5) * cw
+            }
+        }
+        return nil
+    }
+
+    /// The characters of one column of the screen on show, a row each from
+    /// `top` to `bottom`, a blank for an empty cell.
+    private func column(_ surface: ghostty_surface_t, _ col: Int, _ top: Int, _ bottom: Int) -> [Character]? {
+        func point(_ y: Int) -> ghostty_point_s {
+            ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: UInt32(col), y: UInt32(y))
+        }
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, ghostty_selection_s(top_left: point(top), bottom_right: point(bottom), rectangle: true), &text) else {
+            return nil
+        }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let start = text.text else { return nil }
+        var s = String(decoding: UnsafeRawBufferPointer(start: start, count: Int(text.text_len)), as: UTF8.self)
+        if s.hasSuffix("\n") { s.removeLast() }
+        let rows = s.split(separator: "\n", omittingEmptySubsequences: false).map { $0.first ?? " " }
+        return rows.count == bottom - top + 1 ? rows : nil
     }
 
     /// Starts selecting at a press: mouse reporting goes off until the
@@ -601,7 +845,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         if event.buttonNumber == 2 { button(GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_MIDDLE, event) }
     }
 
-    override func mouseMoved(with event: NSEvent) { position(event) }
+    override func mouseMoved(with event: NSEvent) { hover(event) }
     override func otherMouseDragged(with event: NSEvent) { position(event) }
 
     override func mouseExited(with event: NSEvent) {
@@ -614,6 +858,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
 
     override func scrollWheel(with event: NSEvent) {
         guard let surface else { return }
+        unshift(event)
         var x = event.scrollingDeltaX, y = event.scrollingDeltaY
         let precise = event.hasPreciseScrollingDeltas
         if precise {
@@ -713,6 +958,17 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
             if side { action = GHOSTTY_ACTION_PRESS }
         }
         _ = key(action, event)
+        // ⌘ pressed or let go over the terminal shows the link under the
+        // pointer, or drops it, with no move.
+        guard mod == GHOSTTY_MODS_SUPER.rawValue || mod == GHOSTTY_MODS_SHIFT.rawValue, NSEvent.pressedMouseButtons == 0,
+              let w = window else { return }
+        let at = convert(w.mouseLocationOutsideOfEventStream, from: nil)
+        guard bounds.contains(at) else { return }
+        if event.modifierFlags.contains(.command) {
+            _ = lookForLink(at: event, point: at)
+        } else if overLink {
+            pointer(GHOSTTY_MOUSE_SHAPE_TEXT)
+        }
     }
 
     /// ⌘ keys belong to the app's menus first, which keep their shortcuts;
@@ -905,6 +1161,18 @@ struct GhosttyTerminal: NSViewRepresentable {
     final class Coordinator {
         var focusToken = 0
         var shows = true
+    }
+}
+
+extension GhosttyTerminalView {
+    /// Types text into the terminal, as a dropped file's path goes in
+    /// (FileDrop.swift), through the surface's own text input; false with no
+    /// surface yet.
+    func pasteText(_ text: String) -> Bool {
+        guard let surface else { return false }
+        let n = text.utf8.count
+        if n > 0 { text.withCString { ghostty_surface_text(surface, $0, UInt(n)) } }
+        return true
     }
 }
 

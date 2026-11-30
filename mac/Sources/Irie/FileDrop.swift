@@ -24,7 +24,11 @@ struct FileDrop: ViewModifier {
         guard let session else { return "Select a session first, then drop the file." }
         switch session.state {
         case "needs_you": return "\(session.name) is waiting for you in its terminal, so it can’t take a file now."
-        case "exited", "failed": return "\(session.name) has ended, so it can’t take a file."
+        case "exited", "failed":
+            // Its terminal may go on as your shell, which takes a dropped
+            // path as a terminal does, while it shows.
+            guard session.shell == true else { return "\(session.name) has ended, so it can’t take a file." }
+            return store.showTerminal ? nil : "\(session.name) has ended: show its terminal to drop the file into its shell."
         case "starting", "stalled": return "\(session.name) isn’t ready yet, so it can’t take a file."
         default: return nil
         }
@@ -44,7 +48,9 @@ struct FileDrop: ViewModifier {
         // A terminal ends a dropped path with a space, so the next word starts apart from it.
         let text = files.map { Self.shellEscaped($0.path(percentEncoded: false)) }.joined(separator: " ") + " "
         guard paste(text) else {
-            store.say("There’s no terminal in the window yet, so it can’t take a file.", error: true)
+            store.say(store.poppedOut != nil
+                      ? "The terminal is popped out, so drop the file on its Ghostty window."
+                      : "There’s no terminal in the window yet, so it can’t take a file.", error: true)
             return false
         }
         if !store.showTerminal, let session {
@@ -53,17 +59,7 @@ struct FileDrop: ViewModifier {
         return true
     }
 
-    /// Types the text into the terminal as a paste; false when there is no
-    /// terminal, as in a build without SwiftTerm.
-    @MainActor private func paste(_ text: String) -> Bool {
-        #if canImport(SwiftTerm)
-        guard let view = store.terminalView as? IrieTerminalView else { return false }
-        view.pasteText(text)
-        return true
-        #else
-        return false
-        #endif
-    }
+    @MainActor private func paste(_ text: String) -> Bool { store.pasteToTerminal(text) }
 
     /// A path as one word for a shell: a backslash goes before each ASCII
     /// character the shell would act on. Everything else stays as it is, as
@@ -94,3 +90,21 @@ extension IrieTerminalView {
     }
 }
 #endif
+
+extension Store {
+    /// Types the text into the terminal as a paste; false when there is no
+    /// terminal, as in a build without one or while it is popped out. Either
+    /// engine's terminal takes it (GhosttyTerminal.swift).
+    func pasteToTerminal(_ text: String) -> Bool {
+        #if canImport(GhosttyKit)
+        if let view = terminalView as? GhosttyTerminalView { return view.pasteText(text) }
+        #endif
+        #if canImport(SwiftTerm)
+        guard let view = terminalView as? IrieTerminalView else { return false }
+        view.pasteText(text)
+        return true
+        #else
+        return false
+        #endif
+    }
+}

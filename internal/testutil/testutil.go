@@ -12,11 +12,14 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 type build struct {
@@ -29,6 +32,12 @@ var (
 	buildMu  sync.Mutex
 	buildDir string
 	builds   = map[string]*build{}
+	// buildEnv is the environment the test binary started in, taken before
+	// any test sets HOME with t.Setenv. A build runs in it, so that it uses
+	// the person's own module and build caches whichever test builds first:
+	// under a test's temp HOME, go fetched every module afresh, slowly, and
+	// left them read-only where the test's cleanup could not remove them.
+	buildEnv = os.Environ()
 )
 
 // Main runs a package's tests, then removes the binaries BuildIrie and
@@ -41,6 +50,9 @@ func Main(m *testing.M) {
 		os.Exit(code)
 	}
 	mainRan = true
+	// No test keeps a key in the user's Keychain (internal/keyring), even
+	// one that builds a core without a test Irie around it.
+	os.Setenv(brand.Env("KEYCHAIN"), "off")
 	sweep(filepath.Join("/tmp", shortPrefix+"*"), filepath.Join(os.TempDir(), buildPrefix+"*"))
 	code := m.Run()
 	if buildDir != "" {
@@ -57,8 +69,14 @@ const (
 	buildPrefix = "irie-bin-"
 )
 
+// BinsEnv names the folder of binaries the test runner built before the
+// tests (tools/test.sh, DESIGN §2.6): one build of each helper serves every
+// test process of a run, which otherwise builds its own.
+const BinsEnv = "IRIE_TEST_BINS"
+
 // buildOnce builds the Go package pkg once per test binary, into a temp dir
-// shared by every build, and returns the binary's path.
+// shared by every build, and returns the binary's path. When the test
+// runner built pkg already, the binary is a link to that build.
 func buildOnce(t testing.TB, pkg, name string) string {
 	t.Helper()
 	buildMu.Lock()
@@ -69,11 +87,6 @@ func buildOnce(t testing.TB, pkg, name string) string {
 	}
 	buildMu.Unlock()
 	b.once.Do(func() {
-		goBin, err := exec.LookPath("go")
-		if err != nil {
-			b.err = err
-			return
-		}
 		buildMu.Lock()
 		if buildDir == "" {
 			buildDir, b.err = os.MkdirTemp("", buildPrefix)
@@ -87,7 +100,17 @@ func buildOnce(t testing.TB, pkg, name string) string {
 			return
 		}
 		b.bin = filepath.Join(dir, name)
-		if out, err := exec.Command(goBin, "build", "-o", b.bin, pkg).CombinedOutput(); err != nil {
+		if prebuilt(pkg, b.bin) {
+			return
+		}
+		goBin, err := exec.LookPath("go")
+		if err != nil {
+			b.err = err
+			return
+		}
+		cmd := exec.Command(goBin, "build", "-o", b.bin, pkg)
+		cmd.Env = buildEnv
+		if out, err := cmd.CombinedOutput(); err != nil {
 			b.err = fmt.Errorf("go build %s: %v\n%s", pkg, err, out)
 		}
 	})
@@ -95,6 +118,22 @@ func buildOnce(t testing.TB, pkg, name string) string {
 		t.Fatal(b.err)
 	}
 	return b.bin
+}
+
+// prebuilt links bin to the test runner's build of pkg, which go build
+// named after pkg's last element, and reports whether there was one. A
+// link of the process's own keeps the name the tests look for, such as
+// llama-server, and leaves the build itself to the other processes.
+func prebuilt(pkg, bin string) bool {
+	dir := os.Getenv(BinsEnv)
+	if dir == "" {
+		return false
+	}
+	src := filepath.Join(dir, path.Base(pkg))
+	if fi, err := os.Stat(src); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	return os.Link(src, bin) == nil || os.Symlink(src, bin) == nil
 }
 
 // BuildIrie builds ./cmd/irie once per test binary and returns its path.
@@ -142,6 +181,35 @@ func FreePort(t testing.TB) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// FreePorts returns the first of n consecutive TCP ports on 127.0.0.1
+// that nothing listens on now, for a test whose code takes a port and the
+// ones after it, as the core's tunnels do (llama_port + 1, + 2, ...). With
+// tests running side by side (tools/test.sh), the port after a free one is
+// often another test's.
+func FreePorts(t testing.TB, n int) int {
+	t.Helper()
+	for range 100 {
+		first := FreePort(t)
+		var held []net.Listener
+		for i := 1; i < n; i++ {
+			l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", first+i))
+			if err != nil {
+				break
+			}
+			held = append(held, l)
+		}
+		ok := len(held) == n-1
+		for _, l := range held {
+			l.Close()
+		}
+		if ok {
+			return first
+		}
+	}
+	t.Fatalf("no %d free ports in a row on 127.0.0.1", n)
+	return 0
+}
+
 // ShortDir returns a new directory under /tmp. Its path stays short enough for
 // a unix socket inside it, which macOS caps at about 104 bytes. At cleanup
 // any tmux server in it ends, with everything it runs, and it is removed;
@@ -186,7 +254,7 @@ type Env struct {
 	ConfigHome, StateHome, DataHome, CacheHome string
 	RuntimeDir                                 string // XDG_RUNTIME_DIR, under ShortDir
 	TmuxTmpDir                                 string // TMUX_TMPDIR, under ShortDir
-	Socket                                     string // tmux -L name: irie-test-<random>
+	Socket                                     string // tmux -L name: <slug>-test-<random>
 }
 
 // NewEnv sets up an isolated environment for t with t.Setenv. The
@@ -206,7 +274,8 @@ func NewEnv(t *testing.T) *Env {
 		CacheHome:  filepath.Join(root, "cache"),
 		RuntimeDir: filepath.Join(short, "run"),
 		TmuxTmpDir: filepath.Join(short, "tmux"),
-		Socket:     "irie-test-" + Random(4),
+		// The core's sweep of leftovers knows a test's server by this name.
+		Socket: brand.Slug + "-test-" + Random(4),
 	}
 	for _, d := range []string{e.ConfigHome, e.StateHome, e.DataHome, e.CacheHome, e.RuntimeDir, e.TmuxTmpDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -222,20 +291,41 @@ func NewEnv(t *testing.T) *Env {
 	// A test core never slows the machine's other processes for the user's
 	// focus (Gabriel, DESIGN §4.11): it would take the user's own agents for
 	// apps outside it.
-	t.Setenv("IRIE_GABRIEL", "off")
+	// The switches are the product's own variables (brand.Env), so that a
+	// renamed copy's test cores are switched off too: theirs read PESTO_LID
+	// in a copy called Pesto, not IRIE_LID.
+	t.Setenv(brand.Env("GABRIEL"), "off")
 	// Nor does it look over the machine, or restart itself, for Raphael
 	// (DESIGN §4.11): the user's own core does that once.
-	t.Setenv("IRIE_RAPHAEL", "off")
-	// And it takes the machine to have 16 GiB free, so that a test of a
-	// local model does not turn on what the machine it runs on has free.
-	t.Setenv("IRIE_MEMORY_FREE", "17179869184")
+	t.Setenv(brand.Env("RAPHAEL"), "off")
+	// Nor does it hold Raguel's council by itself (DESIGN §4.11): that
+	// starts a real Claude Code session.
+	t.Setenv(brand.Env("RAGUEL"), "off")
 	// Nor does it turn the Mac's sleep off and on for a closed lid (DESIGN
 	// §4.12): that would be the user's own Mac, and its lid.
-	t.Setenv("IRIE_LID", "off")
+	t.Setenv(brand.Env("LID"), "off")
 	// Nor does it stop the Iries of other test runs and agents (DESIGN §2.9):
 	// the tests that run beside it are using theirs.
 	t.Setenv("IRIE_LEFTOVERS", "off")
-	for _, k := range []string{"TMUX", "TMUX_PANE", "IRIE_BIN"} {
+	// Nor does it rest its sessions when the machine it runs on is short of
+	// memory (DESIGN §4.3): the tests would find their agents gone.
+	t.Setenv(brand.Env("REST"), "off")
+	// Nor does it leave a shell in an agent's pane once the agent exits
+	// (spawn.shell_after_exit, DESIGN §2.3): the tests wait for the pane to
+	// die, and the shell would be the user's own, reading their profile.
+	t.Setenv(brand.Env("SHELL_AFTER_EXIT"), "off")
+	// Nor does it keep mail passwords in the user's Keychain: they go to
+	// files in its own state folder (docs/proposals/mail.md).
+	t.Setenv(brand.Env("KEYCHAIN"), "off")
+	// Nor does it read the machine's memory: a local model's spawn would
+	// pass or fail with what the user's other programs take. It sees a
+	// machine with room for the fake models (IRIE_FAKE_MEMORY, in GiB).
+	t.Setenv("IRIE_FAKE_MEMORY", "64/48")
+	// Nor the disk's room for swap: on a full disk every spawn would wait
+	// (DESIGN §2.9). It sees 64 GiB of RAM, 500 GiB free and no swap
+	// (IRIE_FAKE_ROOM, in GiB).
+	t.Setenv("IRIE_FAKE_ROOM", "64/500/0")
+	for _, k := range []string{"TMUX", "TMUX_PANE", brand.Env("BIN")} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
 	}
@@ -256,7 +346,8 @@ func (e *Env) killServers() { stopServers(tmuxSockets(e.TmuxTmpDir)) }
 // WriteConfig writes config.toml with the test's tmux socket and extra TOML.
 func (e *Env) WriteConfig(t testing.TB, extra string) {
 	t.Helper()
-	dir := filepath.Join(e.ConfigHome, "irie")
+	// The product's own folder, which a renamed copy's core reads.
+	dir := filepath.Join(e.ConfigHome, brand.Slug)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

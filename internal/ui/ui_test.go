@@ -15,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	irie "github.com/irie-people/irie/core"
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/route"
 )
@@ -47,6 +48,7 @@ type fakeBackend struct {
 	undos     []string // dir choice_id choice, each Undo and Redo
 	undoReply func(dir string, a ipc.UndoArgs) (ipc.UndoResult, error)
 	inputs    []ipc.InputArgs // what the bar sent to Input
+	zens      []ipc.ZenArgs   // what the sidebar said of zen (zen_test.go)
 
 	// The core's view: the sidebar's own, as of each command it runs (run),
 	// and the Controls that freeze, promote and park, when the test has them.
@@ -102,7 +104,7 @@ func (f *fakeBackend) Input(a ipc.InputArgs) (ipc.InputResult, error) {
 	case ipc.PriorityArgs:
 		err = c.Priority(x.Session, x.Level, x.Reason)
 	case ipc.ParkArgs:
-		err = c.Park(x.Session, st.Op == ipc.OpPark)
+		err = c.Park(x.Session, st.Op == ipc.OpPark, x.Before)
 	}
 	return irie.Said(st, res, err)
 }
@@ -113,7 +115,7 @@ type noControlsBackend struct{}
 func (noControlsBackend) Freeze(string, bool, bool) error    { return errors.New(noControls) }
 func (noControlsBackend) Priority(string, int, string) error { return errors.New(noControls) }
 func (noControlsBackend) Reorder(string, string) error       { return errors.New(noControls) }
-func (noControlsBackend) Park(string, bool) error            { return errors.New(noControls) }
+func (noControlsBackend) Park(string, bool, string) error    { return errors.New(noControls) }
 
 func (f *fakeBackend) Rate(id, verdict string) error {
 	f.rates = append(f.rates, id+" "+verdict)
@@ -206,6 +208,8 @@ func fakeOf(b Backend) *fakeBackend {
 	case *fakeBackend:
 		return b
 	case *ctlBackend:
+		return b.fakeBackend
+	case *landBackend:
 		return b.fakeBackend
 	}
 	return nil
@@ -363,7 +367,7 @@ func TestHeaderAndCommandBarArePinned(t *testing.T) {
 				t.Errorf("34×%d, %d rows: %d lines, want %d", h, n, len(lines), h)
 				continue
 			}
-			if !strings.Contains(lines[0], "☀ Irie") {
+			if !strings.Contains(lines[0], "☀ "+brand.Name) {
 				t.Errorf("34×%d, %d rows: first line %q is not the header", h, n, lines[0])
 			}
 			// The command bar's text, in its box when it has one, ends the pane.
@@ -1089,7 +1093,7 @@ func TestPlaceholderShowsTheMarkWhenThereIsRoom(t *testing.T) {
 		return ansiRE.ReplaceAllString(next.(placeholder).View().Content, "")
 	}
 	tall := view(80, 30)
-	for _, want := range []string{"( ☀ )", "～～～", "Irie", "[Ctrl+]]", "[Tab]", "[↑][↓]", "show it, stay in the sidebar"} {
+	for _, want := range []string{"( ☀ )", "～～～", brand.Name, "[Ctrl+]]", "[Tab]", "[↑][↓]", "show it, stay in the sidebar"} {
 		if !strings.Contains(tall, want) {
 			t.Errorf("80×30 placeholder lacks %q:\n%s", want, tall)
 		}
@@ -1461,6 +1465,40 @@ func TestAParkedSessionIsNotToVerify(t *testing.T) {
 	}
 }
 
+// A finished turn whose helpers or teammates still work waits on them: its
+// own glyph, its name in ink though it was seen, what it waits on in words,
+// and it counts as working rather than to verify.
+func TestASessionWaitingOnItsHelpers(t *testing.T) {
+	m := statesAt(t, Options{}, 100, 80)
+	rows := everyState()
+	for _, i := range []int{7, 8} { // done-row and idle-row
+		rows[i].Subs = &ipc.Subs{Teammates: 3}
+		rows[i].Detail = "Waiting on 3 teammates"
+		m = send(m, FrameMsg{Frame: ipc.Frame{T: ipc.FrameUpsert, Session: &rows[i]}})
+	}
+	if header := screen(t, m)[0]; !strings.Contains(header, "◐3 working  ●3 needs you  ✓0 to verify") {
+		t.Errorf("header %q", header)
+	}
+	m = send(m, keyMsg("esc"))
+	for _, name := range []string{"done-row", "idle-row"} {
+		y := lineOf(t, m, name)
+		line := screen(t, m)[y]
+		if !strings.Contains(line, "◉") {
+			t.Errorf("%s's first line is %q, want ◉", name, line)
+		}
+		if row := screen(t, m)[y+1]; !strings.Contains(row, "Waiting on 3 teammates") {
+			t.Errorf("%s's second line is %q", name, row)
+		}
+		x := len([]rune(line[:strings.Index(line, name)]))
+		if fg := cells(strings.Split(m.View().Content, "\n")[y])[x].fg; fg != rgb(m.pal.ink) {
+			t.Errorf("%s's name is %s, want ink", name, fg)
+		}
+	}
+	if got := stateLabel(rows[8]); got != "Waiting" {
+		t.Errorf("state in words = %q", got)
+	}
+}
+
 // A zero count is faint: muted, never its state's colour.
 func TestZeroCountsAreFaint(t *testing.T) {
 	m, _ := newModel(t, 100, 24, 0)
@@ -1618,7 +1656,10 @@ func TestColonCommands(t *testing.T) {
 		t.Errorf("routes %v, status %q", b.routes, m.status)
 	}
 	enter(":bogus")
-	if !m.statusErr || !strings.Contains(m.status, ":setup [local|switch], :models") {
+	// The :setup guides are those of the plugins this build has (core's
+	// TestTheCommandsAreThoseOfThisBuild), so a copy without some lists
+	// fewer.
+	if !m.statusErr || !strings.Contains(m.status, ":setup [local") || !strings.Contains(m.status, "], :plugins, :models") {
 		t.Errorf("unknown command: %q", m.status)
 	}
 }
@@ -1753,10 +1794,13 @@ func TestTheBarSendsWhatWasTypedToTheCore(t *testing.T) {
 	if m.status != "task-002: working" || m.statusErr || m.focus != focusBar || m.bar.Value() != "" {
 		t.Errorf("hows: status %q, focus %v, bar %q", m.status, m.focus, m.bar.Value())
 	}
+	// One that names no agent starts as a task, so it goes rather than
+	// stay in the bar.
+	n := len(b.spawns)
 	m = typeText(m, "hows the weather")
 	m = send(m, keyMsg("enter"))
-	if !m.statusErr || m.status != "No agent matches “weather”." || m.bar.Value() != "hows the weather" {
-		t.Errorf("no match: status %q, bar %q", m.status, m.bar.Value())
+	if m.statusErr || m.bar.Value() != "" || len(b.spawns) != n+1 || b.spawns[n].Task != "hows the weather" {
+		t.Errorf("no match: status %q, bar %q, spawns %+v", m.status, m.bar.Value(), b.spawns)
 	}
 }
 

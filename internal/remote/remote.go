@@ -11,13 +11,13 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,20 +31,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
+	"github.com/irie-people/irie/internal/remote/web"
 )
 
-//go:embed web
-var webFiles embed.FS
-
 // Web is the phone app's files.
-func Web() fs.FS {
-	sub, err := fs.Sub(webFiles, "web")
-	if err != nil {
-		panic(err)
-	}
-	return sub
-}
+func Web() fs.FS { return web.FS }
 
 // Ops are the ops a phone may send: what a person does from the phone app.
 // Left out are those that act on the machine's own screen (show, flip), on
@@ -54,8 +47,12 @@ var Ops = []string{
 	ipc.OpHello, ipc.OpList, ipc.OpInput, ipc.OpComplete, ipc.OpConversation, ipc.OpSend,
 	ipc.OpPark, ipc.OpUnpark, ipc.OpClose, ipc.OpReopen, ipc.OpUndo, ipc.OpRedo, ipc.OpRename,
 	ipc.OpPriority, ipc.OpFreeze, ipc.OpThaw, ipc.OpRate, ipc.OpResult, ipc.OpRoute, ipc.OpDog,
-	ipc.OpReorder, ipc.OpScreen, ipc.OpKeys,
+	ipc.OpReorder, ipc.OpScreen, ipc.OpKeys, ipc.OpZen,
 }
+
+// Features are the features of hello, besides Ops, that a phone may use:
+// the live terminal of the app's Term view.
+var Features = []string{ipc.FeatureScreenLive}
 
 // Options configure the gateway.
 type Options struct {
@@ -66,6 +63,12 @@ type Options struct {
 	Name    string // what the phone calls this machine
 	Version string
 	Log     *slog.Logger
+	// Panes are the web panes phones reach (remote.panes, §2.2 of
+	// docs/PHONE.md): a pane's id, such as invoices.invoices, and its port.
+	Panes map[string]int
+	// Web is the app's files; nil serves the ones built in. A preview
+	// (tools/phonepreview) serves a checkout's, read afresh on each load.
+	Web fs.FS
 }
 
 // Server is the gateway.
@@ -78,6 +81,7 @@ type Server struct {
 	web    fs.FS
 	log    *slog.Logger
 	pusher *pusher
+	panes  *paneBook
 }
 
 // New prepares a gateway: its authority, made on first use, and its
@@ -98,10 +102,19 @@ func New(opt Options) (*Server, error) {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	files := opt.Web
+	if files == nil {
+		files = Web()
+	}
 	return &Server{
 		opt: opt, id: id, store: &Store{Dir: opt.Dir}, ca: ca,
 		leaves: &Leaves{CA: ca, Names: LocalNames, Addrs: Addrs},
-		web:    Web(), log: log, pusher: newPusher(),
+		web:    files, log: log, pusher: newPusher(),
+		panes: &paneBook{ask: func() (ipc.PluginsResult, error) {
+			var res ipc.PluginsResult
+			err := ipc.Call(opt.Socket, 3*time.Second, ipc.OpPlugins, ipc.PluginsArgs{}, &res)
+			return res, err
+		}},
 	}, nil
 }
 
@@ -116,8 +129,10 @@ func AppTLS(leaves *Leaves) *tls.Config {
 	return &tls.Config{GetCertificate: leaves.GetCertificate, MinVersion: tls.VersionTLS12}
 }
 
-// Run serves until ctx ends: the app over HTTPS on the port, and the setup
-// page over HTTP on the port below.
+// Run serves until ctx ends: the app over HTTPS on the port, the setup
+// page over HTTP on the port below, and each of remote.panes over HTTPS on
+// its own. A pane's port that can't be had is left out, with a warning in
+// the log: the app goes on without it.
 func (s *Server) Run(ctx context.Context) error {
 	tlsLn, err := net.Listen("tcp", net.JoinHostPort(s.opt.Listen, strconv.Itoa(s.opt.Port)))
 	if err != nil {
@@ -141,6 +156,28 @@ func (s *Server) Run(ctx context.Context) error {
 	go func() { errs <- setup.Serve(setupLn) }()
 	go s.notify(ctx)
 	s.log.Info("serving", "app", tlsLn.Addr().String(), "setup", setupLn.Addr().String(), "name", s.opt.Name)
+	var panes []*http.Server
+	for _, id := range slices.Sorted(maps.Keys(s.opt.Panes)) {
+		ln, err := net.Listen("tcp", net.JoinHostPort(s.opt.Listen, strconv.Itoa(s.opt.Panes[id])))
+		if err != nil {
+			s.log.Warn("pane: listen", "pane", id, "err", err)
+			continue
+		}
+		srv := &http.Server{
+			Handler:           s.Pane(id),
+			TLSConfig:         AppTLS(s.leaves),
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+			ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
+		}
+		panes = append(panes, srv)
+		go func() {
+			if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				s.log.Warn("pane: serve", "pane", id, "err", err)
+			}
+		}()
+		s.log.Info("serving pane", "pane", id, "at", ln.Addr().String())
+	}
 	select {
 	case <-ctx.Done():
 		err = nil
@@ -150,6 +187,9 @@ func (s *Server) Run(ctx context.Context) error {
 	defer cancel()
 	app.Shutdown(shut)
 	setup.Shutdown(shut)
+	for _, p := range panes {
+		p.Shutdown(shut)
+	}
 	return err
 }
 
@@ -172,7 +212,7 @@ func (s *Server) App() http.Handler {
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": ipc.Errorf(ipc.CodeNotFound, "no such call")})
 	})
-	mux.HandleFunc("GET /irie.mobileconfig", s.profile)
+	mux.HandleFunc("GET /"+brand.Slug+".mobileconfig", s.profile)
 	mux.Handle("GET /", s.files("index.html"))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !localPeer(r.RemoteAddr) {
@@ -225,12 +265,12 @@ func (s *Server) Setup() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"name":        s.opt.Name,
 			"https":       "https://" + net.JoinHostPort(host, strconv.Itoa(s.opt.Port)) + "/",
-			"profile":     "/irie.mobileconfig",
+			"profile":     "/" + brand.Slug + ".mobileconfig",
 			"fingerprint": s.ca.Fingerprint(),
 		})
 	})
-	mux.HandleFunc("GET /irie.mobileconfig", s.profile)
-	mux.HandleFunc("GET /irie-ca.cer", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /"+brand.Slug+".mobileconfig", s.profile)
+	mux.HandleFunc("GET /"+brand.Slug+"-ca.cer", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-x509-ca-cert")
 		w.Write(s.ca.Cert.Raw)
 	})
@@ -277,7 +317,7 @@ func localOrigin(origin string) bool {
 // refuse turns away a request from beyond the machine's local networks.
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request) {
 	s.log.Warn("refused", "from", r.RemoteAddr, "path", r.URL.Path)
-	http.Error(w, "Irie answers only on its machine's local network.", http.StatusForbidden)
+	http.Error(w, brand.Name+" answers only on its machine's local network.", http.StatusForbidden)
 }
 
 // localPeer says whether a request comes from the machine's own networks:
@@ -374,13 +414,17 @@ func (s *Server) files(index string) http.Handler {
 			h.Set("Content-Type", "image/svg+xml")
 		}
 		h.Set("Cache-Control", "no-cache")
+		switch path.Ext(name) {
+		case ".html", ".js", ".css", ".webmanifest", ".json":
+			data = []byte(brand.Text(string(data)))
+		}
 		w.Write(data)
 	})
 }
 
 func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
-	w.Header().Set("Content-Disposition", `attachment; filename="Irie.mobileconfig"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+brand.Name+`.mobileconfig"`)
 	w.Write(s.ca.Profile())
 }
 
@@ -460,7 +504,7 @@ func (s *Server) forgetMe(w http.ResponseWriter, r *http.Request, d Device) {
 // few seconds an install restarts it.
 func (s *Server) coreDown(err error) *ipc.Error {
 	s.log.Warn("core", "err", err)
-	return &ipc.Error{Code: "core_down", Msg: fmt.Sprintf("Irie isn't answering on %s just now; it restarts on its own within a few seconds.", s.opt.Name)}
+	return &ipc.Error{Code: "core_down", Msg: fmt.Sprintf(brand.Name+" isn't answering on %s just now; it restarts on its own within a few seconds.", s.opt.Name)}
 }
 
 // call relays one op to the core and its reply back, as the core wrote it.
@@ -516,7 +560,7 @@ func (s *Server) hello(raw json.RawMessage) json.RawMessage {
 	if json.Unmarshal(raw, &h) != nil {
 		return raw
 	}
-	h.Features = slices.DeleteFunc(h.Features, func(f string) bool { return !slices.Contains(Ops, f) })
+	h.Features = slices.DeleteFunc(h.Features, func(f string) bool { return !slices.Contains(Ops, f) && !slices.Contains(Features, f) })
 	b, err := json.Marshal(h)
 	if err != nil {
 		return raw
@@ -536,6 +580,7 @@ func (s *Server) subscribe(w http.ResponseWriter, r *http.Request, d Device) {
 		Session      string `json:"session,omitempty"`
 		Agent        string `json:"agent,omitempty"`
 		Conversation bool   `json:"conversation,omitempty"`
+		Screen       bool   `json:"screen,omitempty"`
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 	if len(strings.TrimSpace(string(body))) > 0 {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/paths"
@@ -98,7 +99,7 @@ func TestANightHoldsBackSoonerWhenTheWindowWaits(t *testing.T) {
 	if !after.within() {
 		t.Errorf("after the step, late %s: want within the target", percent(after.share()))
 	}
-	note := tuneNote(time.Unix(1_800_000_000, 0), has, next, before, after, enough)
+	note := tuneNote(time.Unix(1_800_000_000, 0), has, next, before, after, enough, false)
 	if !strings.Contains(note, "busy at 1.25 CPUs free (was 1)") || !strings.Contains(note, "over the 1%") {
 		t.Errorf("note %q", note)
 	}
@@ -117,7 +118,7 @@ func TestANightLetsGoSoonerWhenTheWindowIsFast(t *testing.T) {
 	if after.held >= before.held || !after.within() {
 		t.Errorf("held %v → %v, late %s: want less held back, still within", before.held, after.held, percent(after.share()))
 	}
-	if note := tuneNote(time.Now(), has, next, before, after, enough); !strings.Contains(note, "Lets go sooner") || !strings.Contains(note, "less a day") {
+	if note := tuneNote(time.Now(), has, next, before, after, enough, false); !strings.Contains(note, "Lets go sooner") || !strings.Contains(note, "less a day") {
 		t.Errorf("note %q", note)
 	}
 }
@@ -129,8 +130,48 @@ func TestANightNeedsEnoughOfTheDay(t *testing.T) {
 	if enough || next != has {
 		t.Errorf("a short day moved the lines: %v", next)
 	}
-	if note := tuneNote(time.Now(), has, next, before, after, enough); !strings.Contains(note, "too little") {
+	if note := tuneNote(time.Now(), has, next, before, after, enough, false); !strings.Contains(note, "too little") {
 		t.Errorf("note %q", note)
+	}
+}
+
+func TestANightAfterADayOfAlwaysBoostMovesNothing(t *testing.T) {
+	day := gabDay(time.Unix(1_800_000_000, 0), 10, waitsUnheld)
+	for i := range day {
+		day[i].Boost, day[i].Hold = true, true
+	}
+	has := gabLines{gabBusyStart, gabCalmStart}
+	next, before, after, enough := tunePick(day, day, has, config.Default().Arch.Gabriel)
+	if !enough || next != has {
+		t.Errorf("enough %v, next %v: want the lines kept, since they decided nothing", enough, next)
+	}
+	note := tuneNote(time.Now(), has, next, before, after, enough, true)
+	if !strings.Contains(note, "always boost held the rest back") || !strings.Contains(note, "decided nothing") || !strings.Contains(note, "against the 1%") {
+		t.Errorf("note %q", note)
+	}
+	// A day boosted only in part still tunes on the rest.
+	for i := range day[:len(day)/2] {
+		day[i].Boost, day[i].Hold = false, false
+	}
+	if _, before, _, enough := tunePick(day, day, has, config.Default().Arch.Gabriel); !enough || before.boosted == before.pings {
+		t.Errorf("half a day boosted: enough %v, boosted %d of %d", enough, before.boosted, before.pings)
+	}
+}
+
+func TestARecordUnderAlwaysBoostSaysSo(t *testing.T) {
+	if !proc.CanBackground {
+		t.Skip("Gabriel needs the background state")
+	}
+	t.Setenv(brand.Env("GABRIEL"), "")
+	c := tuneCore(t)
+	g := c.cfg().Arch.Gabriel
+	g.Always = true
+	now := time.Date(2026, 11, 9, 15, 0, 0, 0, time.Local) // by day: no night's tuning
+	c.gabNight(now, gabState{present: true, holding: true}, g, sysload.Load{CPUs: 12, RunQueue: 2}, 3)
+	c.gabNight(now.Add(5*time.Second), gabState{}, g, sysload.Load{CPUs: 12, RunQueue: 2}, 3) // away: no record
+	got := readSamples(c.gabDir(), now.Add(-time.Hour), now.Add(time.Hour))
+	if len(got) != 1 || !got[0].Boost || !got[0].Hold || got[0].Work != 3 {
+		t.Errorf("records %+v: want one, held back by always boost", got)
 	}
 }
 
@@ -203,7 +244,7 @@ func TestANightIsAStepUndoTakesBack(t *testing.T) {
 	if moved.Busy != 1.25 || !c.tune.Night.Equal(night) || !strings.Contains(c.tune.Note, "busy at 1.25") {
 		t.Fatalf("after the night: %+v", c.tune)
 	}
-	if h := c.steps.hist.Undo; len(h) != 1 || h[0].Label != `tune "Gabriel"` || h[0].Session != "" {
+	if h := c.steps.hist.Undo; len(h) != 1 || h[0].Label != label("tune", brand.Gabriel) || h[0].Session != "" {
 		t.Fatalf("history %+v", h)
 	}
 	// A core after this one goes by the same lines.
@@ -237,12 +278,12 @@ func TestATestCoreNeverTunes(t *testing.T) {
 	now := time.Date(2026, 11, 9, 2, 0, 0, 0, time.Local)
 	g := c.cfg().Arch.Gabriel
 	away := gabState{idleKnown: true, idle: time.Hour}
-	t.Setenv("IRIE_GABRIEL", "off")
+	t.Setenv(brand.Env("GABRIEL"), "off")
 	c.maybeTune(now, away, g)
 	if c.gabTuning.Load() || !c.tune.Night.IsZero() {
 		t.Fatal("a test core tuned")
 	}
-	t.Setenv("IRIE_GABRIEL", "")
+	t.Setenv(brand.Env("GABRIEL"), "")
 	c.maybeTune(now, gabState{idleKnown: true, idle: time.Minute}, g) // still up
 	c.maybeTune(now.Add(12*time.Hour), away, g)                       // by day
 	if c.gabTuning.Load() || !c.tune.Night.IsZero() {

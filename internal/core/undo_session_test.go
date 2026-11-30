@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/testutil"
@@ -261,10 +263,14 @@ func TestUndoAsksBeforeStoppingAFrozenAgent(t *testing.T) {
 	c := setup(t)
 	a := c.spawn("prompt")
 	c.waitState(a.ID, ipc.StateWorking)
-	// Freezing them all is no step, so the start is next.
+	// Freezing them all is a step of its own: leave it out, as another
+	// hand's freeze would be, so that the start is next. The session stays
+	// frozen through the restart that takes.
 	if err := c.call(ipc.OpFreeze, ipc.FreezeArgs{All: true}, nil); err != nil {
 		t.Fatal(err)
 	}
+	c.waitState(a.ID, ipc.StateFrozen)
+	c.dropLast(nil)
 	c.waitState(a.ID, ipc.StateFrozen)
 	ch := c.ask(dirUndo)
 	if ch.Question != `"Prompt" is frozen in the middle of its work.` || !slices.Equal(keysOf(ch), []string{ipc.ChoiceCancel, ipc.ChoiceApply, ipc.ChoiceSkip}) {
@@ -333,7 +339,7 @@ func TestUndoOfWhatIsAlreadySoSettlesOrSkips(t *testing.T) {
 	})
 
 	ch := c.ask(dirUndo)
-	if ch.Question != `"ghost" is gone: Irie no longer has it, open or closed.` || !slices.Equal(keysOf(ch), []string{ipc.ChoiceSkip, ipc.ChoiceCancel}) || !ch.Options[0].Recommended {
+	if ch.Question != `"ghost" is gone: `+brand.Name+` no longer has it, open or closed.` || !slices.Equal(keysOf(ch), []string{ipc.ChoiceSkip, ipc.ChoiceCancel}) || !ch.Options[0].Recommended {
 		t.Errorf("question %+v", ch)
 	}
 	if r := c.answer(dirUndo, ch, ipc.ChoiceSkip); r.Did != ipc.DidSkip {
@@ -483,24 +489,86 @@ func TestUndoAndRedoOfAParkAndAnUnpark(t *testing.T) {
 	}
 }
 
-// Promote unparks a session with no step of its own, so undoing a park
-// after it finds nothing to do: it asks, and settling moves on. A closed
+// Park and unpark put a session last in the group it joins, so undoing
+// either puts it back in the place it left, and redoing it puts it last
+// again. A step kept from before park and unpark moved a session has no
+// place to put it back in, and its undo leaves it where it is.
+func TestUndoOfAParkOrAnUnparkPutsTheSessionBackInItsPlace(t *testing.T) {
+	c := setup(t)
+	id := map[string]string{}
+	for _, n := range []string{"alpha", "beta", "gamma", "delta"} {
+		id[n] = c.spawnArgs(ipc.SpawnArgs{Task: "prompt", Name: n}).ID
+	}
+	look := func(when string, order, inParked []string) {
+		t.Helper()
+		rows := c.list()
+		if got := names(rows); !slices.Equal(got, order) {
+			t.Errorf("%s: order %v, want %v", when, got, order)
+		}
+		if got := parked(rows); !slices.Equal(got, inParked) {
+			t.Errorf("%s: parked %v, want %v", when, got, inParked)
+		}
+	}
+	c.park(id["beta"], true)
+	c.park(id["delta"], true)
+	c.park(id["alpha"], true)
+	look("parked beta, delta and alpha", []string{"gamma", "beta", "delta", "alpha"}, []string{"beta", "delta", "alpha"})
+	if r := c.step(dirUndo); r.Label != `park "alpha"` {
+		t.Errorf("undo %+v", r)
+	}
+	look("the park of alpha undone", []string{"alpha", "gamma", "beta", "delta"}, []string{"beta", "delta"})
+	c.step(dirRedo)
+	look("the park of alpha redone", []string{"gamma", "beta", "delta", "alpha"}, []string{"beta", "delta", "alpha"})
+
+	// Unparked, beta goes last among the rest; undone, it is back first in
+	// Parked, where it was.
+	c.park(id["beta"], false)
+	look("unparked beta", []string{"gamma", "delta", "alpha", "beta"}, []string{"delta", "alpha"})
+	c.step(dirUndo)
+	look("the unpark of beta undone", []string{"gamma", "beta", "delta", "alpha"}, []string{"beta", "delta", "alpha"})
+	c.step(dirRedo)
+	look("the unpark of beta redone", []string{"gamma", "delta", "alpha", "beta"}, []string{"delta", "alpha"})
+
+	// Dragged across Parked's edge, gamma is parked where it is dropped,
+	// just before alpha; undone, it is back first among the rest, and
+	// redone, back where it was dropped.
+	if err := c.call(ipc.OpPark, ipc.ParkArgs{Session: id["gamma"], Before: id["alpha"]}, nil); err != nil {
+		t.Fatal(err)
+	}
+	look("gamma dropped in Parked", []string{"delta", "gamma", "alpha", "beta"}, []string{"delta", "gamma", "alpha"})
+	c.step(dirUndo)
+	look("the drop of gamma undone", []string{"gamma", "delta", "alpha", "beta"}, []string{"delta", "alpha"})
+	c.step(dirRedo)
+	look("the drop of gamma redone", []string{"delta", "gamma", "alpha", "beta"}, []string{"delta", "gamma", "alpha"})
+	// Dropped before no session, nothing changes.
+	if err := c.call(ipc.OpUnpark, ipc.ParkArgs{Session: id["gamma"], Before: "s000000000000"}, nil); err == nil || !strings.Contains(err.Error(), "no session") {
+		t.Errorf("unpark before no session: %v", err)
+	}
+	look("an unpark before no session", []string{"delta", "gamma", "alpha", "beta"}, []string{"delta", "gamma", "alpha"})
+
+	// A step from before keeps no place: its undo unparks gamma where it
+	// is.
+	c.editHistory(func(h *history) { h.Undo[len(h.Undo)-1].Data = nil })
+	c.step(dirUndo)
+	look("an old park undone", []string{"delta", "gamma", "alpha", "beta"}, []string{"delta", "alpha"})
+}
+
+// A park whose session was unparked since, by a step the history does not
+// keep, finds nothing to undo: it asks, and settling moves on. A closed
 // session has nothing to unpark.
 func TestUndoOfAParkAsksWhenItIsUnparkedOrClosed(t *testing.T) {
 	c := setup(t)
 	a := c.spawnArgs(ipc.SpawnArgs{Task: "prompt", Name: "alpha"})
 	c.park(a.ID, true)
-	if err := c.call(ipc.OpPriority, ipc.PriorityArgs{Session: a.ID, Level: 1}, nil); err != nil {
-		t.Fatal(err)
-	}
+	c.park(a.ID, false)
 	if got := parked(c.list()); len(got) != 0 {
-		t.Fatalf("after promoting it, parked = %v", got)
+		t.Fatalf("after unparking it, parked = %v", got)
 	}
-	// Leave the promotion out of the history, so the park is next while
-	// the session is unparked.
+	// Leave the unpark out of the history, so the park is next while the
+	// session is unparked.
 	c.dropLast(nil)
 	if h := c.history(); !slices.Equal(labels(h.Undo), []string{`start "alpha"`, `park "alpha"`}) {
-		t.Errorf("history after promoting it %v", labels(h.Undo))
+		t.Errorf("history after unparking it %v", labels(h.Undo))
 	}
 	ch := c.ask(dirUndo)
 	if ch.Question != `"alpha" is not parked any more.` || !slices.Equal(keysOf(ch), []string{ipc.ChoiceSettle, ipc.ChoiceSkip, ipc.ChoiceCancel}) || !ch.Options[0].Recommended {
@@ -512,12 +580,6 @@ func TestUndoOfAParkAsksWhenItIsUnparkedOrClosed(t *testing.T) {
 	if h := c.history(); !slices.Equal(labels(h.Undo), []string{`start "alpha"`}) || !slices.Equal(labels(h.Redo), []string{`park "alpha"`}) {
 		t.Errorf("history after settle %v / %v", labels(h.Undo), labels(h.Redo))
 	}
-	redo := c.history().Redo
-	if err := c.call(ipc.OpPriority, ipc.PriorityArgs{Session: a.ID, Level: 0}, nil); err != nil {
-		t.Fatal(err)
-	}
-	c.dropLast(redo)
-
 	// Redo parks it again. Leave its close out of the history, so the park
 	// is next while it is closed.
 	c.step(dirRedo)

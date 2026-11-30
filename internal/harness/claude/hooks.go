@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/irie-people/irie/internal/ab"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/harness"
+	"github.com/irie-people/irie/internal/testrun"
 )
 
 // object is a JSON object such as a hook's input, read leniently: a field of
@@ -42,6 +45,29 @@ func (p object) count(key string) int {
 	var a []json.RawMessage
 	json.Unmarshal(p[key], &a)
 	return len(a)
+}
+
+// listed reports whether key holds an array, even an empty one: Claude Code
+// leaves background_tasks out when its task registry cannot be reached.
+func (p object) listed(key string) bool {
+	var a []json.RawMessage
+	return json.Unmarshal(p[key], &a) == nil && a != nil
+}
+
+// tasksOfType is how many of the background_tasks are of type kind, such as
+// subagent.
+func (p object) tasksOfType(kind string) int {
+	var tasks []struct {
+		Type string `json:"type"`
+	}
+	json.Unmarshal(p["background_tasks"], &tasks)
+	n := 0
+	for _, t := range tasks {
+		if t.Type == kind {
+			n++
+		}
+	}
+	return n
 }
 
 // length is a string's length before the shim cut it, in characters.
@@ -104,8 +130,26 @@ func (h Harness) Normalize(raw []byte) ([]event.Event, error) {
 			kind = event.ToolFailed
 		}
 		data := map[string]any{"tool": tool}
+		// What the error said, for what failed most (tools/habits.sh).
+		if s := ErrorLine(tool, p.str("error"), p.flag("is_interrupt")); hook == "PostToolUseFailure" && s != "" {
+			data["error"] = s
+		}
 		if ms, ok := p.number("duration_ms"); ok {
 			data["ms"] = ms
+		}
+		// What a shell command's tests showed, for the jot dog (DESIGN §4.8).
+		if tool == "Bash" {
+			if outcome, line := testRun(hook, p); outcome != "" {
+				data["tests"] = outcome
+				if line != "" {
+					data["test_line"] = line
+				}
+			}
+			// And what an `irie ab` run said of its two builds (DESIGN §4.24).
+			if verdict, line := abRun(hook, p); verdict != "" {
+				data["ab"] = verdict
+				data["ab_line"] = line
+			}
 		}
 		return []event.Event{ev(kind, data)}, nil
 	case "PermissionRequest":
@@ -139,9 +183,23 @@ func (h Harness) Normalize(raw []byte) ([]event.Event, error) {
 				data["waiting_on"] = strings.Join(strings.Fields(tasks[0].Description), " ")
 			}
 		}
+		// The subagents still at work in the background: a helper not
+		// among them has stopped, whether or not its SubagentStop came.
+		if p.listed("background_tasks") {
+			data["subagents"] = p.tasksOfType("subagent")
+		}
 		return []event.Event{ev(event.TurnEnded, data)}, nil
 	case "StopFailure":
-		return []event.Event{ev(event.TurnFailed, with(map[string]any{}, "error", p.str("error")))}, nil
+		// The error's type, what the API said of it, and the error as the
+		// conversation shows it, such as "API Error: The response stopped
+		// arriving", for whoever reads the journal later. The message also
+		// says whose usage limit stopped a turn: the plan's, or its model's
+		// own, such as "You've reached your Fable limit" (DESIGN §6.4).
+		return []event.Event{ev(event.TurnFailed, with(map[string]any{}, "error", p.str("error"),
+			"details", p.str("error_details"), "message", p.str("last_assistant_message")))}, nil
+	case "PostModelSwitch":
+		return []event.Event{ev(event.ModelSwitched, with(map[string]any{}, "model", p.str("to_model"), "from", p.str("from_model"),
+			"requested", p.str("requested_model"), "source", p.str("source")))}, nil
 	case "SubagentStart":
 		return []event.Event{ev(event.SubagentStarted, with(map[string]any{}, "agent_type", p.str("agent_type")))}, nil
 	case "SubagentStop":
@@ -151,6 +209,72 @@ func (h Harness) Normalize(raw []byte) ([]event.Event, error) {
 		return []event.Event{ev(event.SessionEnded, with(map[string]any{}, "reason", p.str("reason")))}, nil
 	}
 	return nil, nil
+}
+
+// abRun is what a finished Bash call's `irie ab` run said (ab.Read): its
+// verdict and the line that says it, or "" when the command runs none, it
+// went to the background, or what it printed shows no verdict. A run whose
+// outputs differ exits 1, so its report is in the failure's error.
+func abRun(hook string, p object) (string, string) {
+	var in struct {
+		Command    string `json:"command"`
+		Background bool   `json:"run_in_background"`
+	}
+	json.Unmarshal(p["tool_input"], &in)
+	if !ab.Runs(in.Command) || in.Background {
+		return "", ""
+	}
+	if hook == "PostToolUseFailure" {
+		return ab.Read(p.str("error"))
+	}
+	var out struct {
+		Stdout string `json:"stdout"`
+		Stderr string `json:"stderr"`
+	}
+	if json.Unmarshal(p["tool_response"], &out) != nil {
+		out.Stdout = p.str("tool_response")
+	}
+	return ab.Read(out.Stdout + "\n" + out.Stderr)
+}
+
+// testRun is what a finished Bash call's tests showed (testrun.Read): ""
+// when its command runs none. Claude Code's hooks reference gives a call
+// that succeeded a tool_response of stdout, stderr and interrupted, and one
+// that failed an error whose first line is "Exit code N", then the output.
+// A run sent to the background, or cut short, is Ran: its outcome comes
+// later, if at all.
+func testRun(hook string, p object) (string, string) {
+	var in struct {
+		Command    string `json:"command"`
+		Background bool   `json:"run_in_background"`
+	}
+	json.Unmarshal(p["tool_input"], &in)
+	if !testrun.Runs(in.Command) {
+		return "", ""
+	}
+	if in.Background {
+		return testrun.Ran, ""
+	}
+	if hook == "PostToolUseFailure" {
+		first, rest, _ := strings.Cut(p.str("error"), "\n")
+		code, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(first, "Exit code ")))
+		if p.flag("is_interrupt") || !strings.HasPrefix(first, "Exit code ") || err != nil {
+			return testrun.Ran, ""
+		}
+		return testrun.Read(in.Command, rest, code)
+	}
+	var out struct {
+		Stdout      string `json:"stdout"`
+		Stderr      string `json:"stderr"`
+		Interrupted bool   `json:"interrupted"`
+	}
+	if json.Unmarshal(p["tool_response"], &out) != nil {
+		out.Stdout = p.str("tool_response")
+	}
+	if out.Interrupted {
+		return testrun.Ran, ""
+	}
+	return testrun.Read(in.Command, out.Stdout+"\n"+out.Stderr, 0)
 }
 
 // summary is a one-line description of a tool call's input, for the detail
@@ -195,6 +319,34 @@ func firstQuestion(input json.RawMessage) string {
 	return strings.Join(strings.Fields(in.Questions[0].Question), " ")
 }
 
+// ErrorLine is a failed call's error on one line, for the journal (DESIGN
+// §5.2): a shell command's exit code and the last line it wrote, else the
+// error's first line, cut to 200 characters. A call the user cut short has
+// none: it failed through no fault of its own. A transcript's failed call
+// reads the same way (internal/lessons).
+func ErrorLine(tool, err string, interrupted bool) string {
+	err = strings.TrimSpace(err)
+	if interrupted || err == "" {
+		return ""
+	}
+	lines := strings.Split(err, "\n")
+	line := strings.TrimSpace(lines[0])
+	if code, ok := strings.CutPrefix(line, "Exit code "); ok && tool == "Bash" {
+		line = "exit " + strings.TrimSpace(code)
+		for i := len(lines) - 1; i > 0; i-- {
+			if s := strings.TrimSpace(lines[i]); s != "" {
+				line += ": " + s
+				break
+			}
+		}
+	}
+	line = strings.Join(strings.Fields(line), " ")
+	if r := []rune(line); len(r) > 200 {
+		line = string(r[:199]) + "…"
+	}
+	return line
+}
+
 type hookSpecific struct {
 	HookEventName            string `json:"hookEventName"`
 	PermissionDecision       string `json:"permissionDecision,omitempty"`
@@ -203,9 +355,12 @@ type hookSpecific struct {
 }
 
 // Respond renders a reply as Claude Code's hook output (DESIGN §3.3): context
-// on the events that take it, a deny on PreToolUse, and on Stop what is left
-// to finish (DESIGN §4.8). It never allows a call, which would bypass the
-// user's permission rules, and it says nothing on other events.
+// on the events that take it, a deny on PreToolUse or an ask, which Claude
+// Code puts to the user in its permission prompt with the reason (DESIGN
+// §4.11), on Stop what is left to finish (DESIGN §4.8), and an allow on
+// PreModelSwitch for Irie's own switch (DESIGN §6.4). It never allows a tool
+// call, which would bypass the user's permission rules, and it says nothing
+// on other events.
 func (Harness) Respond(e event.Event, r harness.HookReply) []byte {
 	name := ""
 	if e.Vendor != nil {
@@ -214,8 +369,11 @@ func (Harness) Respond(e event.Event, r harness.HookReply) []byte {
 	out := hookSpecific{HookEventName: name}
 	switch name {
 	case "PreToolUse":
-		if r.Deny != "" {
+		switch {
+		case r.Deny != "":
 			out.PermissionDecision, out.PermissionDecisionReason = "deny", r.Deny
+		case r.Ask != "":
+			out.PermissionDecision, out.PermissionDecisionReason = "ask", r.Ask
 		}
 		out.AdditionalContext = r.Context
 	case "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionStart", "SubagentStart":
@@ -224,6 +382,13 @@ func (Harness) Respond(e event.Event, r harness.HookReply) []byte {
 		// Feedback, not an error: the turn goes on so the agent can finish
 		// what is left, within Claude Code's own loop guards.
 		out.AdditionalContext = r.Unfinished
+	case "PreModelSwitch":
+		// Irie's own switch at a usage limit goes ahead without the
+		// confirmation Claude Code asks while the prompt cache is warm
+		// (DESIGN §6.4); any other switch is the user's to confirm.
+		if r.Allow {
+			out.PermissionDecision = "allow"
+		}
 	default:
 		return nil
 	}

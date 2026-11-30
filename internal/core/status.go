@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/irie-people/irie/internal/config"
+	"github.com/irie-people/irie/internal/harness/claude"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/statusline"
 	"github.com/irie-people/irie/internal/ui"
@@ -18,8 +19,8 @@ import (
 // §6.3): what the session has cost, how full its context is, and what it
 // last saw of the plan's use, which is the account's (takePlan). The
 // session's last update is kept in status.json, for a restarted core. It
-// answers with the session's state and running subagents, whether it is
-// parked, and while it works its own colour.
+// answers with the session's state, running subagents and what a turn that
+// is over waits on, whether it is parked, and while it works its own colour.
 func (c *Core) status(a ipc.StatusArgs) (*ipc.StatusReply, error) {
 	u, err := statusline.Parse(a.Payload)
 	if err != nil {
@@ -43,7 +44,7 @@ func (c *Core) status(a ipc.StatusArgs) (*ipc.StatusReply, error) {
 	}
 	plan := c.takePlan(u.FiveHour, u.SevenDay)
 	row := x.wire()
-	reply := &ipc.StatusReply{State: row.State, Subagents: row.Subagents, Parked: row.Parked}
+	reply := &ipc.StatusReply{State: row.State, Subagents: row.Subagents, Subs: row.Subs, Parked: row.Parked}
 	// An update that changed nothing does nothing more: idle sessions send
 	// one every few seconds. One that did can change only its own row. A
 	// row with no colour yet gets one from the diff.
@@ -52,7 +53,7 @@ func (c *Core) status(a ipc.StatusArgs) (*ipc.StatusReply, error) {
 		frames = c.changesOf(x)
 	}
 	if row.State == ipc.StateWorking {
-		reply.Color = ui.AgentColor(cmp.Or(c.appTheme, c.cfg().UI.Theme), x.hue)
+		reply.Color = c.agentColor(x.hue)
 	}
 	c.mu.Unlock()
 	c.publish(frames)
@@ -62,15 +63,51 @@ func (c *Core) status(a ipc.StatusArgs) (*ipc.StatusReply, error) {
 	return reply, nil
 }
 
-// theme takes the Mac app's palette, so the agents' colours on the status
-// line match their cards; until the app says, they follow ui.theme.
-func (c *Core) theme(a ipc.ThemeArgs) error {
-	if !slices.Contains(config.Themes, a.Theme) {
-		return ipc.Errorf(ipc.CodeBadArgs, "theme %q: must be one of %s", a.Theme, strings.Join(config.Themes, ", "))
+// agentColor is the status line's colour for a working session with this
+// hue: in the Mac app's palette, the user's own or one of Irie's, or else
+// in ui.theme's. The caller holds c.mu.
+func (c *Core) agentColor(hue int) string {
+	if c.appPalette != nil {
+		return ui.AgentColorIn(*c.appPalette, hue)
 	}
+	return ui.AgentColor(cmp.Or(c.appTheme, c.cfg().UI.Theme), hue)
+}
+
+// theme takes the Mac app's palette, so the agents' colours on the status
+// line match their cards; until the app says, they follow ui.theme. A
+// palette of the user's own brings its colours, which the agents' are
+// worked out in. The header then carries the palette's colours, so the
+// terminal sidebar, the slot and the phone app draw in it too.
+func (c *Core) theme(a ipc.ThemeArgs) error {
+	var p ui.Palette
+	switch {
+	case a.Light != nil || a.Dark != nil:
+		if a.Theme == "" || len(a.Theme) > 64 {
+			return ipc.Errorf(ipc.CodeBadArgs, "theme %q: a palette of your own needs a name of 1 to 64 bytes", a.Theme)
+		}
+		var err error
+		if p, err = ui.ParseTheme(a.Light, a.Dark); err != nil {
+			return ipc.Errorf(ipc.CodeBadArgs, "theme %q: %v", a.Theme, err)
+		}
+	case slices.Contains(config.Themes, a.Theme):
+		p, _ = ui.BuiltIn(a.Theme)
+	default:
+		return ipc.Errorf(ipc.CodeBadArgs, "theme %q: must be one of %s, or a palette of your own with its colours", a.Theme, strings.Join(config.Themes, ", "))
+	}
+	light, dark := p.Colors()
 	c.mu.Lock()
 	c.appTheme = a.Theme
+	c.appPalette = &p
+	c.appColors = &ipc.Theme{Name: a.Theme, Light: light, Dark: dark}
 	c.mu.Unlock()
+	c.publishHeader()
+	// Claude Code's own panels in it too, through Irie's theme of Claude
+	// Code's, which sessions started from now on take (internal/harness/claude).
+	if c.claude != "" {
+		if _, err := claude.WriteTheme(c.claude, dark); err != nil {
+			c.log.Warn("claude theme", "err", err)
+		}
+	}
 	return nil
 }
 

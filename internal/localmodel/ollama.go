@@ -172,7 +172,15 @@ type Info struct {
 	// their K/V heads, one entry per such layer, and the window in tokens.
 	SWAHeads []int
 	Window   int
+	// Runner is the engine Ollama runs it on (details.runner): "llamacpp"
+	// for a GGUF model, "mlx" for one in Apple's MLX format, such as the
+	// nvfp4 builds Ollama pulls for some tags on Apple silicon; "" when
+	// Ollama does not say.
+	Runner string
 }
+
+// RunnerMLX is Ollama's name for its MLX engine.
+const RunnerMLX = "mlx"
 
 // Tools reports whether the model can call tools, which a coding agent
 // needs.
@@ -183,12 +191,16 @@ func (o Ollama) Show(ctx context.Context, model string) (Info, error) {
 	var v struct {
 		Capabilities []string       `json:"capabilities"`
 		ModelInfo    map[string]any `json:"model_info"`
+		Details      struct {
+			Runner string `json:"runner"`
+		} `json:"details"`
 	}
 	if err := o.call(ctx, http.MethodPost, "/api/show", map[string]any{"model": model}, &v); err != nil {
 		return Info{}, err
 	}
 	info := parseModelInfo(v.ModelInfo)
 	info.Capabilities = v.Capabilities
+	info.Runner = v.Details.Runner
 	return info, nil
 }
 
@@ -330,6 +342,148 @@ func (o Ollama) Load(ctx context.Context, model string) error {
 		"max_tokens": 1,
 		"messages":   []map[string]any{{"role": "user", "content": "Reply with OK."}},
 	}, nil)
+}
+
+// Use is one answered call to a model, as a meter sees it (WithMeter).
+type Use struct {
+	Model  string
+	URL    string        // the server it went to
+	Prompt int64         // the tokens it read (prompt_eval_count)
+	Output int64         // the tokens it wrote (eval_count)
+	Took   time.Duration // from the request to the answer's end
+}
+
+type meterKey struct{}
+
+// WithMeter returns a copy of ctx under which each call to a model, Embed
+// or Chat, reports to meter once it is answered, as net/http/httptrace's
+// hooks ride a request's context. Irie's ledger counts its own calls this
+// way (DESIGN §6.3). A call that fails reports nothing.
+func WithMeter(ctx context.Context, meter func(Use)) context.Context {
+	return context.WithValue(ctx, meterKey{}, meter)
+}
+
+// report tells ctx's meter, if it has one, of a call.
+func (o Ollama) report(ctx context.Context, model string, start time.Time, prompt, output int64) {
+	if m, ok := ctx.Value(meterKey{}).(func(Use)); ok && m != nil {
+		m(Use{Model: model, URL: o.URL, Prompt: prompt, Output: output, Took: time.Since(start)})
+	}
+}
+
+// Embed is POST /api/embed: an embedding of each input, in order, by an
+// embedding model. keep is how long the server keeps the model loaded
+// afterwards (keep_alive, such as "30m"); "" is the server's default.
+func (o Ollama) Embed(ctx context.Context, model string, inputs []string, keep string) ([][]float64, error) {
+	body := map[string]any{"model": model, "input": inputs}
+	if keep != "" {
+		body["keep_alive"] = keep
+	}
+	var v struct {
+		Embeddings [][]float64 `json:"embeddings"`
+		Prompt     int64       `json:"prompt_eval_count"`
+	}
+	start := time.Now()
+	if err := o.call(ctx, http.MethodPost, "/api/embed", body, &v); err != nil {
+		return nil, err
+	}
+	if len(v.Embeddings) != len(inputs) {
+		return nil, fmt.Errorf("ollama: %d embeddings for %d inputs", len(v.Embeddings), len(inputs))
+	}
+	o.report(ctx, model, start, v.Prompt, 0)
+	return v.Embeddings, nil
+}
+
+// ChatMessage is one message of a chat: its role, system, user or
+// assistant, and its words.
+type ChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ChatOptions tune a chat.
+type ChatOptions struct {
+	// Think, when set, turns a thinking model's thinking on or off; nil
+	// leaves the model's own way, and a model that doesn't think must
+	// get nil.
+	Think       *bool
+	Temperature float64
+	Context     int    // its context in tokens (num_ctx); 0 = the server's
+	Keep        string // how long the server keeps the model loaded afterwards (keep_alive); "" = its default
+	// JSON asks for a reply that is one well-formed JSON object (format
+	// "json"); the messages must ask for JSON too, as Ollama's docs say.
+	JSON bool
+	// Schema, when set, holds the reply to this JSON schema (format: the
+	// schema, Ollama's structured outputs): the server decodes only what
+	// it allows, so a small model cannot leave out a field it requires.
+	// It goes in place of JSON.
+	Schema json.RawMessage
+}
+
+// Chat is POST /api/chat, streamed: part, when set, gets each piece of the
+// reply as it comes, and Chat returns the whole of it.
+func (o Ollama) Chat(ctx context.Context, model string, msgs []ChatMessage, opt ChatOptions, part func(string)) (string, error) {
+	body := map[string]any{"model": model, "messages": msgs, "stream": true}
+	options := map[string]any{"temperature": opt.Temperature}
+	if opt.Context > 0 {
+		options["num_ctx"] = opt.Context
+	}
+	body["options"] = options
+	if opt.Think != nil {
+		body["think"] = *opt.Think
+	}
+	if opt.Keep != "" {
+		body["keep_alive"] = opt.Keep
+	}
+	switch {
+	case len(opt.Schema) > 0:
+		body["format"] = opt.Schema
+	case opt.JSON:
+		body["format"] = "json"
+	}
+	start := time.Now()
+	resp, err := o.do(ctx, http.MethodPost, "/api/chat", body)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var out strings.Builder
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		var v struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+			Done   bool   `json:"done"`
+			Error  string `json:"error"`
+			Prompt int64  `json:"prompt_eval_count"`
+			Output int64  `json:"eval_count"`
+		}
+		if err := json.Unmarshal(sc.Bytes(), &v); err != nil {
+			continue
+		}
+		if v.Error != "" {
+			return out.String(), &APIError{Status: http.StatusOK, Msg: v.Error}
+		}
+		if v.Message.Content != "" {
+			out.WriteString(v.Message.Content)
+			if part != nil {
+				part(v.Message.Content)
+			}
+		}
+		if v.Done {
+			o.report(ctx, model, start, v.Prompt, v.Output)
+			return out.String(), nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return out.String(), err
+	}
+	if err := ctx.Err(); err != nil {
+		return out.String(), err
+	}
+	// The stream ended without its last word.
+	return out.String(), io.ErrUnexpectedEOF
 }
 
 // Unload lets a loaded model go at once, freeing the memory it holds

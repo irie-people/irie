@@ -14,8 +14,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 //go:embed learn.toml
@@ -62,12 +65,15 @@ const (
 
 var tipID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
-var set, setErr = parse(data)
+// parsed is learn.toml, read on its first use rather than as any irie
+// starts, which took 394 KB and a millisecond in every process.
+var parsed = sync.OnceValues(func() (Set, error) { return parse(brand.Text(data)) })
 
 // Get returns learn.toml, which the tests check.
 func Get() Set {
-	if setErr != nil {
-		panic(setErr)
+	set, err := parsed()
+	if err != nil {
+		panic(err)
 	}
 	return set
 }
@@ -112,7 +118,7 @@ func (s Set) check() error {
 		case titles[r.Title]:
 			errs = append(errs, fmt.Errorf("resource %q: the title is taken", r.Title))
 		case r.Lang != "" && !slices.ContainsFunc(markers, func(m marker) bool { return m.lang == r.Lang }):
-			errs = append(errs, fmt.Errorf("resource %q: Irie cannot tell a %s project", r.Title, r.Lang))
+			errs = append(errs, fmt.Errorf("resource %q: "+brand.Name+" cannot tell a %s project", r.Title, r.Lang))
 		}
 		titles[r.Title] = true
 	}

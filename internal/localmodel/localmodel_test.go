@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // fakeModel is one model of fakeServer.
@@ -478,6 +480,23 @@ func TestPreflight(t *testing.T) {
 			t.Errorf("second check = %+v, %d loads", c, f.loads)
 		}
 	})
+	t.Run("the disk under the swap's floor", func(t *testing.T) {
+		// On 2026-11-23 a model loaded into a Mac whose disk was 97% full,
+		// and the swap could not grow. Nothing loads then, forced or not; a
+		// model in memory already is used as it is.
+		f := newServer()
+		w := want(65536)
+		w.Waits, w.Force = "only 8.2 GB of the disk is free", true
+		if c := Preflight(ctx, serve(t, f), "qwen3.5:9b", w); c.OK() || !has(c.Problems, "only 8.2 GB of the disk is free, so qwen3.5:9b was not loaded") || f.loads != 0 {
+			t.Fatalf("check = %+v, %d loads; want it refused before loading", c, f.loads)
+		}
+		if c := Preflight(ctx, serve(t, f), "qwen3.5:9b", want(65536)); !c.OK() || f.loads != 1 {
+			t.Fatalf("check = %+v, %d loads", c, f.loads)
+		}
+		if c := Preflight(ctx, serve(t, f), "qwen3.5:9b", w); !c.OK() || f.loads != 1 {
+			t.Errorf("loaded already: check = %+v, %d loads; want it used, with no load", c, f.loads)
+		}
+	})
 	t.Run("unreachable", func(t *testing.T) {
 		c := Preflight(ctx, Ollama{URL: "http://127.0.0.1:1"}, "qwen3.5:9b", want(65536))
 		if c.OK() || !has(c.Problems, "not reachable at http://127.0.0.1:1") {
@@ -495,7 +514,7 @@ func TestPreflight(t *testing.T) {
 	})
 	t.Run("missing model", func(t *testing.T) {
 		c := Preflight(ctx, serve(t, newServer()), "qwen3.5:27b", want(65536))
-		if c.OK() || !has(c.Problems, "no model qwen3.5:27b") || !has(c.Problems, "irie setup local --model qwen3.5:27b") {
+		if c.OK() || !has(c.Problems, "no model qwen3.5:27b") || !has(c.Problems, brand.Slug+" setup local --model qwen3.5:27b") {
 			t.Errorf("check = %+v", c)
 		}
 	})
@@ -543,7 +562,7 @@ func TestPreflight(t *testing.T) {
 		w := want(65536)
 		w.Machine = Machine{Total: 18 * GiB, Available: 5 * GiB}
 		c := Preflight(ctx, serve(t, f), "qwen3.5:9b", w)
-		if c.OK() || !has(c.Problems, "free, of which Irie leaves 2.1 GB") || !has(c.Problems, "--force") || f.loads != 0 {
+		if c.OK() || !has(c.Problems, "free, of which "+brand.Name+" leaves 2.1 GB") || !has(c.Problems, "--force") || f.loads != 0 {
 			t.Errorf("check = %+v, %d loads", c, f.loads)
 		}
 		// --force loads it anyway and says so.

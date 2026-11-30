@@ -1,5 +1,8 @@
 #!/bin/sh
-# Builds mac/build/Irie.app (docs/MAC.md).
+# Builds mac/build/Irie.app (docs/MAC.md), named as internal/brand names
+# the product (DESIGN §2.10): its folder, executable, bundle name and
+# identifier come from tools/brand.sh, which also brings Brand.swift up to
+# date.
 #
 # It calls swiftc rather than `swift build`: with only the Command Line Tools
 # installed, SwiftPM 5.9 stops at "unable to lookup item 'PlatformPath'". The
@@ -16,6 +19,17 @@
 # IRIE_SIGN_IDENTITY signs it with your own identity (below).
 # IRIE_MAC_UNIVERSAL=1 on Apple silicon adds an Intel slice, drawn with
 # SwiftTerm, as a release's app has (tools/release.sh).
+# IRIE_MAC_INSTALL=1 marks a build to install, as tools/live.sh and
+# tools/release.sh make: it takes a build number, the time it was built,
+# where any other build takes 0 (below, at the version).
+#
+# A build without a plugin (DESIGN §4.17) leaves its Swift code out too:
+# each go build tag noX in internal/brand's Tags compiles every swiftc here
+# with the condition NOX, in capitals (nomail, NOMAIL), which the plugin's
+# code is inside (#if !NOMAIL … #endif). IRIE_MAC_TAGS, comma-separated as
+# Tags is, takes Tags' place for a build, to check one without editing
+# brand.go: IRIE_MAC_TAGS=nomail,nojammin builds without Mail and Jammin,
+# and IRIE_MAC_TAGS= without leaving any out.
 #
 # `build.sh --hot OBJ APP` builds a preview for tools/hot.sh instead (docs/
 # MAC.md, "Hot loading"): APP, named Irie Preview, with IRIE_MAC_HOT_ID as
@@ -36,10 +50,39 @@ if [ "${1:-}" = --hot ]; then
 fi
 cd "$(dirname "$0")"
 
+# The product's names, from internal/brand, the one place they are kept.
+eval "$(../tools/brand.sh)"
+# The Swift conditions of the plugins the build leaves out: -D NOMAIL for
+# nomail, and so on (above). Tags other than noX have none.
+conds=
+for t in $(printf '%s' "${IRIE_MAC_TAGS-$BRAND_TAGS}" | tr ',' ' '); do
+	case $t in
+	no?*)
+		c=$(printf '%s' "$t" | tr '[:lower:]' '[:upper:]')
+		case $c in
+		*[!A-Z0-9_]*)
+			echo "build.sh: $t is not a build tag" >&2
+			exit 2
+			;;
+		esac
+		conds="$conds -D $c"
+		;;
+	esac
+done
+# A file of its own per build: hot.sh and live.sh may build at once.
+mkdir -p build
+brandtmp=$(mktemp build/Brand.swift.XXXXXX)
+../tools/brand.sh --swift >"$brandtmp"
+if cmp -s "$brandtmp" Sources/Irie/Brand.swift; then
+	rm -f "$brandtmp"
+else
+	mv "$brandtmp" Sources/Irie/Brand.swift
+fi
+
 target="$(uname -m)-apple-macos14.0"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-app=build/Irie.app exe=Irie
-if [ -n "$hot" ]; then app=$hot exe=IriePreview; fi
+app="build/$BRAND_NAME.app" exe=$BRAND_EXE
+if [ -n "$hot" ]; then app=$hot exe="${BRAND_EXE}Preview"; fi
 # Where the linker writes: into the app, or for a preview beside its
 # objects. The Swift driver starts over whenever its arguments change, and
 # a preview's slot changes with every build.
@@ -136,6 +179,9 @@ if [ -n "$hot" ]; then
 else
 	set -- -O
 fi
+# The plugins left out (above); each condition is letters, digits and _
+# alone, so the list splits safely.
+set -- "$@" $conds
 if [ "$term" = 1 ]; then
 	set -- "$@" -I "$deps" -L "$deps" -lSwiftTerm
 	if [ -n "$ghostty" ]; then
@@ -153,11 +199,11 @@ if [ "$term" = 1 ]; then
 	if [ "${IRIE_MAC_UNIVERSAL:-}" = 1 ] && [ "$(uname -m)" = arm64 ] && [ -z "$hot" ]; then
 		native=$deps
 		swiftterm x86_64-apple-macos14.0
-		swiftc -O -parse-as-library -target x86_64-apple-macos14.0 -sdk "$sdk" \
+		swiftc -O $conds -parse-as-library -target x86_64-apple-macos14.0 -sdk "$sdk" \
 			-I "$deps" -L "$deps" -lSwiftTerm \
 			-o build/Irie-x86_64 Sources/Irie/*.swift
-		lipo -create "$app/Contents/MacOS/Irie" build/Irie-x86_64 -output build/Irie-universal
-		mv build/Irie-universal "$app/Contents/MacOS/Irie"
+		lipo -create "$app/Contents/MacOS/$exe" build/Irie-x86_64 -output build/Irie-universal
+		mv build/Irie-universal "$app/Contents/MacOS/$exe"
 		rm -f build/Irie-x86_64
 		deps=$native
 	fi
@@ -173,19 +219,40 @@ else
 		-o "$out" Sources/Irie/*.swift
 fi
 cp Info.plist "$app/Contents/Info.plist"
+# The brand's name and identifier; a preview has its own of each: its own
+# Dock icon and its own saved window and choices, apart from the app's
+# (tools/hot.sh).
+id=$BRAND_BUNDLE_ID shown=$BRAND_NAME
 if [ -n "$hot" ]; then
 	cp "$out" "$app/Contents/MacOS/$exe"
-	# Its own name and identifier: its own Dock icon and its own saved
-	# window and choices, apart from the app's (tools/hot.sh).
-	for kv in "CFBundleExecutable $exe" "CFBundleIdentifier ${IRIE_MAC_HOT_ID:-io.github.irie-hq.irie.preview}" \
-		"CFBundleName Irie Preview" "CFBundleDisplayName Irie Preview"; do
-		plutil -replace "${kv%% *}" -string "${kv#* }" "$app/Contents/Info.plist"
-	done
+	id=${IRIE_MAC_HOT_ID:-$BRAND_BUNDLE_ID.preview} shown="$BRAND_NAME Preview"
 fi
+# The version is the release the app comes from (internal/version). The
+# build number picks the copy that opens when macOS opens the app by its
+# identifier rather than its path, as System Settings does to reopen it
+# after one of its privacy settings changes, or `open -b`: Launch Services
+# takes the copy with the highest CFBundleVersion, and among equal ones
+# any. So a build to install takes the time it was built, UTC, as
+# 20261114.153012, and the newest install wins; every other build, such as
+# one left in a worktree, takes 0 and never wins over it.
+version=$(sed -n 's/^const Base = "\([^"]*\)".*/\1/p' ../internal/version/version.go)
+build=0
+if [ "${IRIE_MAC_INSTALL:-}" = 1 ] && [ -z "$hot" ]; then build=$(date -u +%Y%m%d.%H%M%S); fi
+for kv in "CFBundleExecutable $exe" "CFBundleIdentifier $id" "CFBundleName $shown" "CFBundleDisplayName $shown" \
+	"CFBundleShortVersionString ${version:?internal/version has no Base}" "CFBundleVersion $build"; do
+	plutil -replace "${kv%% *}" -string "${kv#* }" "$app/Contents/Info.plist"
+done
 if [ -f "$mermaid/mermaid.min.js" ]; then
 	cp "$mermaid/mermaid.min.js" "$app/Contents/Resources/"
 	cp "$mermaid/LICENSE" "$app/Contents/Resources/mermaid-LICENSE.txt"
 fi
+# Spotify's full logo, black and white, as Spotify's design guidelines
+# give it: the Jammin tab shows it beside Spotify's music
+# (docs/proposals/jammin.md §3). A build without Jammin has no tab for it.
+case "$conds " in
+*" NOJAMMIN "*) ;;
+*) cp Resources/Spotify_Full_Logo_RGB_Black.png Resources/Spotify_Full_Logo_RGB_White.png "$app/Contents/Resources/" ;;
+esac
 # Irie's icon (DESIGN §7.2): tools/mkicon draws the iconset, iconutil packs
 # it. A preview draws it once and keeps it with its objects.
 if [ -n "$hot" ] && [ -f "$obj/Irie.icns" ]; then

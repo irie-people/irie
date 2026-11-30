@@ -78,7 +78,7 @@ func TestEveryKindOfTheDesignIsKnown(t *testing.T) {
 		"subagent.started", "subagent.finished", "session.ended", "pane.exited",
 		"gate.set", "gate.held", "gate.released", "freeze.on", "freeze.off", "priority.set",
 		"note.queued", "note.delivered",
-		"ui.renamed", "ui.parked", "ui.unparked", "ui.closed", "ui.reopened", "ui.undo", "ui.redo",
+		"ui.renamed", "ui.parked", "ui.unparked", "ui.pinned", "ui.unpinned", "ui.sub_stopped", "ui.spaced", "ui.closed", "ui.reopened", "ui.undo", "ui.redo",
 	} {
 		if !Known(k) {
 			t.Errorf("kind %s is unknown", k)
@@ -110,6 +110,20 @@ func TestCapKeepsWholeRunes(t *testing.T) {
 		t.Errorf("Cap cut too much: %d bytes", len(got))
 	}
 	if Cap("short") != "short" {
+		t.Error("a short string changed")
+	}
+}
+
+func TestCapEndsKeepsTheHeadAndTheTail(t *testing.T) {
+	s := "Exit code 1\n" + strings.Repeat("é", MaxString) + "FAIL\texample.com/x\nFAIL"
+	got := CapEnds(s)
+	if len(got) > MaxString || len(got) < MaxString-8 || !utf8.ValidString(got) {
+		t.Errorf("CapEnds gave %d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+	if !strings.HasPrefix(got, "Exit code 1\n") || !strings.HasSuffix(got, "FAIL\texample.com/x\nFAIL") || !strings.Contains(got, capGap) {
+		t.Errorf("CapEnds lost an end: %.30q … %q", got, got[len(got)-30:])
+	}
+	if CapEnds("short") != "short" {
 		t.Error("a short string changed")
 	}
 }

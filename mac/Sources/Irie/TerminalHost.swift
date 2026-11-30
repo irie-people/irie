@@ -56,14 +56,17 @@ struct TerminalHost: NSViewRepresentable {
         var info: AttachInfo
         var focusToken = 0
         var active = true
+        /// The terminal went, as when the terminal pops out: it attaches no more.
+        var gone = false
         weak var view: IrieTerminalView?
 
         init(info: AttachInfo) { self.info = info }
 
         func attach() {
+            guard !gone else { return }
             var env = Terminal.getEnvironmentVariables(termName: "xterm-256color")
             env.removeAll { $0.hasPrefix("TMUX=") || $0.hasPrefix("TMUX_PANE=") }
-            view?.startProcess(executable: info.tmux, args: ["-S", info.socket, "attach-session"] + Preview.clientFlags + ["-t", info.target],
+            view?.startProcess(executable: info.tmux, args: TerminalLinks.tmuxFlags + ["-S", info.socket, "attach-session"] + Preview.clientFlags + ["-t", info.target],
                                environment: env, execName: "tmux")
         }
 
@@ -76,12 +79,19 @@ struct TerminalHost: NSViewRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.attach() }
         }
     }
+
+    /// The terminal goes, as when it pops out (PopOut.swift): its tmux
+    /// client ends with it, or it would go on sizing the slot unseen.
+    static func dismantleNSView(_ view: IrieTerminalView, coordinator: Coordinator) {
+        coordinator.gone = true
+        view.terminate()
+    }
 }
 
 /// Draws with Metal once it is in a window. SwiftTerm compiles its shaders
 /// from Shaders.metal in the app's resources at run time, so no Xcode is
 /// needed; without Metal it keeps drawing with Core Graphics.
-final class IrieTerminalView: LocalProcessTerminalView {
+final class IrieTerminalView: LocalProcessTerminalView, TerminalScreen, TerminalExplaining {
     private var triedMetal = false
     /// Whether it takes the keyboard once it is in a window; not while the
     /// conversation shows over it.
@@ -100,8 +110,20 @@ final class IrieTerminalView: LocalProcessTerminalView {
         }
     }
 
+    /// Watches for the palette giving the terminal other colours.
+    private var recolour: NSObjectProtocol?
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if recolour == nil {
+            recolour = NotificationCenter.default.addObserver(forName: .irieTerminalColors, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.nativeBackgroundColor = Theme.terminalBackground
+                    self.nativeForegroundColor = Theme.terminalForeground
+                }
+            }
+        }
         guard let window, !triedMetal else { return }
         triedMetal = true
         try? setUseMetal(true)
@@ -124,6 +146,9 @@ final class IrieTerminalView: LocalProcessTerminalView {
 
     /// The press that waits to be known as a click or a drag.
     private var pressed: NSEvent?
+    /// The press went to the program, on a rule it drags (TerminalRule),
+    /// and so do the moves and the release that follow it.
+    private var passing = false
     /// The press is selecting, with mouse reporting off until it ends.
     private var selecting = false
     /// A finished selection holds with mouse reporting still off: SwiftTerm
@@ -132,21 +157,43 @@ final class IrieTerminalView: LocalProcessTerminalView {
     /// with reporting on again first, so each goes on as before; this
     /// watches for the key and the wheel, which SwiftTerm keeps to itself.
     private var holding: Any?
+    /// The press is a ⌘-click, or ⇧⌘, at which SwiftTerm opens a link as it
+    /// comes up (requestOpenLink): only it knows where its cells lie.
+    private var commandClick = false
+    /// SwiftTerm opened a link as the click came up.
+    private var opened = false
+    /// The keys held at the last click: Shift as well asks for the other
+    /// place (TerminalLinks.swift).
+    private var linkFlags: NSEvent.ModifierFlags = []
 
     deinit {
         if let holding { NSEvent.removeMonitor(holding) }
+        if let recolour { NotificationCenter.default.removeObserver(recolour) }
     }
 
     /// With tmux's mouse mode on, SwiftTerm hands a click to tmux and never
     /// takes the keyboard, so a press claims it here. A second or third
     /// click selects a word or a line at once, and a Shift-click extends
-    /// the selection at once; a plain press waits.
+    /// the selection at once, but for a ⇧⌘-click on a link, which opens it
+    /// in the other place; a plain press waits.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         pressed = nil
+        passing = false
         if selecting { finishSelecting(event) } // its button-up went astray
         letGo()
-        if event.clickCount > 1 || event.modifierFlags.contains(.shift) {
+        if event.clickCount == 1, !event.modifierFlags.contains(.shift), let x = ruleUnder(event),
+           let down = NSEvent.mouseEvent(with: .leftMouseDown, location: convert(NSPoint(x: x, y: convert(event.locationInWindow, from: nil).y), to: nil),
+                                         modifierFlags: event.modifierFlags, timestamp: event.timestamp, windowNumber: event.windowNumber,
+                                         context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: event.pressure) {
+            // On a rule the program drags, such as the edge of Claude Code's
+            // diff panel: the press goes to it, from the rule itself.
+            passing = true
+            super.mouseDown(with: down)
+            return
+        }
+        commandClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option]) == .command
+        if !commandClick && (event.clickCount > 1 || event.modifierFlags.contains(.shift)) {
             selecting = true
             allowMouseReporting = false
             super.mouseDown(with: event)
@@ -155,7 +202,19 @@ final class IrieTerminalView: LocalProcessTerminalView {
         }
     }
 
+    /// A link SwiftTerm opens at a ⌘-click, an address or a path it finds in
+    /// the text or one a program wrote, goes where ui.terminal_links says,
+    /// not straight to the Mac's own app (TerminalLinks.swift).
+    override func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        opened = true
+        TerminalLinks.clicked(link, other: linkFlags.contains(.shift))
+    }
+
     override func mouseDragged(with event: NSEvent) {
+        if passing {
+            super.mouseDragged(with: event)
+            return
+        }
         if let down = pressed, TerminalSelection.isDrag(from: down, to: event) {
             pressed = nil
             selecting = true
@@ -174,7 +233,34 @@ final class IrieTerminalView: LocalProcessTerminalView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let down = pressed {
+        linkFlags = event.modifierFlags
+        if passing {
+            passing = false
+            super.mouseUp(with: event)
+        } else if let down = pressed, commandClick {
+            // A ⌘-click: SwiftTerm opens a link under it as the button comes
+            // up, with tmux kept from the mouse meanwhile, so tmux hears
+            // nothing of a link's click. With no link there it goes on as a
+            // click, or a Shift-click, always did.
+            pressed = nil
+            commandClick = false
+            linkFlags.formUnion(down.modifierFlags.intersection(.shift))
+            opened = false
+            allowMouseReporting = false
+            super.mouseUp(with: event)
+            allowMouseReporting = true
+            if opened { return }
+            if down.modifierFlags.contains(.shift) {
+                selecting = true
+                allowMouseReporting = false
+                super.mouseDown(with: down)
+                finishSelecting(event)
+            } else {
+                selection.active = false
+                super.mouseDown(with: down)
+                super.mouseUp(with: event)
+            }
+        } else if let down = pressed {
             // A click: tmux has it where the button went down, and the
             // program in the terminal too, if it asks. The selection goes,
             // as the Ghostty terminal's does.
@@ -185,6 +271,24 @@ final class IrieTerminalView: LocalProcessTerminalView {
         } else if selecting {
             finishSelecting(event)
         }
+    }
+
+    /// The x, in points, of the middle of a rule the program draws under a
+    /// press or beside it, while the program has asked for the mouse; nil
+    /// for anywhere else (TerminalRule).
+    private func ruleUnder(_ event: NSEvent) -> CGFloat? {
+        guard let t = terminal, t.mouseMode != .off, t.cols > 0, t.rows > 0 else { return nil }
+        let cw = bounds.width / CGFloat(t.cols), ch = bounds.height / CGFloat(t.rows)
+        let p = convert(event.locationInWindow, from: nil)
+        let col = Int(p.x / cw), row = Int((bounds.height - p.y) / ch)
+        guard row >= 0, row < t.rows else { return nil }
+        let top = max(0, row - TerminalRule.reach), bottom = min(t.rows - 1, row + TerminalRule.reach)
+        let shown = t.getTopVisibleRow()
+        for c in TerminalRule.columns(near: col, of: t.cols) {
+            let cells = (top...bottom).map { t.getCharacter(col: c, row: $0 + shown) ?? " " }
+            if TerminalRule.isRule(cells, press: row - top) { return (CGFloat(c) + 0.5) * cw }
+        }
+        return nil
     }
 
     /// Ends a selection where the button came up: the selection is copied
@@ -239,6 +343,14 @@ final class IrieTerminalView: LocalProcessTerminalView {
         copySelection(asked: true)
     }
 
+    /// The lines the terminal shows, a row each (TerminalScreen).
+    func screenLines() -> [String]? {
+        guard let t = terminal, t.rows > 0 else { return nil }
+        return (0..<t.rows).map { t.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
+    }
+
+    var composing: Bool { hasMarkedText() }
+
     /// Copies SwiftTerm's selection, and says so: when asked, or when a drag
     /// or a click made it and Settings keeps copying on. With no selection,
     /// or only blanks, the pasteboard keeps what it has.
@@ -248,6 +360,13 @@ final class IrieTerminalView: LocalProcessTerminalView {
         guard TerminalSelection.worthCopying(text) else { return }
         super.copy(self)
         TerminalSelection.copied(text)
+    }
+
+    /// Explain in the terminal's menu: the selection, explained with a
+    /// picture in the Teach tile.
+    @objc func explainSelection(_ sender: Any?) {
+        guard selection.active else { return }
+        TerminalSelection.explain(selection.getSelectedText())
     }
 }
 
@@ -261,6 +380,9 @@ struct SplitTerminal: NSViewRepresentable {
     let focusToken: Int
     let followsFocus: Bool
     let takesKeysOnStart: Bool
+    /// It shows: not under a zoomed pane, nor a pane card turned away. One
+    /// that doesn't lets go of the keyboard and never takes it.
+    var shows = true
 
     func makeCoordinator() -> Coordinator { Coordinator(tmux: tmux, socket: socket, target: target) }
 
@@ -272,6 +394,7 @@ struct SplitTerminal: NSViewRepresentable {
         view.nativeForegroundColor = Theme.terminalForeground
         view.selectedTextBackgroundColor = Theme.terminalSelection
         view.takesKeysOnStart = takesKeysOnStart
+        view.shows = shows
         context.coordinator.view = view
         context.coordinator.focusToken = focusToken
         context.coordinator.attach()
@@ -282,9 +405,10 @@ struct SplitTerminal: NSViewRepresentable {
         if view.font.pointSize != fontSize {
             view.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         }
+        view.shows = shows
         if context.coordinator.focusToken != focusToken {
             context.coordinator.focusToken = focusToken
-            if followsFocus { view.window?.makeFirstResponder(view) }
+            if followsFocus && shows { view.window?.makeFirstResponder(view) }
         }
     }
 
@@ -312,7 +436,7 @@ struct SplitTerminal: NSViewRepresentable {
             guard !gone, let view else { return }
             var env = Terminal.getEnvironmentVariables(termName: "xterm-256color")
             env.removeAll { $0.hasPrefix("TMUX=") || $0.hasPrefix("TMUX_PANE=") }
-            view.startProcess(executable: tmux, args: ["-S", socket, "attach-session"] + Preview.clientFlags + ["-t", target],
+            view.startProcess(executable: tmux, args: TerminalLinks.tmuxFlags + ["-S", socket, "attach-session"] + Preview.clientFlags + ["-t", target],
                               environment: env, execName: "tmux")
         }
 

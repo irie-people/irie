@@ -4,8 +4,10 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/host"
+	"github.com/irie-people/irie/internal/plugins"
 	"github.com/irie-people/irie/internal/skills"
 )
 
@@ -14,17 +16,17 @@ import (
 // leaves the session without skills, and its warnings say why. The caller
 // holds c.mu.
 func (c *Core) skillsFolder(p config.Profile, x *session) string {
-	cfg := c.cfg().Skills
-	on := skills.On(skills.Choose(skills.Bundled(), skills.Settings{
-		Enabled: cfg.Enabled, Disabled: cfg.Disabled, Profile: p.TakesSkills(),
-	}))
+	// Irie's own, then yours from plugins of your own that are on
+	// (DESIGN §4.17).
+	all, settings := plugins.SessionSkills(plugins.Env{Config: *c.cfg(), Paths: c.paths}, p.TakesSkills())
+	on := skills.On(skills.Choose(all, settings))
 	if len(on) == 0 {
 		return ""
 	}
 	dir, err := skills.Build(c.paths.Skills(), on, c.version)
 	if err != nil {
 		c.log.Warn("skills", "session", x.id, "err", err)
-		x.warnings = append(x.warnings, "Irie's skills left out: "+err.Error())
+		x.warnings = append(x.warnings, brand.Name+"'s skills left out: "+err.Error())
 		return ""
 	}
 	return dir

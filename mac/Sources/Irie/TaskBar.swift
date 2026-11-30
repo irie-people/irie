@@ -2,12 +2,15 @@ import SwiftUI
 
 /// The task bar at the foot of the sidebar. It is always three lines tall,
 /// and longer text scrolls inside it. Nothing appears or vanishes around it,
-/// so the list above never shifts: the hint is the placeholder, and notices
-/// float above the bar. Beside the text, a menu picks the repo a task runs
+/// so the list above never shifts, and nothing is ever drawn over it: the
+/// hint is the placeholder, and notices show at the top of the working area
+/// (Notices.swift). Beside the text, a menu picks the repo a task runs
 /// in; an @repo word in the text wins over it, and +profile still picks the
 /// agent. ⌘N opens the full new-task sheet. It empties as a task starts,
 /// so the next can be typed at once; one that reads as more for the task
-/// just sent goes to that task's agent instead (DESIGN §4.2).
+/// just sent goes to that task's agent instead (DESIGN §4.2). The pin beside
+/// the start button is Send to Top: armed, the next task goes first in
+/// Pinned, boosted (DESIGN §4.1), and ⌘Return sends one there without it.
 @MainActor
 struct TaskBar: View {
     @Environment(Store.self) private var store
@@ -17,9 +20,13 @@ struct TaskBar: View {
     @FocusState private var focused: Bool
     /// Tasks started from the bar, newest last, kept across launches. ↑ walks
     /// back through them and ↓ forward again, ending on what was being typed.
-    @State private var history = UserDefaults.standard.stringArray(forKey: "taskHistory") ?? []
+    /// A note sent as a jot goes in too (TaskHistory).
+    @State private var history = TaskHistory.load()
     @State private var recall: Int?
     @State private var draft = ""
+    /// The text of a task that did not go, put back to fix: its coming back
+    /// must not clear the notice that says why, as typing does.
+    @State private var returned: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -33,18 +40,30 @@ struct TaskBar: View {
                 .lineLimit(3, reservesSpace: true)
                 .focused($focused)
                 .onSubmit { submit() }
+                // ⌘Return sends this one to the top, armed or not.
+                .onKeyPress(keys: [.return], phases: .down) { press in
+                    guard store.canSendToTop, press.modifiers.contains(.command) else { return .ignored }
+                    submit(top: true)
+                    return .handled
+                }
                 .onKeyPress(.upArrow) { step(-1) }
                 .onKeyPress(.downArrow) { step(1) }
                 .onChange(of: text) {
+                    if text == returned { return }
+                    returned = nil
                     if store.notice?.isError == true { store.dismissNotice() }
                 }
                 .onChange(of: store.focusTaskBar) { focused = true }
                 .accessibilityLabel("New task")
-                .accessibilityHint("Start with @repo or +profile to pick where and who. Return starts it.")
+                .accessibilityHint("Start with @repo or +profile to pick where and who. Return starts it"
+                    + (store.canSendToTop ? ", and Command-Return sends it to the top." : "."))
             VStack(alignment: .trailing, spacing: 0) {
                 RepoMenu(typed: TaskParser.target(text))
                 Spacer(minLength: 4)
-                startButton
+                HStack(spacing: 2) {
+                    if store.canSendToTop { topButton }
+                    startButton
+                }
             }
         }
         .padding(.leading, Theme.inset)
@@ -53,28 +72,51 @@ struct TaskBar: View {
         .padding(.trailing, 6)
         .padding(.vertical, 6)
         .fixedSize(horizontal: false, vertical: true)
-        .background(RoundedRectangle(cornerRadius: Theme.frameRadius, style: .continuous).fill(Theme.field)
-            .shadow(color: Theme.shadow, radius: 3, y: 1.5))
+        .background(RoundedRectangle(cornerRadius: Theme.frameRadius, style: .continuous).fill(Theme.field))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.frameRadius, style: .continuous)
                 .strokeBorder(focused ? Theme.accent : Theme.edge, lineWidth: focused ? 1.5 : 1)
         )
         .padding(10)
-        .overlay(alignment: .top) { notice }
-        .animation(.easeOut(duration: 0.15), value: store.notice)
         .onReceive(NotificationCenter.default.publisher(for: .irieQuickTask)) { _ in focused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .irieTaskHistory)) { _ in
+            if recall == nil { history = TaskHistory.load() }
+        }
     }
 
     private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// While a task starts, the hint says how to add to it.
+    /// Send to Top is armed, and the core takes it.
+    private var toTop: Bool { store.canSendToTop && store.sendToTop }
+
+    /// While a task starts, the hint says how to add to it; one sent to the
+    /// top never adds, so with Send to Top armed it says where it goes.
     private var placeholder: String {
+        if toTop { return focused ? "@repo +profile, then the task for the top" : "What goes to the top?" }
         if store.spawning { return "Starting… “also …” adds to it" }
         return focused ? "@repo +profile, then the task" : "What should we work on?"
     }
 
+    /// Send to Top, beside the start button: armed, the next task sent goes
+    /// first in Pinned, over every card, and boosted, and the pin empties.
+    /// Its pin, filled, is the one mark that it is armed.
+    private var topButton: some View {
+        let on = toTop
+        return Button { store.setSendToTop(!on) } label: {
+            Image(systemName: on ? "pin.fill" : "pin")
+                .font(.system(size: 11.5, weight: .semibold))
+                .frame(width: 24, height: 24)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? Theme.accentInk : Theme.muted)
+        .help(on ? "Send to Top is on: the next task you send goes first in Pinned, boosted. Click to turn it off"
+                 : "Send to Top: the next task you send goes first in Pinned, boosted. ⌘Return sends one there")
+        .accessibilityLabel(on ? "Stop sending to the top" : "Send to Top")
+    }
+
     private var startButton: some View {
-            Button(action: submit) {
+            Button { submit() } label: {
                 Group {
                     // A task still starting shows until the next is typed.
                     if store.spawning && blank {
@@ -91,53 +133,6 @@ struct TaskBar: View {
             .disabled(blank)
             .help("Start (Return)")
             .accessibilityLabel("Start the task")
-    }
-
-    /// A notice that reports a step the history can take back, such as a
-    /// park, offers Undo at its end, in the one place that never moves.
-    @ViewBuilder private var notice: some View {
-            if let n = store.notice {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(n.text)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(n.isError ? Theme.needs : Theme.ink)
-                        .lineLimit(4)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if n.undo {
-                        Button("Undo") {
-                            store.dismissNotice()
-                            store.undo()
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Theme.accentInk)
-                        .help("Take it back (⌘Z)")
-                    }
-                    if let apart = n.apart {
-                        Button("New task") { store.startApart(apart) }
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(Theme.accentInk)
-                            .help("Take it back and start it as a task of its own")
-                    }
-                }
-                    .padding(.horizontal, Theme.inset)
-                    .padding(.vertical, 7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                            .fill(Theme.field)
-                            .shadow(radius: 3, y: 1)
-                            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                                .strokeBorder(n.isError ? Theme.needs.opacity(0.6) : Theme.edge, lineWidth: 1))
-                    )
-                    .padding(.horizontal, 10)
-                    // 4 points above the field, over the bar's padding and the list
-                    .alignmentGuide(.top) { d in d[.bottom] - 6 }
-                    .transition(.opacity)
-                    .accessibilityAddTraits(.updatesFrequently)
-            }
     }
 
     /// ↑/↓ recall only from an empty bar or while already walking the history,
@@ -158,14 +153,12 @@ struct TaskBar: View {
     }
 
     private func remember(_ input: String) {
-        history.removeAll { $0 == input }
-        history.append(input)
-        history = Array(history.suffix(50))
-        UserDefaults.standard.set(history, forKey: "taskHistory")
         recall = nil
+        history = TaskHistory.remember(input)
     }
 
-    private func submit() {
+    /// Sends what was typed; top sends it to the top, as ⌘Return does.
+    private func submit(top: Bool = false) {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
         store.dismissNotice()
@@ -176,13 +169,15 @@ struct TaskBar: View {
         text = ""
         Task {
             let shown = store.selection
-            if await store.input(input) {
+            if await store.jot(input, top: top) {
                 // A task starts behind the session on show and the bar keeps
                 // the keyboard for the next one; when nothing was on show, the
                 // store gives the new agent's terminal the keyboard.
                 if store.selection != shown, blank { focused = false }
             } else if blank {
-                // It did not go: its text comes back, to fix.
+                // It did not go: its text comes back, to fix, under the
+                // notice that says why.
+                returned = input
                 text = input
             }
         }

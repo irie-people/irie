@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/proc"
@@ -50,7 +51,7 @@ func (f *fixRunner) lines() []string {
 func raphCore(t *testing.T) (*Core, *fixRunner) {
 	t.Helper()
 	c, _ := dogCore(t)
-	t.Setenv("IRIE_RAPHAEL", "")
+	t.Setenv(brand.Env("RAPHAEL"), "")
 	f := &fixRunner{}
 	c.raph.runner = f
 	fs := findingsWithFix(t)
@@ -182,10 +183,11 @@ func TestRaphaelsArchRow(t *testing.T) {
 			row = a
 		}
 	}
-	if row.Nickname != "Raffi" || row.Icon != "❤️‍🩹" || !row.On || !strings.Contains(row.Status, "2 are worth a look") && !strings.Contains(row.Status, "2 things are worth a look") {
+	if row.Nickname != brand.Raffi || row.Icon != "❤️‍🩹" || !row.On || !strings.Contains(row.Status, "2 are worth a look") && !strings.Contains(row.Status, "2 things are worth a look") {
 		t.Fatalf("row = %+v", row)
 	}
-	if len(row.Actions) != 1 || row.Actions[0].Op != ipc.OpRaphael || !strings.Contains(string(row.Actions[0].Args), `"check":true`) {
+	// His look, then a draft of lessons from what agents failed at (lessons.go).
+	if len(row.Actions) != 2 || row.Actions[0].Op != ipc.OpRaphael || !strings.Contains(string(row.Actions[0].Args), `"check":true`) || row.Actions[1].Op != ipc.OpLessons {
 		t.Errorf("actions = %+v", row.Actions)
 	}
 	if len(row.Items) != 2 {
@@ -237,7 +239,7 @@ func TestRaphaelsArchRow(t *testing.T) {
 
 func TestRaphaelRestartsACoreWhoseLoopStandsStill(t *testing.T) {
 	c, _ := dogCore(t)
-	t.Setenv("IRIE_RAPHAEL", "")
+	t.Setenv(brand.Env("RAPHAEL"), "")
 	cfg := config.Default()
 	cfg.Arch.Raphael.Core = time.Minute
 	c.useConfig(cfg)
@@ -245,19 +247,19 @@ func TestRaphaelRestartsACoreWhoseLoopStandsStill(t *testing.T) {
 	if c.lookAtCore(now, false) {
 		t.Fatal("restarted a core whose loop has not started")
 	}
-	c.raph.beat.Store(now.Add(-30 * time.Second).UnixNano())
+	beatAt(c, now.Add(-30*time.Second))
 	if c.lookAtCore(now, false) {
 		t.Fatal("restarted a core whose loop went round 30 s ago")
 	}
-	c.raph.beat.Store(now.Add(-2 * time.Minute).UnixNano())
+	beatAt(c, now.Add(-2*time.Minute))
 	// A late look, the core itself held up: its time starts again.
 	if c.lookAtCore(now, true) {
 		t.Fatal("restarted a core that was itself held up")
 	}
-	if still := time.Since(time.Unix(0, c.raph.beat.Load())); still > time.Minute {
+	if still := time.Since(*c.raph.beat.Load()); still > time.Minute {
 		t.Errorf("the loop's time did not start again: %v", still)
 	}
-	c.raph.beat.Store(now.Add(-2 * time.Minute).UnixNano())
+	beatAt(c, now.Add(-2*time.Minute))
 	if !c.lookAtCore(now, false) {
 		t.Fatal("a core whose loop stood still for 2 minutes is left be")
 	}
@@ -273,12 +275,12 @@ func TestRaphaelRestartsACoreWhoseLoopStandsStill(t *testing.T) {
 	// the core again; a late look never.
 	var code int
 	c.raph.exit = func(n int) { code = n }
-	c.raph.beat.Store(now.Add(-2 * time.Minute).UnixNano())
+	beatAt(c, now.Add(-2*time.Minute))
 	c.watchCore(now, now.Add(-time.Minute))
 	if code != 0 {
 		t.Fatal("a late look restarted the core")
 	}
-	c.raph.beat.Store(now.Add(-2 * time.Minute).UnixNano())
+	beatAt(c, now.Add(-2*time.Minute))
 	c.watchCore(now, now.Add(-coreWatchTick))
 	if code != 3 {
 		t.Fatalf("exit code = %d, want 3", code)
@@ -295,9 +297,27 @@ func TestRaphaelRestartsACoreWhoseLoopStandsStill(t *testing.T) {
 	os.RemoveAll(c.paths.Freezes())
 	cfg.Arch.Raphael.Core = 0
 	c.useConfig(cfg)
-	c.raph.beat.Store(now.Add(-time.Hour).UnixNano())
+	beatAt(c, now.Add(-time.Hour))
 	if c.lookAtCore(now, false) {
 		t.Error("restarted with arch.raphael.core = 0s")
+	}
+}
+
+// beatAt says the core's loop last went round at t.
+func beatAt(c *Core, t time.Time) { c.raph.beat.Store(&t) }
+
+// The Mac slept from 17:39 to 05:24, and Raphael restarted the core as it
+// woke: its loop had stood still for 11h44m, by the wall clock. The beat
+// keeps the monotonic clock's reading, which stops while the computer
+// sleeps, as the dog's ticker does, so a sleep no longer counts.
+func TestTheCoresBeatSkipsTheComputersSleep(t *testing.T) {
+	c := testCore(t)
+	c.beat()
+	b := c.raph.beat.Load()
+	// Round(0) strips the monotonic reading, so a time that has one
+	// differs from itself rounded.
+	if b == nil || *b == b.Round(0) {
+		t.Fatalf("beat = %v, with no monotonic clock reading", b)
 	}
 }
 
@@ -324,9 +344,9 @@ func TestRaphaelForceQuitsASidebarThatStopsAnswering(t *testing.T) {
 		c.fdog.allow("app", time.Now())
 	}
 	f.mu.Lock()
-	f.procs[701] = proc.Proc{PID: 701, Start: 7010, Name: "irie"}
+	f.procs[701] = proc.Proc{PID: 701, Start: 7010, Name: brand.Slug}
 	f.mu.Unlock()
-	t.Setenv("IRIE_RAPHAEL", "")
+	t.Setenv(brand.Env("RAPHAEL"), "")
 	ch := watchFor(t, c, 701, "")
 	t0 := time.Now()
 	c.lookAtWindows(t0)
@@ -358,9 +378,9 @@ func TestRaphaelForceQuitsASidebarThatStopsAnswering(t *testing.T) {
 
 func TestATestCoreNeverRestartsASidebar(t *testing.T) {
 	c, f := dogCore(t)
-	t.Setenv("IRIE_RAPHAEL", "off")
+	t.Setenv(brand.Env("RAPHAEL"), "off")
 	f.mu.Lock()
-	f.procs[702] = proc.Proc{PID: 702, Start: 7020, Name: "irie"}
+	f.procs[702] = proc.Proc{PID: 702, Start: 7020, Name: brand.Slug}
 	f.mu.Unlock()
 	ch := watchFor(t, c, 702, "")
 	t0 := time.Now()
@@ -388,6 +408,6 @@ func TestRaphaelOffRestartsNothing(t *testing.T) {
 		c.lookAtWindows(t0.Add(time.Duration(i) * time.Second))
 	}
 	if restarting(c) != 0 {
-		t.Error("restarting with Raphael off")
+		t.Error("restarting with " + brand.Raphael + " off")
 	}
 }

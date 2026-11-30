@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"image"
 	"image/color"
 	"image/png"
 	"os"
@@ -92,8 +93,60 @@ func TestPhoneIcons(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(kept, drawn) {
+		keptImg, err := png.Decode(bytes.NewReader(kept))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !samePicture(keptImg, img) {
 			t.Errorf("internal/remote/web/%s is not what mkicon draws: run go run ./tools/mkicon -phone internal/remote/web", f.name)
+		}
+	}
+}
+
+// samePicture reports whether a and b have the same pixels. It compares
+// pixels, not files: Go's PNG encoder writes the same picture in other bytes
+// from one Go release to the next.
+func samePicture(a, b image.Image) bool {
+	r := a.Bounds()
+	if r != b.Bounds() {
+		return false
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if color.NRGBAModel.Convert(a.At(x, y)) != color.NRGBAModel.Convert(b.At(x, y)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func TestWindowsIcon(t *testing.T) {
+	ico, err := windowsIcon()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ico) < 6 || ico[2] != 1 || int(ico[4]) != len(windowsSizes) {
+		t.Fatalf("not an icon of %d sizes: % x", len(windowsSizes), ico[:6])
+	}
+	for k, px := range windowsSizes {
+		e := ico[6+16*k:]
+		side := int(e[0])
+		if side == 0 {
+			side = 256
+		}
+		size := int(e[8]) | int(e[9])<<8 | int(e[10])<<16 | int(e[11])<<24
+		off := int(e[12]) | int(e[13])<<8 | int(e[14])<<16 | int(e[15])<<24
+		img, err := png.Decode(bytes.NewReader(ico[off : off+size]))
+		if err != nil || side != px || img.Bounds().Dx() != px {
+			t.Fatalf("size %d: entry says %d, %v", px, side, err)
+		}
+		// Its corners are clear and its middle opaque.
+		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+			t.Errorf("size %d: a corner is not clear", px)
+		}
+		if _, _, _, a := img.At(px/2, px/2).RGBA(); a != 0xffff {
+			t.Errorf("size %d: the middle is not opaque", px)
 		}
 	}
 }

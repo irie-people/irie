@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"math"
+	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,8 +66,8 @@ func (c *Core) sample() {
 	}
 	c.mu.Unlock()
 
-	mem := treeMemory(roots)
-	llama := mem[llamaKey]
+	use := treeUsage(roots)
+	llama := use[llamaKey].mem
 	var local int64
 	if own {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -78,52 +80,115 @@ func (c *Core) sample() {
 	}
 	c.readMachine()
 	load, loadErr := sysload.Read()
+	room, roomErr := readRoom()
 	c.mu.Lock()
 	if loadErr == nil {
 		c.load = load
 	}
+	if roomErr == nil {
+		c.room = room
+	}
 	for id, x := range c.sessions {
-		x.memory = mem[id]
+		x.memory, x.cpu = use[id].mem, use[id].cpu
 	}
 	c.localMem, c.llamaMem = local, llama
+	// While memory is short, Raffi rests idle cards (rest.go).
+	c.restUnderPressure(time.Now())
 	frames := c.changes()
 	c.mu.Unlock()
 	c.publish(frames)
 	c.publishHeader()
+	c.easeModels() // what Irie's own model servers hold for nobody goes (localhere.go)
 }
 
-// treeMemory returns what the process tree under each root takes in
-// memory (resident size), by key, from one run of ps.
-func treeMemory(roots map[string]int) map[string]int64 {
-	out := map[string]int64{}
+// readRoom reads the swap's room on disk, or FakeRoomEnv's for a test
+// core.
+func readRoom() (sysload.Room, error) {
+	if f, ok := fakeRoom(os.Getenv(FakeRoomEnv)); ok {
+		return f, nil
+	}
+	return sysload.ReadRoom()
+}
+
+// roomNow is the swap's room as the last sample read it, or as it is now
+// before the first sample. The caller holds no lock.
+func (c *Core) roomNow() sysload.Room {
+	c.mu.Lock()
+	room := c.room
+	c.mu.Unlock()
+	if !room.Known() {
+		room, _ = readRoom()
+	}
+	return room
+}
+
+// FakeRoomEnv names the swap's room for a test core, as
+// "RAM/FREE/SWAP", each in GiB, such as "18/8/1": 18 GiB of RAM, 8 GiB
+// free on the disk and 1 GiB of swap in use.
+const FakeRoomEnv = "IRIE_FAKE_ROOM"
+
+// fakeRoom reads FakeRoomEnv's value.
+func fakeRoom(v string) (sysload.Room, bool) {
+	f := strings.Split(v, "/")
+	if len(f) != 3 {
+		return sysload.Room{}, false
+	}
+	var n [3]int64
+	for i, s := range f {
+		x, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || x < 0 {
+			return sysload.Room{}, false
+		}
+		n[i] = x * sysload.GiB
+	}
+	return sysload.Room{RAM: n[0], DiskFree: n[1], DiskTotal: max(n[1], 1000*sysload.GiB), SwapUsed: n[2], SwapTotal: n[2]}, true
+}
+
+// treeUse is what a process tree takes of the machine.
+type treeUse struct {
+	mem int64   // resident size, in bytes
+	cpu float64 // its share of the CPUs, in percent of one, as ps averages it over the last seconds
+}
+
+// treeUsage returns what the process tree under each root takes, by key,
+// from one run of ps: its memory, and its share of the CPUs, which tells
+// Gabriel when the tab the user is on works the machine (gabriel.go).
+func treeUsage(roots map[string]int) map[string]treeUse {
+	out := map[string]treeUse{}
 	if len(roots) == 0 {
 		return out
 	}
-	b, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,rss=").Output()
+	ps := exec.Command("ps", "-A", "-o", "pid=,ppid=,rss=,%cpu=")
+	// ps writes %cpu in the locale's numbers, such as 0,5 in German.
+	ps.Env = append(os.Environ(), "LC_ALL=C")
+	b, err := ps.Output()
 	if err != nil {
 		return out
 	}
-	rss, kids := parsePS(b)
+	procs, kids := parsePS(b)
 	for key, root := range roots {
-		var sum int64
+		var sum treeUse
 		for todo := []int{root}; len(todo) > 0; {
 			pid := todo[len(todo)-1]
 			todo = append(todo[:len(todo)-1], kids[pid]...)
-			sum += rss[pid]
+			sum.mem += procs[pid].mem
+			sum.cpu += procs[pid].cpu
 		}
 		out[key] = sum
 	}
 	return out
 }
 
-// parsePS reads `ps -o pid=,ppid=,rss=`: each process's resident size in
-// bytes (ps gives KiB), and each process's children.
-func parsePS(b []byte) (rss map[int]int64, kids map[int][]int) {
-	rss, kids = map[int]int64{}, map[int][]int{}
+// parsePS reads `ps -o pid=,ppid=,rss=,%cpu=`: each process's resident size
+// in bytes (ps gives KiB) and share of a CPU, and each process's children.
+// A share it cannot read, as in a locale that writes 0,5, counts as none,
+// and the process's memory still counts.
+func parsePS(b []byte) (procs map[int]treeUse, kids map[int][]int) {
+	procs, kids = map[int]treeUse{}, map[int][]int{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) != 3 {
+		if len(f) != 4 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(f[0])
@@ -132,10 +197,11 @@ func parsePS(b []byte) (rss map[int]int64, kids map[int][]int) {
 		if err1 != nil || err2 != nil || err3 != nil || pid == ppid {
 			continue
 		}
-		rss[pid] = kb << 10
+		cpu, _ := strconv.ParseFloat(strings.Replace(f[3], ",", ".", 1), 64)
+		procs[pid] = treeUse{mem: kb << 10, cpu: cpu}
 		kids[ppid] = append(kids[ppid], pid)
 	}
-	return rss, kids
+	return procs, kids
 }
 
 // memoryNow is the machine's memory and what Irie's work takes of it. The
@@ -160,7 +226,9 @@ func (c *Core) memoryNow() ipc.Memory {
 
 // headerNow is the header subscribers see. The caller holds c.mu.
 func (c *Core) headerNow() ipc.Header {
-	h := ipc.Header{Version: c.version, RedOnDone: c.cfg().UI.RedOnDone, CloseWhenDone: c.cfg().Spawn.CloseWhenDone, HelperStyle: c.cfg().UI.HelperStyle}
+	cfg := c.cfg()
+	h := ipc.Header{Version: c.version, RedOnDone: cfg.UI.RedOnDone, CloseWhenDone: cfg.Spawn.CloseWhenDone, HelperStyle: cfg.UI.HelperStyle,
+		TerminalLinks: cfg.UI.TerminalLinks}
 	if c.plan.FiveHour != nil || c.plan.SevenDay != nil {
 		p := c.plan
 		h.Plan = &p
@@ -173,7 +241,13 @@ func (c *Core) headerNow() ipc.Header {
 	h.Machine = c.mach
 	h.Peers = c.peersInfo()
 	h.Trod = c.trodHeader(c.awakeNow())
+	h.Spaces = slices.Clone(c.spaces)
+	h.Groups = slices.Clone(c.groups)
 	h.VPN = c.vpnHeader(time.Now())
+	h.Boost = c.boostHeader(time.Now())
+	h.Theme = c.appColors
+	h.Zen = c.zenHeader()
+	h.Tells = c.tellsNow(time.Now())
 	return h
 }
 

@@ -6,6 +6,20 @@
 <meta name="color-scheme" content="light dark">
 <title>What Irie is · Irie</title>
 <meta name="description" content="Everything Irie is, does, keeps and sends: every part, every file, every connection and every word it says to your agents, what isn't built yet, and how to check each claim yourself.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Irie">
+<meta property="og:title" content="What Irie is · Irie">
+<meta property="og:description" content="Everything Irie is, does, keeps and sends: every part, every file, every connection and every word it says to your agents, what isn't built yet, and how to check each claim yourself.">
+<meta property="og:url" content="https://irie-people.github.io/irie/what-irie-is.html">
+<meta property="og:image" content="https://irie-people.github.io/irie/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Irie's mark, a sun rising over two waves, and the words: Irie runs your AI coding agents side by side, in one calm view.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="What Irie is · Irie">
+<meta name="twitter:description" content="Everything Irie is, does, keeps and sends: every part, every file, every connection and every word it says to your agents, what isn't built yet, and how to check each claim yourself.">
+<meta name="twitter:image" content="https://irie-people.github.io/irie/preview.png">
+<meta name="twitter:image:alt" content="Irie's mark, a sun rising over two waves, and the words: Irie runs your AI coding agents side by side, in one calm view.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -14,7 +28,7 @@
 
 <header class="site-header">
   <a class="brand" href="index.html">
-    <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="14" fill="#1E5A42"/><path d="M32 14v5M18.5 20.5l3.5 3.5M45.5 20.5l-3.5 3.5M12.5 35h5M46.5 35h5" stroke="#F2B544" stroke-width="3" stroke-linecap="round"/><path d="M20 38a12 12 0 0 1 24 0z" fill="#F2B544"/><path d="M11 43q5.25-4 10.5 0t10.5 0t10.5 0t10.5 0" fill="none" stroke="#2E9E77" stroke-width="3.2" stroke-linecap="round"/><path d="M16 51q4-3.2 8 0t8 0t8 0t8 0" fill="none" stroke="#EAF6EF" stroke-width="3.2" stroke-linecap="round"/></svg>
+    <svg viewBox="8 8 48 48" aria-hidden="true" focusable="false"><path d="M32 14v5M18.5 20.5l3.5 3.5M45.5 20.5l-3.5 3.5M12.5 35h5M46.5 35h5" fill="none" class="s-stroke-sun" stroke-width="3.4" stroke-linecap="round"/><path d="M20 38a12 12 0 0 1 24 0z" class="s-sun"/><path d="M11 43q5.25-4 10.5 0t10.5 0t10.5 0t10.5 0" fill="none" class="s-stroke-waves" stroke-width="3.4" stroke-linecap="round"/><path d="M16 51q4-3.2 8 0t8 0t8 0t8 0" fill="none" class="s-stroke-wave-2" stroke-width="3.4" stroke-linecap="round"/></svg>
     <span>Irie</span>
   </a>
   <nav aria-label="Site">
@@ -109,6 +123,7 @@
     <li>Shows an agent’s live screen, or for Claude Code, its conversation in plain words.</li>
     <li>Picks a <dfn>profile</dfn>, the recipe for which agent and AI <dfn>model</dfn> to start, when a task names none. It takes the lowest cost per success among the profiles accurate enough for the task.</li>
     <li>Runs small tasks on a model on your own computer, through Ollama, once you set that up.</li>
+    <li>Gives each Claude Code session a real browser, Mullvad Browser, for the pages its web fetch can’t read, once you turn it on with <code>irie setup browser</code>.</li>
     <li>Freezes an agent and everything it started at once, puts one session ahead of the rest, and renames, closes and reopens sessions. Undo and redo take back a start, a close or a reopen.</li>
     <li>Lists the Claude Code sessions running outside Irie, and moves one in when you ask.</li>
     <li>Checks that your computer has what Irie needs, and offers to install each part that is missing, with <code>irie setup</code>. It runs an installer only after you say yes.</li>
@@ -123,7 +138,7 @@
     <li>It never edits your agents’ settings files or your tmux settings. Your shell’s startup file changes only if you say yes when <code>irie setup</code> offers to add one line to it, so a terminal finds <code>irie</code>.</li>
     <li>It never answers a permission prompt for an agent, so the agent’s own permission rules stand.</li>
     <li>It never deletes a worktree, a branch or a folder an agent worked in. The only files it deletes are its own records, such as event logs past 30 days.</li>
-    <li>It listens on no network port. The Ollama server it runs for local models listens on 127.0.0.1, which only programs on your computer can reach.</li>
+    <li>It listens on no network port. The Ollama server it runs for local models, and the browser it starts for agents once you turn that on, listen on 127.0.0.1, which only programs on your computer can reach.</li>
   </ul>
 
   <h2 id="parts">What it’s made of</h2>
@@ -140,6 +155,7 @@
         <tr><td><code>irie hook</code></td><td>What Claude Code runs at each step, to tell the core. When Irie is down, it lets the agent carry on, unless you froze it.</td></tr>
         <tr><td><code>irie statusline</code></td><td>Claude Code’s status line. It passes the session’s cost to the core, then runs your own status line.</td></tr>
         <tr><td><code>irie runtime</code></td><td>Runs Irie’s own Ollama server for local models, once a task needs one.</td></tr>
+        <tr><td><code>irie browser</code></td><td>The browser for agents, once you turn it on: Claude Code starts it for each session, and it starts Mullvad Browser, without a window, when the agent first asks for a page.</td></tr>
         <tr><td><code>irie placeholder</code></td><td>What the right-hand side shows when no agent is on show.</td></tr>
         <tr><td><code>irie</code>, <code>setup</code>, <code>up</code>, <code>attach</code>, <code>ctl</code>, <code>setup local</code>, <code>config</code>, <code>version</code></td><td>The commands you run. <code>irie help</code> lists them.</td></tr>
       </tbody>
@@ -168,6 +184,7 @@
         <tr><td><code>ps</code></td><td>About every 5 seconds, to measure each session’s memory, and when it closes a session or matches the sessions outside Irie.</td></tr>
         <tr><td>Your status line</td><td>If you made one for Claude Code, Irie’s status line runs it.</td></tr>
         <tr><td>Ollama</td><td>Only for local models, if you installed it. Irie bundles neither Ollama nor any model.</td></tr>
+        <tr><td>Mullvad Browser</td><td>Only once you turn on the browser for agents, and only while an agent uses it: without a window, on a profile of its own that is thrown away when it closes, after 10 minutes without a call or when its session ends. Irie doesn’t bundle it, and never opens your own profile.</td></tr>
       </tbody>
     </table>
   </div>
@@ -189,6 +206,8 @@
         <tr><td><code>~/.local/state/irie/state.json</code></td><td>Your undo and redo history: the starts, closes and reopens you can take back.</td><td>The last 100 steps</td></tr>
         <tr><td><code>~/.local/state/irie/core.log</code>, <code>ui.log</code></td><td>What the core and the list did, with their errors.</td><td>Until you remove them</td></tr>
         <tr><td><code>~/.local/state/irie/local.json</code></td><td>The local model <code>irie setup local</code> chose, and how much memory models took.</td><td>Until you remove it</td></tr>
+        <tr><td><code>~/.local/state/irie/sessions/&lt;id&gt;/mcp.json</code>, <code>browser/</code></td><td>With the browser on, the session’s browser server, and the browser’s profile while it runs. Private browsing is always on in it, so it keeps no history or cookies.</td><td>The profile, until the browser closes</td></tr>
+        <tr><td><code>~/.local/share/irie/browser/template/</code></td><td>A clean profile each browser start copies, which starts faster than an empty one.</td><td>Until you remove it</td></tr>
         <tr><td><code>~/.local/state/irie/tmux.conf</code></td><td>Irie’s tmux settings.</td><td>Written again as needed</td></tr>
         <tr><td><code>~/.local/share/irie/bin/irie</code>, and a link to it, <code>~/.local/bin/irie</code></td><td>The <code>irie</code> program, if you used the one-line installer.</td><td>Until you remove it</td></tr>
         <tr><td><code>~/Applications/Irie.app</code></td><td>The Mac app, if the installer put it there, on a Mac with macOS 14 or later.</td><td>Until you remove it</td></tr>
@@ -207,6 +226,7 @@
     <li><strong><code>irie setup</code></strong>, which you run yourself or start from a button in the Mac app, runs the official installers for what Irie needs, and <code>claude auth login</code>, only after you say yes: Homebrew’s installer, Claude Code’s installer, your package manager and Apple’s Command Line Tools. Those reach the network themselves.</li>
     <li><strong><code>irie setup local</code></strong>, which you also run yourself, installs Ollama the official way after you say yes, with Homebrew on a Mac that has it or Ollama’s install script on Linux, and asks Ollama to download a model.</li>
     <li><strong>Your agents</strong> talk to their AI companies, or your company’s, just as they would without Irie. What each sends is up to that agent.</li>
+    <li><strong>Irie’s browser</strong>, once you turn it on, opens the pages your agents ask for, from your computer, or through the SOCKS5 proxy you name in <code>browser.proxy</code>. Websites can tell it is a browser under remote control. <code>irie setup browser</code>, which you run yourself, installs Mullvad Browser after you say yes, with Homebrew on a Mac, and opens example.com to check it.</li>
     <li><strong>Its parts</strong> talk to each other through a socket file, never over the network.</li>
     <li><strong>Building Irie</strong> downloads the modules above, checked against the fingerprints in its code.</li>
   </ul>
@@ -219,6 +239,7 @@
     <li>Irie’s built-in profiles for Claude’s cloud models, <code>claude</code>, <code>sonnet</code> and <code>haiku</code>, start Claude Code in auto mode, where Claude Code decides which steps it may take without asking you. A profile’s <code>permission_mode</code> picks another.</li>
     <li>Subtasks that a session hands on with <code>irie ctl delegate</code> run in <code>acceptEdits</code> mode, so they edit files without asking, and commands still need you. <code>route.delegate_mode</code> changes it.</li>
     <li>For Claude Code, Irie adds a settings file for that one session, with its <dfn>hooks</dfn>, the small commands Claude Code runs at each step, and its status line. Claude Code adds the hooks to your own, and your settings files stay as they are.</li>
+    <li>With the browser on, it also hands Claude Code an MCP config file for that one session, with <code>irie browser</code> in it. Your own MCP servers still load.</li>
     <li>It adds <code>IRIE_SESSION</code>, <code>IRIE_SOCKET</code> and <code>IRIE_BIN</code> to the agent’s environment, so the hooks can find Irie. It removes <code>TMUX</code> and <code>TMUX_PANE</code>, so the agent’s own tmux commands can’t reach Irie’s, and the marks another Claude Code session or terminal left behind.</li>
     <li>A local profile adds the settings that point Claude Code at the local model, with a placeholder key, so its requests for the model go there and not to Anthropic.</li>
   </ul>
@@ -226,7 +247,7 @@
   <h3 id="says">What it says to them</h3>
   <p>Irie gives an agent your task word for word.</p>
   <p>A task over 100 KiB goes in <code>task.md</code>, and the agent is told: “Your full task is in &lt;path&gt;/task.md. Read all of it before doing anything else.”</p>
-  <p>Beyond that, Irie says four things to agents, and nothing else. Each begins with <code>[Irie]</code>:</p>
+  <p>Beyond that, Irie says five things to agents, and nothing else. Each begins with <code>[Irie]</code>:</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th scope="col">When</th><th scope="col">What it says</th></tr></thead>
@@ -234,6 +255,7 @@
         <tr><td>A Claude Code session starts, and cheaper profiles could take its subtasks. <code>route.delegate = false</code> turns it off.</td><td>[Irie] To save tokens, you can hand a small, self-contained subtask to a cheaper model: run <code>"$IRIE_BIN" ctl delegate "&lt;subtask&gt;"</code> with Bash. It runs the subtask in this directory on the cheapest profile accurate enough for it (+local, +haiku, +sonnet), waits until it is done, and prints the result; it refuses a subtask that needs your accuracy. Delegate mechanical work, such as renames, docstrings, simple tests and summaries, on files you are not editing yourself, and keep planning, design and review. Run a long subtask in the background.</td></tr>
         <tr><td>A Claude Code session starts. Your own list in <code>spawn.preferences</code>, or in Settings &gt; Agents, takes the place of the built-in one, and <code>spawn.preferences = []</code> turns it off.</td><td>[Irie] The user’s preferences, which always apply:<br>- Keep any text or notification you send the user short enough to take in at a glance on a phone: the point or the ask first, in one plain sentence, then no more than three short lines, with steps numbered, one action each. Leave out background and asides; put anything longer on a page they can open on the phone, and send its link.</td></tr>
         <tr><td>A task carries on after its first session stopped at a usage limit. <code>route.failover = false</code> turns it off.</td><td>[Irie] This task ran on +claude, which stopped at its usage limit. What it did so far is in this directory: check it, then finish the task.</td></tr>
+        <tr><td>A model’s own usage limit stopped a session’s turn, such as Fable’s, and its profile names a <code>fallback_model</code>. Irie has switched the session to it.</td><td>[Irie] claude-fable-5-1’s own usage limit stopped your last turn, so this session now runs on claude-opus-5-5. Carry on with your task from where you stopped.</td></tr>
         <tr><td>You thaw an agent that was working when you froze it.</td><td>[Irie] The user froze this session for 4m10s (14:02:11–14:06:21 UTC). Network calls or child processes may have failed meanwhile; re-check before you continue.</td></tr>
       </tbody>
     </table>
@@ -242,6 +264,7 @@
 
   <h3 id="types">What it types to them</h3>
   <p>Irie types into an agent’s terminal only when you send it a message, and to give a task to an agent that takes one at its prompt. It won’t send a message while Claude Code waits on you, so a message can’t answer its question by accident.</p>
+  <p>One more, for a profile that names a <code>fallback_model</code>: when its model’s own usage limit stops a turn, Irie types <code>/model</code> and the fallback’s name, then the note above. It types only into the agent’s own prompt, with nothing typed in it. <code>/model</code> also saves the model as your default for new Claude Code sessions, so Irie puts your own default back as it was.</p>
 
   <h3 id="processes">What it does to their processes</h3>
   <div class="table-wrap">
@@ -250,7 +273,7 @@
       <tbody>
         <tr><td>Freeze a session</td><td>Stops the agent and every process it started (SIGSTOP), and carries them on when you thaw it (SIGCONT).</td></tr>
         <tr><td>Close a session</td><td>Asks the agent to end (SIGTERM), and ends it (SIGKILL) if it hasn’t after 5 seconds.</td></tr>
-        <tr><td>Promote a session, on a Mac</td><td>Puts the other sessions’ processes in macOS’s background state: the lowest priority for the processor, and slower disk and network.</td></tr>
+        <tr><td>Boost a session, on a Mac</td><td>Puts the tools the other sessions run, such as builds and tests, in macOS’s background state: the lowest priority for the processor, and slower disk and network. Their agents keep full speed.</td></tr>
         <tr><td>Move a session into Irie</td><td>Ends the copy outside Irie, gently: <code>claude stop</code> for a background session, SIGTERM for one in a terminal.</td></tr>
       </tbody>
     </table>
@@ -283,7 +306,7 @@
 <pre><code>ls ~/.local/state/irie/sessions/
 cat ~/.local/state/irie/sessions/&lt;id&gt;/spec.json
 cat ~/.local/state/irie/sessions/&lt;id&gt;/claude-settings.json</code></pre>
-  <p>Every network connection Irie’s parts hold open. Nothing, or only connections to 127.0.0.1:11435 for local models, is what you should see:</p>
+  <p>Every network connection Irie’s parts hold open. Nothing, or only connections to 127.0.0.1: port 11435 for local models, and the port of a browser your agents use, is what you should see:</p>
 <pre><code>lsof -nP -a -i -c irie</code></pre>
   <p>And the code itself, with the <a href="https://github.com/irie-people/irie/blob/main/docs/DESIGN.md">design</a> that explains every part: <a href="https://github.com/irie-people/irie">github.com/irie-people/irie</a>.</p>
 </main>
@@ -291,13 +314,15 @@ cat ~/.local/state/irie/sessions/&lt;id&gt;/claude-settings.json</code></pre>
 <footer class="site-footer">
   <nav class="family" aria-label="Irie People">
     <a href="https://irie-people.github.io/"><strong>Irie People</strong></a>
-    <a href="https://irie-people.github.io/irie/"><span class="dot irie" aria-hidden="true"></span>Irie</a>
+    <a href="https://irie-people.github.io/irie/" aria-current="page"><span class="dot irie" aria-hidden="true"></span>Irie</a>
     <a href="https://irie-people.github.io/riddim/"><span class="dot riddim" aria-hidden="true"></span>Riddim</a>
     <a href="https://irie-people.github.io/steak/"><span class="dot steak" aria-hidden="true"></span>Steak</a>
+    <a href="https://irie-people.github.io/roots/"><span class="dot roots" aria-hidden="true"></span>Roots</a>
   </nav>
   <p>Irie is free, and anyone may read, change and share its code under the <a href="https://github.com/irie-people/irie/blob/main/LICENSE">Apache 2.0 license</a>.</p>
   <p>If Irie ever makes money, it all goes back to the people who build it, after running costs. <a href="contribute.html">See how</a>.</p>
   <p>Built from public documentation. Every source is listed in <a href="https://github.com/irie-people/irie/blob/main/PROVENANCE.md">PROVENANCE.md</a>.</p>
+  <p><a href="https://discord.gg/XrP63ujbPH">Chat on Discord</a> · <a href="https://www.instagram.com/irie_people/">Instagram</a> · <a href="https://www.threads.com/@irie_people">Threads</a></p>
 </footer>
 </body>
 </html>

@@ -6,6 +6,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/filetx"
@@ -35,6 +37,7 @@ import (
 	"github.com/irie-people/irie/internal/sysload"
 	"github.com/irie-people/irie/internal/team"
 	"github.com/irie-people/irie/internal/tmux"
+	"github.com/irie-people/irie/internal/ui"
 )
 
 // Options configure a core.
@@ -44,6 +47,10 @@ type Options struct {
 	Bin     string // the irie binary the core's panes run
 	Version string
 	Log     *slog.Logger
+	// ClaudeDir is Claude Code's config folder, where the Mac app's
+	// palette goes as Irie's theme of Claude Code's (the theme op); ""
+	// writes none, as in tests.
+	ClaudeDir string
 }
 
 // Core is the running core.
@@ -55,9 +62,11 @@ type Core struct {
 	bin     string
 	version string
 	log     *slog.Logger
+	claude  string // Claude Code's config folder (Options.ClaudeDir)
 
 	spawnMu     turns        // one spawn at a time, a promoted session's first; taken before mu
 	sendMu      turns        // one message typed to an agent at a time, likewise
+	switchMu    sync.Mutex   // one model switch at a usage limit at a time, taken before sendMu and mu (fallback.go)
 	localMu     sync.Mutex   // one start of the local server at a time, taken before mu
 	undoMu      sync.Mutex   // one undo or redo at a time, taken before spawnMu and mu
 	http        *http.Client // for local servers
@@ -66,15 +75,22 @@ type Core struct {
 	gabTuning   atomic.Bool  // Gabriel's night tuning is running (gabtune.go)
 	gabWarned   atomic.Bool  // Gabriel has warned that he cannot keep his records
 	sweeping    atomic.Bool  // the jot dog looks at the finished jots (dog.go)
+	ease        easeState    // what Irie's own model servers let go of (localhere.go)
 	fdog        *freezeDog   // the freeze dog, Raphael's watch of Irie's own windows (freezedog.go); it has a lock of its own
 	raph        raphState    // what Raphael knows of the computer and does for it (raphael.go); it has a lock of its own
+	ragu        raguelState  // Raguel's councils (raguel.go); it has a lock of its own, taken after mu
+	lessons     lessonsState // the user's lessons (lessons.go); it has a lock of its own, taken after mu
 	ctxs        contexts     // the context store and the sessions waiting to be synced into it (ctx.go); locks of its own
+	pad         notepad      // the person's notes for later (notepad.go); it has a lock of its own, never held with mu
+	vault       vaultNotes   // the notepad kept in the Obsidian vault too (obsidian.go); its lock is taken before pad's, never after
+	cards       cardState    // the materialized cards (materialize.go); it has a lock of its own, never held with mu
 
 	trodSweeping atomic.Bool // the trod bot looks at the stopped sessions (trod.go)
 	awakeMu      sync.Mutex  // guards awake; taken after mu
 	awake        *exec.Cmd   // what keeps the Mac awake for the trod bot, while it does
 
 	lidSweeping atomic.Bool // the lid's look runs (lid.go)
+	alertsMu    sync.Mutex  // one keep of macOS's alert styles at a time (alerts.go)
 	lidMu       sync.Mutex  // guards lid; taken after mu and awakeMu
 	lid         lidHold     // what the core did to the Mac's sleep, for a closed lid
 
@@ -108,7 +124,10 @@ type Core struct {
 	history    map[string][]event.Event // journal events of sessions not adopted yet
 	recent     []string                 // repos used recently, newest first
 	appViews   int                      // open subscriptions of the Mac app; while any, the slot is zoomed
+	sizes      slotSizes                // the sizes the app shows each session's terminal at (sizes.go)
 	appTheme   string                   // the Mac app's palette, which the status line's agent colours follow; ui.theme until it says
+	appPalette *ui.Palette              // the app's palette, which appTheme names, by its colours
+	appColors  *ipc.Theme               // the same, as the header sends it to the other clients
 	outside    outside                  // the Claude Code sessions outside Irie (outside.go)
 	local      localState               // local.json
 	machine    localmodel.Machine       // the machine's memory, last read
@@ -121,15 +140,28 @@ type Core struct {
 	plan       ipc.Plan                 // the plan's use: each window's newest figure (status.go)
 
 	outcomes   map[string]*outcome   // every session's route and outcome, those gone included
+	labels     routeLabels           // the tasks given a class, which the router sorts by (classify.go); its own lock
+	finds      findIndex             // the sessions' embeddings, which find ranks them by (find.go); its own lock
+	limits     map[string]time.Time  // when each model family's own usage limit last stopped a turn, such as fable's (fallback.go)
 	order      []string              // the list's order from the top, which the user sets (order.go)
+	spaces     []ipc.Space           // the spaces, the first first (spaces.go)
+	groups     []ipc.Group           // your groups, in the order they were made (groups.go)
 	hues       map[string]int        // the colours the core gave the sessions, the closed ones' too (hue.go)
+	layout     map[string]string     // the layout options' copy in the state folder, as last written (layout.go)
 	bg         map[int]bgProc        // the processes Irie put in the background, by pid (priority.go)
 	gab        gabState              // what Gabriel sees and holds back (gabriel.go)
 	tune       gabTune               // Gabriel's nights: his own lines and the last note (gabtune.go)
+	zen        zenState              // your zen, and zen as the app shows it (zen.go)
 	closes     closes                // closed sessions, and agents still ending (close.go)
+	rest       restState             // rests under way, and whether memory is short (rest.go)
+	room       sysload.Room          // the swap's room on disk, last read (memory.go)
 	steps      stateFile             // state.json: the undo and redo stacks (undo.go)
+	chain      orgChain              // the sidebar's chain, the organisation's versions (chain.go); a lock of its own, taken after mu
 	selected   string                // the session you picked, whose conversation or terminal the slot shows (view.go)
 	peers      map[string]*peerState // the other machines' cores this one is paired with, by name (peers.go)
+	benches    benchState            // the benches this core started, and the playbooks (bench.go); a lock of its own, but its playbooks are under mu
+	tunnelAt   map[string]time.Time  // when each peer's tunnel last started (tunnel.go)
+	ownHelpers ownHelperKeep         // your helpers that the core keeps running (ownhelpers.go)
 	raw        bool                  // the slot shows the picked session's raw terminal, not its conversation
 	split      string                // the session the Mac app shows beside its teammates, in the view session (view.go)
 	team       *tmux.Runner          // the team server, where sessions' teammates run (team.go)
@@ -138,61 +170,86 @@ type Core struct {
 	trodNow    trodNow               // the trod bot as its last sweep found it (trod.go)
 	trodReset  time.Time             // when the plan's usage limit last reset, as far as the trod bot saw
 	trodHand   trodHand              // the run of the trod bot you started by hand last (trod.go)
-	trodThawed time.Time             // when the trod bot last thawed a session it froze (trod.go)
+	lastThaw   time.Time             // when Irie last thawed a session, which a thaw in turn waits thawGap after: the trod bot's and a thaw of several (freeze.go)
 	trodHeld   bool                  // whether its last sweep held its thaws for a signed-out agent
+	meter      meter                 // the prompt-cache meter's record of the last week's rebuilds (rebuilds.go)
+	own        ownCalls              // Irie's own calls to models, which ledger.jsonl keeps (ledger.go); its own lock
+	locks      lockState             // what the agent locks' checks found (locks.go)
 	last       *lastJot              // the jot sent last from a task bar, which the next may add to (follow.go)
 	vpn        vpnState              // Mullvad VPN, while vpn.on (vpn.go)
+	variorum   variorumState         // Variorum's door: the note each session named last (variorum.go)
+	mail       mailState             // the mail plugin's accounts and connections (mail.go)
+	yoink      yoinkState            // the yoink plugin's downloads (yoink.go)
+	chat       chatState             // the chat plugin's accounts, drafts and log (chat.go)
+	jammin     jamminState           // the jammin plugin's music (jammin.go)
 }
 
 // session is one registry entry. Its facts come from tmux pane options and
 // the session's spec.json, its state from its events.
 type session struct {
-	id       string
-	name     string
-	named    bool // the user chose the name, by rename or at spawn: Claude Code's titles leave it be (title.go)
-	agent    string
-	created  time.Time
-	cwd      string
-	repo     string   // the main checkout of the task's repo, when it runs in one
-	worktree string   // the worktree Irie made for the task
-	branch   string   // the worktree's branch
-	copied   []string // local files copied into the worktree
-	profile  string
-	harness  string
-	observed bool // its harness reports through hooks; else the task is in once the agent runs
-	paste    bool // its task is pasted into the terminal
-	vendorID string
-	warnings []string
-	pane     string
-	command  string // the pane's foreground command
-	bracket  bool   // the agent asked for bracketed paste
-	dead     bool
-	exitCode int
-	shown    bool
-	track    track
-	quiet    int        // counts the session's events and messages; a close-when-done timer fires only if it has not moved
-	tally    tokenTally // read from the transcripts track names
-	statusN  uint64     // its status line updates, counted for perf
-	tokens   *ipc.Tokens
-	model    string                 // the model the agent runs, as its profile said
-	local    bool                   // a model of a local runtime
-	tutor    string                 // its tutor mode, explain or teach; "" when off (learn.tutor)
-	usage    statusline.Usage       // its last status line update
-	memory   int64                  // what its processes take, last measured
-	out      *outcome               // its route and how it went, shared with Core.outcomes
-	conv     *conversation          // its conversation, read while clients follow it (conversation.go)
-	note     string                 // what its agent is told at its next tool call, once (freeze.go)
-	demoted  bool                   // its process tree runs in the background, for a promoted session or Gabriel (priority.go)
-	userWord time.Time              // when the user last messaged or started it, which keeps it in their focus (gabriel.go)
-	convSubs int                    // the subscriptions that follow its conversation
-	helpers  map[string]*helperFeed // its helpers' conversations that clients follow, by agent (helpers.go)
-	dog      dogState               // what the jot dog found its jot left (dog.go)
-	team     []team.Teammate        // its teammates on the team server, last listed (team.go)
-	hue      int                    // which of the agents' colours it takes, from 1 (hue.go); 0 until it has one
+	id        string
+	name      string
+	named     bool // the user chose the name, by rename or at spawn: Claude Code's titles leave it be (title.go)
+	agent     string
+	created   time.Time
+	cwd       string
+	repo      string   // the main checkout of the task's repo, when it runs in one
+	worktree  string   // the worktree Irie made for the task
+	branch    string   // the worktree's branch
+	copied    []string // local files copied into the worktree
+	profile   string
+	harness   string
+	observed  bool // its harness reports through hooks; else the task is in once the agent runs
+	paste     bool // its task is pasted into the terminal
+	vendorID  string
+	warnings  []string
+	pane      string
+	command   string // the pane's foreground command
+	bracket   bool   // the agent asked for bracketed paste
+	dead      bool   // its agent has ended: its pane died, or the user's shell runs in the agent's place (shell)
+	exitCode  int
+	shell     bool       // its pane lives on as the user's shell, its agent ended (host.Spec.Shell)
+	lastExit  *host.Exit // the exit.json of the host that runs its pane now, once read (shellExit)
+	shown     bool
+	track     track
+	quiet     int        // counts the session's events and messages; a close-when-done timer fires only if it has not moved
+	tally     tokenTally // read from the transcripts track names
+	statusN   uint64     // its status line updates, counted for perf
+	tokens    *ipc.Tokens
+	model     string                 // the model the agent runs, as its profile said; track.model once it switched
+	switching *modelSwitch           // Irie's switch of its model at a usage limit, under way (fallback.go)
+	local     bool                   // a model of a local runtime
+	tutor     string                 // its tutor mode, explain or teach; "" when off (learn.tutor)
+	anon      string                 // the compartment it researches in, anonymously; "" when it doesn't (anon.go)
+	anonPorts [2]int                 // its forwarder's SOCKS5 and HTTP ports on 127.0.0.1, while anon is set
+	usage     statusline.Usage       // its last status line update
+	memory    int64                  // what its processes take, last measured
+	cpu       float64                // its processes' share of the CPUs, last measured, in percent of one (memory.go)
+	out       *outcome               // its route and how it went, shared with Core.outcomes
+	conv      *conversation          // its conversation, read while clients follow it (conversation.go)
+	note      string                 // what its agent is told at its next tool call, once (freeze.go)
+	zenNote   string                 // what zen tells its agent at its next tool call, once (zen.go)
+	refreeze  bool                   // a lost session that was frozen, to freeze again once its agent starts (lost.go)
+	demoted   bool                   // its process tree runs in the background, for a promoted session or Gabriel (priority.go)
+	userWord  time.Time              // when the user last messaged or started it, which keeps it in their focus (gabriel.go)
+	convSubs  int                    // the subscriptions that follow its conversation
+	screen    *screenFeed            // its terminal, read while clients watch it live (screenfeed.go)
+	helpers   map[string]*helperFeed // its helpers' conversations that clients follow, by agent (helpers.go)
+	dog       dogState               // what the jot dog found its jot left (dog.go)
+	trodCold  string                 // why the trod bot's last sweep left it be for the price of waking it (trod.go); "" when it did not
+	team      []team.Teammate        // its teammates on the team server, last listed (team.go)
+	stopped   map[string]bool        // its helpers you stopped, whose tool calls are turned away until they end (sub.go)
+	hue       int                    // which of the agents' colours it takes, from 1 (hue.go); 0 until it has one
 	// Jots added to its own, to type to its agent once it can take them,
 	// and whether that is under way (follow.go).
 	followUps []followUp
 	sending   bool
+	// keptOut says its agent and Irie's helpers came out of the background
+	// once since this core found the session (keepup.go).
+	keptOut bool
+	// lockPkgs are what its agent lock names that a check asks OSV.dev
+	// about: its harness's package and its servers' (locks.go).
+	lockPkgs []ipc.LockPackage
 }
 
 func (x *session) wire() ipc.Session {
@@ -201,7 +258,10 @@ func (x *session) wire() ipc.Session {
 		Cwd: x.cwd, Repo: x.repo, Worktree: x.worktree, Branch: x.branch, Copied: x.copied,
 		Profile: x.profile, VendorID: x.vendorID, Pane: x.pane, Shown: x.shown, Tokens: x.tokens,
 		Model: x.model, Local: x.local, Context: x.usage.Context, Memory: shownMemory(x.memory), Team: wireTeam(x.team), Hue: x.hue,
-		Tutor: x.tutor,
+		Tutor: x.tutor, Anon: x.anon,
+	}
+	if m := x.track.model; m != "" {
+		s.Model = m
 	}
 	if s.Model == "" {
 		s.Model = x.usage.Model
@@ -215,9 +275,26 @@ func (x *session) wire() ipc.Session {
 		s.Class, s.Routed, s.Parent, s.Rated = o.class, o.routed, o.parent, o.rated
 	}
 	x.track.describe(&s, x.dead, x.exitCode)
+	// Its terminal goes on as the user's shell (host.Spec.Shell).
+	if x.shell && (s.State == ipc.StateExited || s.State == ipc.StateFailed) {
+		s.Shell = true
+		s.Detail += " · now a shell"
+	}
+	// Its own turn is over while its helpers or teammates still work: it
+	// waits on them, and its work is not over yet (DESIGN §5.3). Work in
+	// the background that its Stop named says so already (describe); else
+	// the row says on whom it waits.
+	if s.State == ipc.StateDone || s.State == ipc.StateIdle {
+		if subs, ok := x.subsAtWork(); ok {
+			s.Subs = &subs
+			if s.Detail == "" {
+				s.Detail = "Waiting on " + subs.Words()
+			}
+		}
+	}
 	// Once its turn is over, a jot's row says what it left that has not
 	// landed (DESIGN §4.8).
-	if l := wireLoose(x.dog.loose, x.track.nudged); l != nil && dogShows(s.State) {
+	if l := wireLoose(x.dog.loose, x.track.nudged, x.track.unproven); l != nil && dogShows(s.State) {
 		s.Loose = l
 		if s.State == ipc.StateExited {
 			s.Detail += " · not through: " + l.Words()
@@ -228,23 +305,50 @@ func (x *session) wire() ipc.Session {
 	return s
 }
 
+// subsAtWork counts its running helpers and its teammates at work, and
+// reports whether there are any. A teammate waiting for a message is not
+// at work, nor is one whose pane has died.
+func (x *session) subsAtWork() (ipc.Subs, bool) {
+	subs := ipc.Subs{Helpers: len(x.track.subs)}
+	for _, m := range x.team {
+		if m.Working && !m.Dead {
+			subs.Teammates++
+		}
+	}
+	return subs, subs.Helpers+subs.Teammates > 0
+}
+
+// waitsOnSubs reports whether its own turn is over, done or idle, while its
+// helpers or teammates still work: it waits on them (DESIGN §5.3), as its
+// row's subs says.
+func (x *session) waitsOnSubs() bool {
+	switch x.track.state(x.dead) {
+	case ipc.StateDone, ipc.StateIdle:
+		_, ok := x.subsAtWork()
+		return ok
+	}
+	return false
+}
+
 // countTokens catches each session's tally up with its transcripts. The
 // caller holds c.mu.
 func (c *Core) countTokens() {
+	now := time.Now()
 	for _, x := range c.sessions {
 		if t, ok := x.tally.update(x.track.transcripts); ok {
 			x.tokens = &t
 		}
+		c.noteRebuilds(x, now)
 	}
 }
 
 func newCore(o Options, r *tmux.Runner) *Core {
 	c := &Core{
-		paths: o.Paths, tmux: r, bin: o.Bin, version: o.Version, log: o.Log, http: httpClient(),
+		paths: o.Paths, tmux: r, bin: o.Bin, version: o.Version, log: o.Log, http: httpClient(), claude: o.ClaudeDir,
 		team:     &tmux.Runner{Bin: r.Bin, Socket: tmux.TeamSocket(r.Socket), Env: teamServerEnv(os.Environ())},
 		dock:     &tmux.Runner{Bin: r.Bin, Socket: tmux.DockSocket(r.Socket)},
 		sessions: map[string]*session{}, published: map[string]ipc.Session{}, subs: map[*subscriber]bool{},
-		history: map[string][]event.Event{}, outcomes: map[string]*outcome{}, hues: map[string]int{},
+		history: map[string][]event.Event{}, outcomes: map[string]*outcome{}, limits: map[string]time.Time{}, hues: map[string]int{},
 		fdog: newFreezeDog(), started: time.Now(),
 	}
 	c.useConfig(o.Config)
@@ -289,16 +393,34 @@ func Run(o Options) error {
 		return fmt.Errorf("journal: %w", err)
 	}
 	defer c.journal.Close()
+	// Lines a crash or a full disk cut short are skipped by every read, so
+	// what the core derives from the journal lacks their events: it says
+	// so, rather than carry on as if its record were whole.
+	if n, first := c.journal.Unreadable(); n > 0 {
+		c.log.Warn("journal: lines that cannot be read, whose events are missing", "lines", n, "first", first)
+	}
 	c.loadHistory()
 	c.loadRecent()
 	c.loadLocal()
 	c.loadOutcomes()
+	c.loadBenches()
 	c.loadOrder()
+	c.loadSpaces()
+	c.loadGroups()
 	c.loadHues()
 	c.loadClosed()
+	c.loadDrops()
+	c.loadMeter(time.Now())
+	c.loadLedger(time.Now())
+	c.loadLocks()
 	c.loadState()
 	c.loadTrodHand()
 	c.loadRaphael()
+	c.loadKeep()
+	c.loadRaguel()
+	c.loadLessons()
+	c.loadNotepad()
+	c.startZen()
 
 	// The freeze dog, Irie's one watchdog, runs first: the first tick
 	// waits for tmux, and a stopped server would hold it until the dog
@@ -314,21 +436,38 @@ func Run(o Options) error {
 	for _, x := range c.sessions {
 		x.demoted = true
 	}
+	// Until Gabriel first looks, the session on show is the tab on top: a
+	// promotion a core before this one left must not put it in the
+	// background for the seconds until he does (gabriel.go).
+	if x := c.sessions[c.selected]; x != nil && gabrielOn(c.cfg().Arch.Gabriel) {
+		c.gab.top = map[string]bool{x.id: true}
+	}
 	c.mu.Unlock()
 	c.releaseOutside()
 	c.loadTune()
 	c.tick()
+	// Once every pane is adopted, what the server lost with it is closed
+	// on its own, for history and reopen.
+	c.findLost(time.Now())
+	// The sidebar's chain begins with the organisation as Irie found it,
+	// should it have no version yet (chain.go).
+	c.startChain()
 	c.pruneSkills()
 	go c.sample()
 	go c.dogSweep()
 	go c.trodSweep()
 	c.lidAdopt()
 	go c.lidSweep()
+	go c.lidRefreshAgent()
+	go c.alertsStart()
 	if err := c.loadPeers(); err != nil {
 		c.log.Warn("peers", "err", err)
 	}
 	go c.checkMachine()
+	go c.ctxSweep()
 	go c.leftoverSweep()
+	go c.lockSweep()
+	go c.ledgerSweep()
 
 	os.Remove(o.Paths.Socket()) // stale: core.lock is ours
 	l, err := ipc.Listen(o.Paths.Socket())
@@ -338,6 +477,17 @@ func Run(o Options) error {
 	defer l.Close()
 	go ipc.Serve(l, c)
 	go c.watchOutside()
+	// The notepad kept in the Obsidian vault too (obsidian.go).
+	go c.watchVaultNotes()
+	// Terms in short's page, for the Mac app's Terms tab (terms.go).
+	go c.serveTerms(context.Background())
+	// The charters' texts and links, on their local chain (founding.go).
+	go c.recordFoundingAtStart()
+	// The chat plugin's mentions and DMs as they come (chat.go).
+	go c.chatListen(context.Background())
+	// Jammin's music files that played on through a restart go on to
+	// their next track (jammin.go).
+	go c.jamminResume()
 	// Raphael's look at the core's own loop (watchCore) counts from here.
 	c.beat()
 
@@ -349,9 +499,17 @@ func Run(o Options) error {
 		select {
 		case <-t.C:
 			c.tick()
+			// What the agents' hooks kept while no core listened.
+			c.takeMissed(time.Now())
 			c.beat()
 			if n%raphaelEvery == 0 {
 				go c.raphaelSweep()
+			}
+			if n%keepEvery == 0 {
+				go c.keepSweep()
+			}
+			if n%raguelEvery == 0 {
+				go c.raguelSweep()
 			}
 			if n%sampleEvery == 0 {
 				go c.sample()
@@ -364,6 +522,9 @@ func Run(o Options) error {
 			if n%trodEvery == 0 {
 				go c.trodSweep()
 			}
+			if n%benchEvery == 0 {
+				go c.benchSweep()
+			}
 			if n%lidEvery == 0 {
 				go c.lidSweep()
 			}
@@ -373,13 +534,27 @@ func Run(o Options) error {
 			if n%leftoverEvery == 0 {
 				go c.leftoverSweep()
 			}
+			if n%lockEvery == 0 {
+				go c.lockSweep()
+			}
+			if n%zenEvery == 0 {
+				go c.zenSweep()
+			}
 		case s := <-stop:
 			c.log.Info("core stopping", "signal", s.String())
+			// A hook from here on finds no core, so its shim keeps its event
+			// for the next one (missed.go), rather than this one taking it
+			// and stopping before it is recorded.
+			l.Close()
 			// Nothing stays slowed after the core is gone: its agents run on.
 			c.letGo()
 			// Nor does the Mac stay awake with its lid closed for a core that
 			// is gone; the next one keeps it awake again if there is work.
 			c.lidLetGo()
+			c.mailClose()
+			// What the sidebar's chain still has to write, as an install
+			// restarts the core (chain.go).
+			c.stopChain(chainStop)
 			return nil
 		}
 	}
@@ -390,6 +565,12 @@ func (c *Core) want() tmux.Want {
 	w := tmux.Want{Bin: c.bin, SidebarWidth: c.cfg().UI.SidebarWidth, Version: c.version, Zoom: c.appViews > 0}
 	if x := c.sessions[c.split]; x != nil && c.appViews > 0 {
 		w.Split = x.pane
+	}
+	if c.appViews > 0 {
+		// Each agent window at the size the app shows its session at
+		// (sizes.go).
+		w.Size, w.Sizes = c.sizes.all, c.sizes.by
+		w.Hold = time.Since(c.sizes.swapped) < sizeHold
 	}
 	return w
 }
@@ -409,15 +590,22 @@ func (c *Core) tick() {
 	c.observe(time.Now())
 	c.sendFollowUps(time.Now())
 	c.keepFrozen()
+	c.thawNext(time.Now())
+	c.refreezeLost()
+	c.endBoosts(time.Now())
 	c.background()
 	c.countTokens()
 	c.followTitles()
 	c.followConversations()
 	c.keepRemote()
+	c.keepBrowser()
+	c.keepTunnels()
+	c.keepOwnHelpers(time.Now())
 	c.keepVPN()
 	frames := c.changes()
 	c.mu.Unlock()
 	c.publish(frames)
+	c.closedGoesCold(time.Now())
 }
 
 // refresh takes a snapshot, repairs the layout until it is sound and
@@ -473,6 +661,11 @@ func (c *Core) sync(s tmux.Snapshot) {
 			}
 		}
 		x.pane, x.dead, x.exitCode, x.command, x.bracket = p.ID, p.Dead, p.DeadStatus, p.Command, p.BracketPaste
+		// Its agent has ended, and the user's shell runs in its place.
+		x.shell = false
+		if ex := c.shellExit(x, p); ex != nil {
+			x.dead, x.exitCode, x.shell = true, ex.Code, true
+		}
 		// Shown: its pane is in the slot, or its conversation is, which
 		// the placeholder draws.
 		x.shown = slot != nil && (slot.ID == p.ID || slot.Role == tmux.RolePlaceholder && !c.rawView() && c.selected == x.id) ||
@@ -490,20 +683,40 @@ func (c *Core) sync(s tmux.Snapshot) {
 	}
 }
 
+// shellExit is the exit of x's agent while its pane lives on with the
+// user's shell in the agent's place (host.Spec.Shell), and nil while the
+// agent runs or once the pane has died: the exit.json that the host running
+// the pane now wrote. It is read until it is there, and kept while that
+// host runs. The caller holds c.mu.
+func (c *Core) shellExit(x *session, p tmux.Pane) *host.Exit {
+	if p.Dead || p.PID <= 1 {
+		x.lastExit = nil
+		return nil
+	}
+	if x.lastExit == nil || x.lastExit.Host != p.PID {
+		x.lastExit = nil
+		if ex, err := host.ReadExit(c.paths.ExitFile(x.id)); err == nil && ex.Host == p.PID {
+			x.lastExit = &ex
+		}
+	}
+	return x.lastExit
+}
+
 // adopt rebuilds a registry entry from an agent pane, as a restarted core
 // does for every session, and replays the session's journal into its state.
 func (c *Core) adopt(p tmux.Pane) *session {
 	created, _ := time.Parse(time.RFC3339Nano, p.Created)
-	x := &session{id: p.IrieSession, name: p.Name, named: p.Named == "1", agent: p.Agent, created: created, vendorID: p.VendorID, out: c.outcome(p.IrieSession)}
+	x := &session{id: p.IrieSession, name: p.Name, named: p.Named == "1", agent: p.Agent, created: created, vendorID: p.VendorID, out: c.outcome(p.IrieSession), tally: tokenTally{since: created}}
 	if x.name == "" {
 		x.name = x.id
 	}
 	if spec, err := host.ReadSpec(c.paths.SpecFile(x.id)); err == nil {
 		x.cwd, x.profile, x.harness, x.warnings = spec.Cwd, spec.Profile, spec.Harness, spec.Warnings
 		x.repo, x.worktree, x.branch, x.copied, x.paste = spec.Repo, spec.Worktree, spec.Branch, spec.Copied, spec.Paste
-		x.model, x.local, x.tutor = spec.Model, spec.Local, spec.Tutor
+		x.model, x.local, x.tutor, x.anon = spec.Model, spec.Local, spec.Tutor, spec.Anon
 	}
 	c.loadStatus(x)
+	x.lockPkgs = c.readLockPackages(x.id)
 	if x.harness == "" {
 		x.harness = c.cfg().Profiles[x.profile].Harness
 	}
@@ -601,8 +814,18 @@ func (c *Core) trodFrom(now time.Time) time.Time {
 // and colour. The caller holds c.mu.
 func (c *Core) row(x *session, from time.Time) ipc.Session {
 	s := x.wire()
+	s.Space = c.spaceOf(x)
+	s.Group = c.groupOf(x)
 	if !from.IsZero() {
 		s.Trod = trodRow(&x.track, from)
+	}
+	now := time.Now()
+	s.Rebuilds = c.rebuildsRow(x.id, now)
+	s.Cold = c.coldRow(x, s.State, now)
+	s.Lock = c.lockRow(x.lockPkgs)
+	// A frozen row whose thaw waits its turn says so (freeze.go).
+	if w := c.thawWait(x); w != "" {
+		s.Detail = joinDetail(w, s.Detail)
 	}
 	return s
 }
@@ -673,6 +896,84 @@ func (c *Core) CallFrom(peer int, op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		return c.raphaelOp(peer, a)
+	case ipc.OpCouncil:
+		var a ipc.CouncilArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.councilOp(peer, a)
+	case ipc.OpLessons:
+		var a ipc.LessonsArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.lessonsOp(peer, a)
+	case ipc.OpVariorum:
+		var a ipc.VariorumArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.variorumOp(peer, a)
+	case ipc.OpMail:
+		var a ipc.MailArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.mailOp(peer, a)
+	case ipc.OpYoink:
+		var a ipc.YoinkArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.yoinkOp(peer, a)
+	case ipc.OpChat:
+		var a ipc.ChatArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.chatOp(peer, a)
+	case ipc.OpFounding:
+		var a ipc.FoundingArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.foundingOp(peer, a)
+	case ipc.OpJammin:
+		var a ipc.JamminArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.jamminOp(peer, a)
+	case ipc.OpConfig:
+		var a ipc.ConfigArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.settingsFrom(peer, a)
+	case ipc.OpWorktrees:
+		var a ipc.WorktreesArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.worktreesOp(peer, a)
+	case ipc.OpKeys:
+		// Keys answer a session's prompts, a permission prompt among them,
+		// and only the person answers those (DESIGN §4.11): never a caller
+		// in an agent's process tree, the agent or what it left running.
+		if c.fromAgent(peer) {
+			return nil, ipc.Errorf(ipc.CodeBadArgs, "An agent can't press keys in a session: keys answer its prompts, and those are yours to answer.")
+		}
+	case ipc.OpPlugins:
+		// A plugin of yours can run a program of yours and give every
+		// agent its tools, so turning one on is the person's alone (DESIGN
+		// §4.17): an agent that wrote a manifest can't also switch it on.
+		var a ipc.PluginsArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		if a.On != nil && *a.On && c.fromAgent(peer) {
+			return nil, ipc.Errorf(ipc.CodeBadArgs, "An agent can't turn a plugin on: a plugin can run programs of yours and give every agent its tools, so that is yours to do, in %s's Settings › Plugins or from a terminal of your own. Turning one off works.", brand.Name)
+		}
 	}
 	return c.Call(op, raw)
 }
@@ -697,18 +998,30 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 		if err := decode(raw, &a); err != nil {
 			return nil, err
 		}
-		return ipc.HelloResult{Version: c.version, API: ipc.API, Features: []string{
+		return ipc.HelloResult{Version: c.version, API: ipc.API, Features: builtFeatures([]string{
 			ipc.OpHello, ipc.OpList, ipc.OpSubscribe, ipc.OpSpawn, ipc.OpShow, ipc.OpHook, ipc.OpComplete,
-			ipc.OpAttachInfo, ipc.OpMove, ipc.OpConversation, ipc.OpSend, ipc.OpRename, ipc.OpFlip,
-			ipc.OpPreflight, ipc.OpLocal, ipc.OpStatus, ipc.OpRate, ipc.OpRoute, ipc.OpResult, ipc.OpTool,
-			ipc.OpClose, ipc.OpReopen, ipc.OpUndo, ipc.OpRedo, ipc.FeatureSpawnModel, ipc.OpTheme,
-			ipc.OpFreeze, ipc.OpThaw, ipc.OpPriority, ipc.OpReorder, ipc.OpDog, ipc.OpConfig,
-			ipc.OpPark, ipc.OpUnpark, ipc.OpInput, ipc.OpTrod, ipc.OpGabriel, ipc.OpArch, ipc.OpRaphael, ipc.FeatureWatch, ipc.OpScreen, ipc.OpKeys, ipc.OpPair, ipc.OpReady,
-			ipc.OpVPN, ipc.OpPeers, ipc.OpDock,
-			ipc.OpLearn, ipc.FeatureTutor, ipc.OpPerf, ipc.OpContext, ipc.OpFork,
-		}}, nil
+			ipc.OpAttachInfo, ipc.OpMove, ipc.OpConversation, ipc.OpSend, ipc.OpContinue, ipc.OpRename, ipc.OpFlip,
+			ipc.OpPreflight, ipc.OpLocal, ipc.OpStatus, ipc.OpRate, ipc.OpRoute, ipc.OpLabel, ipc.OpFind, ipc.OpResult, ipc.OpTool,
+			ipc.OpClose, ipc.OpUnlanded, ipc.OpReopen, ipc.OpUndo, ipc.OpRedo, ipc.FeatureUndoConfirm, ipc.FeatureSpawnModel, ipc.FeatureSpawnTop, ipc.OpTheme,
+			ipc.OpFreeze, ipc.OpThaw, ipc.OpRest, ipc.OpWake, ipc.OpPriority, ipc.OpReorder, ipc.OpDog, ipc.OpConfig,
+			ipc.OpPark, ipc.OpUnpark, ipc.OpPin, ipc.OpUnpin, ipc.OpStopSub, ipc.OpSpaces, ipc.OpSpace, ipc.OpGroup, ipc.OpInput, ipc.OpTrod, ipc.OpGabriel, ipc.OpArch, ipc.OpRaphael, ipc.FeatureWatch, ipc.OpScreen, ipc.FeatureScreenLive, ipc.OpKeys, ipc.OpPair, ipc.OpReady,
+			ipc.OpVPN, ipc.OpAnon, ipc.OpPeers, ipc.OpDock, ipc.OpPane, ipc.OpPlugins, ipc.OpHelpers, ipc.OpMarkets, ipc.OpMail, ipc.OpYoink, ipc.OpChat, ipc.OpFounding, ipc.OpJammin, ipc.OpVariorum, ipc.OpCard, ipc.OpSizes, ipc.OpLink,
+			ipc.OpLearn, ipc.FeatureTutor, ipc.OpPerf, ipc.OpContext, ipc.OpFork, ipc.FeatureBoostAlways, ipc.OpBench, ipc.OpRebuilds, ipc.OpCosts, ipc.OpNotepad,
+			ipc.OpLock, ipc.OpMaterialize, ipc.FeatureExplain, ipc.OpZen,
+			ipc.OpWorktrees,
+			ipc.OpObsidian,
+			ipc.OpChain,
+			ipc.OpCouncil,
+			ipc.OpLessons,
+		})}, nil
 	case ipc.OpPerf:
 		return c.perfResult(), nil
+	case ipc.OpBench:
+		var a ipc.BenchArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.benchOp(a)
 	case ipc.OpList:
 		// Whoever lists is looking, so the sessions outside Irie are
 		// refreshed when they are old; a problem is in the result.
@@ -722,18 +1035,93 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		return nil, c.theme(a)
+	case ipc.OpSpaces:
+		var a ipc.SpacesArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.spacesOp(a)
+	case ipc.OpNotepad:
+		var a ipc.NotepadArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.notepadOp(a)
+	case ipc.OpZen:
+		var a ipc.ZenArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.zenOp(a)
+	case ipc.OpMaterialize:
+		var a ipc.MaterializeArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.materializeOp(a)
+	case ipc.OpSpace:
+		var a ipc.SpaceArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.spaceOp(a)
+	case ipc.OpGroup:
+		var a ipc.GroupArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.groupOp(a)
+	case ipc.OpStopSub:
+		var a ipc.StopSubArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return nil, c.stopSub(a)
 	case ipc.OpClose:
 		var a ipc.CloseArgs
 		if err := decode(raw, &a); err != nil {
 			return nil, err
 		}
-		if err := c.close(a); err != nil {
+		if len(a.Sessions) == 0 && !a.Finished {
+			if a.Session == "" {
+				return nil, ipc.Errorf(ipc.CodeBadArgs, "close needs a session, sessions or finished")
+			}
+			notLive, err := c.close(a)
+			if err != nil {
+				return nil, err
+			}
+			c.recordAction(actClose, a.Session, nil)
+			return ipc.CloseResult{Sessions: []string{a.Session}, NotLive: notLive}, nil
+		}
+		// Several close as one step of the history, which one undo takes
+		// back (undo.go), even when one of them failed to close.
+		ids, notLive, err := c.closeMany(a)
+		c.recordSteps(actClose, ids, nil)
+		return ipc.CloseResult{Sessions: ids, NotLive: notLive}, err
+	case ipc.OpUnlanded:
+		var a ipc.CloseArgs
+		if err := decode(raw, &a); err != nil {
 			return nil, err
 		}
-		c.recordAction(actClose, a.Session, nil)
-		return nil, nil
+		return c.unlanded(a), nil
 	case ipc.OpDog:
 		return c.dogList()
+	case ipc.OpRebuilds:
+		return c.rebuildsOp(), nil
+	case ipc.OpCosts:
+		return c.costsOp(), nil
+	case ipc.OpChain:
+		var a ipc.ChainArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.chainOp(a)
+	case ipc.OpLock:
+		var a ipc.LockArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.lockOp(a)
 	case ipc.OpReady:
 		return c.ready(), nil
 	case ipc.OpTrod:
@@ -842,6 +1230,95 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		return c.vpnOp(0, a)
+	case ipc.OpAnon:
+		var a ipc.AnonArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.anonOp(a)
+	case ipc.OpPlugins:
+		var a ipc.PluginsArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.pluginsOp(a)
+	case ipc.OpHelpers:
+		var a ipc.HelpersArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.helpersOp(a)
+	case ipc.OpVariorum:
+		var a ipc.VariorumArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.variorumOp(0, a)
+	case ipc.OpMarkets:
+		var a ipc.MarketsArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.marketsOp(a)
+	case ipc.OpObsidian:
+		var a ipc.ObsidianArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.obsidianOp(a)
+	case ipc.OpCard:
+		var a ipc.CardArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return nil, c.cardOp(a)
+	case ipc.OpSizes:
+		var a ipc.SizesArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return nil, c.sizesOp(a)
+	case ipc.OpLink:
+		var a ipc.LinkArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.linkOp(a)
+	case ipc.OpMail:
+		// A call with no process to it, such as one from within the core.
+		var a ipc.MailArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.mailOp(0, a)
+	case ipc.OpYoink:
+		// A call with no process to it, such as one from within the core.
+		var a ipc.YoinkArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.yoinkOp(0, a)
+	case ipc.OpChat:
+		// A call with no process to it, such as one from within the core.
+		var a ipc.ChatArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.chatOp(0, a)
+	case ipc.OpFounding:
+		// A call with no process to it, such as one from within the core.
+		var a ipc.FoundingArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.foundingOp(0, a)
+	case ipc.OpJammin:
+		// A call with no process to it, such as one from within the core.
+		var a ipc.JamminArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.jamminOp(0, a)
 	case ipc.OpComplete:
 		var a ipc.CompleteArgs
 		if err := decode(raw, &a); err != nil {
@@ -861,6 +1338,16 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 		}
 		c.markWord(a.Session)
 		return nil, nil
+	case ipc.OpContinue:
+		var a ipc.ContinueArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		if err := c.continueAgent(a); err != nil {
+			return nil, err
+		}
+		c.markWord(a.Session)
+		return nil, nil
 	case ipc.OpArch:
 		return c.archList(), nil
 	case ipc.OpRaphael:
@@ -871,9 +1358,31 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		if a.Fix != "" || a.Mine != "" {
-			return nil, ipc.Errorf(ipc.CodeBadArgs, "Raffi takes a fix or a mark only from you, over Irie's socket.")
+			return nil, ipc.Errorf(ipc.CodeBadArgs, brand.Raffi+" takes a fix or a mark only from you, over "+brand.Name+"'s socket.")
 		}
 		return c.raphaelOp(0, a)
+	case ipc.OpCouncil:
+		// Not from a socket either: it reports and tallies, and takes no
+		// plan and no one's word.
+		var a ipc.CouncilArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		if a.Do != ipc.CouncilReport && a.Do != ipc.CouncilTally {
+			return nil, ipc.Errorf(ipc.CodeBadArgs, brand.Ragu+" takes a council, a plan or an answer only over "+brand.Name+"'s socket.")
+		}
+		return c.councilOp(0, a)
+	case ipc.OpLessons:
+		// Not from a socket, the lessons are only shown: what failed and
+		// the user's word are read and taken over the socket alone.
+		var a ipc.LessonsArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		if a.Do != ipc.LessonsReport {
+			return nil, ipc.Errorf(ipc.CodeBadArgs, brand.Raffi+" reads what failed and takes your word on lessons only over "+brand.Name+"'s socket.")
+		}
+		return c.lessonsOp(0, a)
 	case ipc.OpGabriel:
 		var a ipc.GabrielArgs
 		if err := decode(raw, &a); err != nil {
@@ -886,6 +1395,12 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		return c.dockOp(a)
+	case ipc.OpPane:
+		var a ipc.PaneArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.paneOp(a)
 	case ipc.OpScreen:
 		var a ipc.ScreenArgs
 		if err := decode(raw, &a); err != nil {
@@ -942,6 +1457,18 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		return c.routeDry(a)
+	case ipc.OpLabel:
+		var a ipc.LabelArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.label(a)
+	case ipc.OpFind:
+		var a ipc.FindArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.find(a)
 	case ipc.OpResult:
 		var a ipc.ResultArgs
 		if err := decode(raw, &a); err != nil {
@@ -1009,6 +1536,11 @@ func (c *Core) show(a ipc.ShowArgs) error {
 	// While Gabriel holds back, the session now on show comes out of the
 	// background before this returns (gabriel.go).
 	c.refocus()
+	// A resting session you open starts its agent again (rest.go); one
+	// that rests frozen waits for its thaw.
+	if rests, frozen := c.resting(a.Session); err == nil && rests && !frozen {
+		c.wakeLater(a.Session, "shown")
+	}
 	frames := c.changes()
 	c.mu.Unlock()
 	c.publish(frames)
@@ -1031,6 +1563,7 @@ func (c *Core) swapIn(id string, focus bool) error {
 		return err
 	}
 	if len(cmds) > 0 {
+		c.noteSwap()
 		if _, err := c.tmux.RunList(cmds); err != nil {
 			return err
 		}

@@ -4,13 +4,17 @@ package core
 // pane out of the slot and marks it closing, so its row goes at once, then
 // ends the agent gently: SIGCONT to all it runs, in case it is frozen, then
 // SIGTERM through its host, and SIGKILL after closeWait. A conversation its
-// agent handed to Claude Code's background ends too. The worktree and the
-// session's files stay. A session you close is done: nothing brings it back
-// but you, and the jot dog lets it be. Reopen, close's undo, brings the
-// session back in the same row: it carries the conversation on, or starts
-// the task again when the agent never got that far. Which sessions are
-// closed, and which closed on their own, is derived from the journal's
-// ui.closed and ui.reopened events, so it survives a restart.
+// agent handed to Claude Code's background ends too. The session's files
+// stay, and so does its worktree, unless its work has landed: then the
+// checkout goes once the agent has ended, and its branch stays (drop.go). A
+// session you close is done: nothing brings it back but you, and the jot
+// dog lets it be. Reopen, close's undo, brings the session back in the same
+// row, its worktree added back if it went: it carries the conversation on,
+// or starts the task again when the agent never got that far. Which
+// sessions are closed, and which closed on their own, is derived from the
+// journal's ui.closed and ui.reopened events, so it survives a restart. A
+// session lost with Irie's tmux server is recorded as closed on its own
+// when the core next starts (lost.go).
 
 import (
 	"errors"
@@ -31,6 +35,8 @@ import (
 	"github.com/irie-people/irie/internal/host"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/journal"
+	"github.com/irie-people/irie/internal/proc"
+	"github.com/irie-people/irie/internal/rebuild"
 	"github.com/irie-people/irie/internal/tmux"
 )
 
@@ -44,7 +50,20 @@ const maxClosed = 100
 // closes is what the core knows of closed sessions. c.mu guards it.
 type closes struct {
 	list   []closedRecord     // newest first
+	done   map[string]bool    // every session closed now, past maxClosed too, by id
 	ending map[string]*ending // closing panes whose agents are still ending, by pane id
+	// past are every session closed now, past maxClosed too, by id: its
+	// name, when it closed and whether it was lost, which find shows
+	// (find.go).
+	past map[string]pastClose
+	// dropped are the worktrees Irie dropped that no reopen has added back,
+	// and dropping those whose files go now, which a reopen waits for, by
+	// path (drop.go).
+	dropped  map[string]droppedTree
+	dropping map[string]chan struct{}
+	// cold is when the next closed session's prompt cache runs out, after
+	// which the closed list says what reopening it costs (rebuilds.go).
+	cold time.Time
 }
 
 // closedRecord is a closed session, from its ui.closed event: what reopen
@@ -62,6 +81,35 @@ type closedRecord struct {
 	// from irie says. Else you closed it, or an agent did at your word, and
 	// it is done.
 	Auto bool
+	// Lost: its agent ended with Irie's tmux server, as when the Mac
+	// restarts, and the core found it gone as it started (lost.go). Reopen
+	// brings it back pinned, parked or frozen, as it was.
+	Lost                   bool
+	Pinned, Parked, Frozen bool
+	// Working: a lost session that was at work when it was lost, or
+	// boosted. A restore starts its agent again, and brings back the rest
+	// resting (§4.5, rest.go).
+	Working bool
+	// Space and Group are the space and the group it was closed in, which
+	// reopen brings it back to (comeHome).
+	Space, Group string
+	// Wake is what its next turn costs in its prompt cache, once reopened:
+	// its context when it closed, and when its cache runs out (DESIGN
+	// §6.3). Zero when Irie did not know.
+	Wake rebuild.Wake
+	// NotLive is how many commits of its work had not landed when you
+	// closed it, which irie ctl dog lists for notLiveFor (notlive.go).
+	NotLive int
+}
+
+// pastClose is what find shows of a closed session, and what the dog
+// needs of one closed with work not live (notlive.go).
+type pastClose struct {
+	name    string
+	closed  time.Time
+	lost    bool
+	created time.Time
+	notLive int
 }
 
 // ending is a closing pane's agent on its way out.
@@ -91,14 +139,64 @@ func closedFrom(e event.Event) closedRecord {
 	r := closedRecord{ID: e.Session, Name: e.Str("name"), Closed: e.Time(), VendorID: e.Str("vendor_id"), Auto: e.Source == event.SourceIrie}
 	r.Created, _ = time.Parse(time.RFC3339Nano, e.Str("created"))
 	r.Resume, _ = e.Data["resume"].(bool)
+	r.Lost, r.Pinned, r.Parked, r.Frozen = e.Data["lost"] == true, e.Data["pinned"] == true, e.Data["parked"] == true, e.Data["frozen"] == true
+	r.Working = e.Data["working"] == true
+	r.Space, r.Group = e.Str("space"), e.Str("group")
+	r.NotLive, _ = e.Int("not_live")
 	named, ok := e.Data["named"].(bool)
 	r.Named, r.Old = named, !ok
+	r.Wake = wakeFrom(e)
 	return r
+}
+
+// wakeData adds w, a closing session's context, to its ui.closed's data.
+func wakeData(data map[string]any, w rebuild.Wake) {
+	if w.Last.IsZero() || w.Tokens == 0 {
+		return
+	}
+	data["context"], data["cache_last"], data["cache_ttl"], data["model"] = w.Tokens, w.Last.UTC().Format(time.RFC3339Nano), ttlWord(w.TTL), w.Model
+	if w.Priced {
+		data["context_usd"] = roundCents(w.USD)
+	}
+}
+
+// wakeFrom is the context a ui.closed says its session had.
+func wakeFrom(e event.Event) rebuild.Wake {
+	var w rebuild.Wake
+	last, err := time.Parse(time.RFC3339Nano, e.Str("cache_last"))
+	if err != nil {
+		return w
+	}
+	w.Last, w.TTL, w.Model = last, rebuild.DefaultTTL, e.Str("model")
+	if e.Str("cache_ttl") == "1h" {
+		w.TTL = time.Hour
+	}
+	w.Cold = last.Add(w.TTL)
+	if n, ok := e.Data["context"].(float64); ok {
+		w.Tokens = int64(n)
+	} else if n, ok := e.Int("context"); ok {
+		w.Tokens = int64(n)
+	}
+	switch v := e.Data["context_usd"].(type) {
+	case float64:
+		w.USD, w.Priced = v, true
+	case int:
+		w.USD, w.Priced = float64(v), true
+	}
+	return w
 }
 
 // addClosed puts r first among the closed sessions. The caller holds c.mu.
 func (c *Core) addClosed(r closedRecord) {
 	c.dropClosed(r.ID)
+	if c.closes.done == nil {
+		c.closes.done = map[string]bool{}
+	}
+	c.closes.done[r.ID] = true
+	if c.closes.past == nil {
+		c.closes.past = map[string]pastClose{}
+	}
+	c.closes.past[r.ID] = pastClose{name: r.Name, closed: r.Closed, lost: r.Lost, created: r.Created, notLive: r.NotLive}
 	c.closes.list = slices.Insert(c.closes.list, 0, r)
 	if len(c.closes.list) > maxClosed {
 		c.closes.list = c.closes.list[:maxClosed]
@@ -107,6 +205,8 @@ func (c *Core) addClosed(r closedRecord) {
 
 // dropClosed forgets that a session is closed. The caller holds c.mu.
 func (c *Core) dropClosed(id string) {
+	delete(c.closes.done, id)
+	delete(c.closes.past, id)
 	c.closes.list = slices.DeleteFunc(c.closes.list, func(r closedRecord) bool { return r.ID == id })
 }
 
@@ -114,12 +214,37 @@ func (c *Core) dropClosed(id string) {
 // first. A session that runs again is not closed. The caller holds c.mu.
 func (c *Core) closedList() []ipc.ClosedSession {
 	out := []ipc.ClosedSession{}
+	now := time.Now()
+	c.closes.cold = time.Time{}
 	for _, r := range c.closes.list {
 		if c.sessions[r.ID] == nil {
-			out = append(out, ipc.ClosedSession{ID: r.ID, Name: r.Name, Closed: r.Closed, Auto: r.Auto})
+			cs := ipc.ClosedSession{ID: r.ID, Name: r.Name, Closed: r.Closed, Auto: r.Auto, Lost: r.Lost, Working: r.Working}
+			if w := r.Wake; c.cfg().Usage.Rebuilds && w.Priced && w.Tokens >= rebuild.MinTokens {
+				if w.IsCold(now) {
+					cs.Cold = coldOf(w)
+				} else if c.closes.cold.IsZero() || w.Cold.Before(c.closes.cold) {
+					c.closes.cold = w.Cold
+				}
+			}
+			out = append(out, cs)
 		}
 	}
 	return out
+}
+
+// closedGoesCold tells the clients that see the closed sessions once one
+// of their prompt caches runs out, so that the closed list says what
+// reopening it costs.
+func (c *Core) closedGoesCold(now time.Time) {
+	c.mu.Lock()
+	due := !c.closes.cold.IsZero() && !now.Before(c.closes.cold)
+	if due {
+		c.closes.cold = time.Time{}
+	}
+	c.mu.Unlock()
+	if due {
+		c.publishClosed()
+	}
 }
 
 // publishClosed tells every subscriber that sees the whole list that the
@@ -135,24 +260,135 @@ func (c *Core) publishClosed() {
 
 // close closes a session at your word (DESIGN §4.5), which makes it done:
 // its row goes at once, its pane leaves the slot before anything ends it,
-// and its agent ends in the background.
-func (c *Core) close(a ipc.CloseArgs) error {
+// and its agent ends in the background. What of its work had not landed
+// it says, and keeps in its ui.closed (notlive.go); it never waits for you
+// on it.
+func (c *Core) close(a ipc.CloseArgs) ([]ipc.NotLive, error) {
 	c.mu.Lock()
-	err := c.closeLocked(a.Session, false)
+	looks := c.cardLooks([]string{a.Session})
+	c.mu.Unlock()
+	notLive := c.notLive(looks, notLiveGit)
+	c.mu.Lock()
+	err := c.closeWith(a.Session, false, notLive)
 	frames := c.changes()
 	c.mu.Unlock()
 	c.publish(frames)
 	if err != nil {
 		c.log.Warn("close", "session", a.Session, "err", err)
-		return err
+		return nil, err
 	}
 	c.publishClosed()
-	return nil
+	return inOrder([]string{a.Session}, notLive), nil
+}
+
+// closeMany closes several sessions at your word, as close closes one: the
+// sessions a names, and with a.Finished every session whose work is
+// through (doneWith). It returns those it closed, in the list's order, and
+// what of their work had not landed; it passes over one closed or gone
+// meanwhile, and the first other error stops it, with what closed so far.
+func (c *Core) closeMany(a ipc.CloseArgs) ([]string, []ipc.NotLive, error) {
+	c.mu.Lock()
+	looks := c.cardLooks(c.closeTargets(a))
+	c.mu.Unlock()
+	notLive := c.notLive(looks, notLiveGit)
+	c.mu.Lock()
+	var closed []string
+	var err error
+	for _, id := range c.closeTargets(a) {
+		if c.sessions[id] == nil {
+			continue
+		}
+		if err = c.closeWith(id, false, notLive); err != nil {
+			c.log.Warn("close", "session", id, "err", err)
+			break
+		}
+		closed = append(closed, id)
+	}
+	frames := c.changes()
+	c.mu.Unlock()
+	c.publish(frames)
+	if len(closed) > 0 {
+		c.publishClosed()
+	}
+	return closed, inOrder(closed, notLive), err
+}
+
+// closeTargets are the sessions a close of a closes, in the list's order:
+// those a names, and with a.Finished every session whose work is through
+// (doneWith), of one space when a.Space names it. The caller holds c.mu.
+func (c *Core) closeTargets(a ipc.CloseArgs) []string {
+	want := map[string]bool{}
+	for _, id := range append([]string{a.Session}, a.Sessions...) {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	var ids []string
+	for _, id := range c.fullOrder() {
+		x := c.sessions[id]
+		// Finished takes one space's, when a.Space names it (spaces.go).
+		inSpace := a.Space == nil || c.spaceOf(x) == c.spaceKey(*a.Space)
+		if x != nil && (want[id] || a.Finished && inSpace && c.doneWith(x)) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// doneWith reports whether Close All Finished closes x: its turn is over,
+// done, idle or exited, and nothing of its work goes on (finished), no
+// helper or teammate at work, nor a program of yours in the shell its
+// terminal went on as; and it is neither pinned nor parked, which you keep
+// on purpose. Another machine's sessions are never in c.sessions. The
+// caller holds c.mu.
+func (c *Core) doneWith(x *session) bool {
+	if x.track.pinned || x.track.parked || x.track.frozen != nil || !finished(x) {
+		return false
+	}
+	if c.shellBusy(x) {
+		return false
+	}
+	if _, waits := x.subsAtWork(); waits {
+		return false
+	}
+	switch x.wire().State {
+	case ipc.StateDone, ipc.StateIdle, ipc.StateExited, ipc.StateResting:
+		return true
+	}
+	return false
+}
+
+// shellBusy says whether a program of yours runs in the shell x's terminal
+// went on as once its agent ended (host.Spec.Shell): the terminal's
+// foreground, by tmux's word now rather than the last tick's, is not the
+// shell that host.json names. The caller holds c.mu.
+func (c *Core) shellBusy(x *session) bool {
+	if !x.shell {
+		return false
+	}
+	i, err := host.ReadInfo(c.paths.HostFile(x.id))
+	if err != nil || i.Shell <= 1 {
+		return false
+	}
+	sh, err := proc.One(i.Shell)
+	if err != nil {
+		return false
+	}
+	out, err := c.tmux.Run("display-message", "-p", "-t", x.pane, "#{pane_current_command}")
+	fg := strings.TrimSpace(out)
+	return err == nil && fg != "" && fg != sh.Name
 }
 
 // closeLocked closes session id: at your word, or on its own (auto) when
 // spawn.close_when_done closes it. The caller holds c.mu.
 func (c *Core) closeLocked(id string, auto bool) error {
+	return c.closeWith(id, auto, nil)
+}
+
+// closeWith closes session id as closeLocked does, keeping in its
+// ui.closed how many commits of its work had not landed, by notLive's
+// look (notlive.go). The caller holds c.mu.
+func (c *Core) closeWith(id string, auto bool, notLive map[string]ipc.NotLive) error {
 	if err := c.refresh(); err != nil {
 		return err
 	}
@@ -176,16 +412,36 @@ func (c *Core) closeLocked(id string, auto bool) error {
 	}
 	r := c.reopenable(x)
 	r.Closed, r.Auto = time.Now().UTC().Truncate(time.Millisecond), auto
+	r.Space, r.Group = c.spaceOf(x), c.groupOf(x)
 	// Who closed it is the event's source: you, or Irie on its own.
 	source := event.SourceUser
 	if auto {
 		source = event.SourceIrie
 	}
-	c.record(x, event.Event{TS: event.Stamp(r.Closed), Source: source, Kind: event.UIClosed, Data: map[string]any{
+	data := map[string]any{
 		"name": x.name, "named": r.Named, "created": x.created.Format(time.RFC3339Nano), "vendor_id": r.VendorID, "resume": r.Resume,
-	}})
+	}
+	for k, v := range map[string]string{"space": r.Space, "group": r.Group} {
+		if v != "" {
+			data[k] = v
+		}
+	}
+	// What reopening it will cost, once its cache has run out.
+	if w, ok := x.tally.wake(x.conversation()); ok && !x.local {
+		r.Wake = w
+		wakeData(data, w)
+	}
+	// Its work that had not landed, which the dog lists for a while.
+	if n, ok := notLive[id]; ok && n.Ahead > 0 {
+		r.NotLive = n.Ahead
+		data["not_live"] = n.Ahead
+	}
+	c.record(x, event.Event{TS: event.Stamp(r.Closed), Source: source, Kind: event.UIClosed, Data: data})
 	c.addClosed(r)
 	delete(c.sessions, id)
+	// Its ledger stays for the router and the costs report: once out of
+	// the registry, its tally is the writer's alone.
+	go c.keepSpent(x.id, &x.tally, slices.Clone(x.track.transcripts), x.local)
 	// A frozen agent's held tool calls go through, so it ends gently.
 	os.Remove(c.paths.FreezeFile(id))
 	c.end(*p)
@@ -196,7 +452,7 @@ func (c *Core) closeLocked(id string, auto bool) error {
 	}
 	// Its Dock controls' copies end with it (dock.go).
 	go c.dockEnd(x.id)
-	c.log.Info("closed", "session", x.id, "name", x.name, "resume", r.Resume, "auto", auto)
+	c.log.Info("closed", "session", x.id, "name", x.name, "resume", r.Resume, "auto", auto, "not_live", r.NotLive)
 	return c.refresh()
 }
 
@@ -237,8 +493,8 @@ func (c *Core) reopenable(x *session) closedRecord {
 }
 
 // closeWhenDone closes x once close_delay passes with nothing more from it:
-// no event, no message typed to it, nothing it needs from you, no
-// subagent running and no freeze. A session that gets one more prompt is
+// no event, no message typed to it, nothing it needs from you, no helper or
+// teammate at work and no freeze. A session that gets one more prompt is
 // not done, one the user paused stays, and one whose answer is for you to
 // read, such as a status report or a question, is not closed at all
 // (awaitsLook); nor is one whose work is not over (finished). Turning
@@ -247,14 +503,19 @@ func (c *Core) reopenable(x *session) closedRecord {
 // the review dock and the jot dog still show it, and reopen brings it
 // back. The caller holds c.mu.
 func (c *Core) closeWhenDone(x *session) {
-	if c.awaitsLook(x) || !finished(x) {
+	// A pinned session closes only at your own word (pin.go).
+	if x.track.pinned || c.awaitsLook(x) || !finished(x) {
 		return
 	}
 	id, quiet := x.id, x.quiet
 	time.AfterFunc(c.cfg().Spawn.CloseDelay, func() {
 		c.mu.Lock()
 		x := c.sessions[id]
-		if !c.cfg().Spawn.CloseWhenDone || x == nil || x.quiet != quiet || x.dead || x.track.activity != done || len(x.track.needs) > 0 || len(x.track.subs) > 0 || x.track.frozen != nil || !finished(x) {
+		if !c.cfg().Spawn.CloseWhenDone || x == nil || x.track.pinned || x.quiet != quiet || x.dead || x.track.activity != done || len(x.track.needs) > 0 || x.track.frozen != nil || !finished(x) {
+			c.mu.Unlock()
+			return
+		}
+		if _, waits := x.subsAtWork(); waits {
 			c.mu.Unlock()
 			return
 		}
@@ -348,6 +609,8 @@ func (c *Core) end(p tmux.Pane) {
 			c.log.Warn("close: kill-window", "pane", p.ID, "err", err)
 		}
 		delete(c.closes.ending, p.ID)
+		// Nothing of its agent runs now, so its worktree may go (drop.go).
+		c.dropOnEnd(e.session)
 	}()
 }
 
@@ -442,9 +705,16 @@ func (c *Core) reopen(a ipc.ReopenArgs) (ipc.Session, error) {
 	}
 
 	j, err := c.reopenJob(r)
+	if err == nil {
+		// Its worktree comes back first, if Irie dropped it (drop.go).
+		err = c.restoreWorktree(r, &j)
+	}
 	if err == nil && j.resume != "" {
 		err = c.freeConversation(r, j)
 	}
+	// A session comes back resting only with a conversation to carry on
+	// once it wakes; one whose task never started starts it again.
+	j.rest = a.Rest && j.resume != ""
 	if err != nil {
 		c.log.Warn("reopen", "session", r.ID, "err", err)
 		return ipc.Session{}, err
@@ -456,10 +726,20 @@ func (c *Core) reopen(a ipc.ReopenArgs) (ipc.Session, error) {
 	}
 	c.mu.Lock()
 	j.place.name, j.place.named = unique(r.Name, c.names(nil)), r.Named
+	// A closed session keeps its place in the order for its reopen; a lost
+	// one keeps it when the layout's copy brought the order back.
+	placed := slices.Contains(c.order, r.ID)
 	x, err := c.launch(j)
 	if err == nil {
 		c.dropClosed(r.ID)
 		c.record(x, event.Event{Source: event.SourceUser, Kind: event.UIReopened, Data: map[string]any{"name": x.name, "resume": j.resume != ""}})
+		c.comeHome(x, r)
+		if r.Lost {
+			c.comeBack(x, r, placed)
+		}
+		if j.rest {
+			c.restBack(x, r)
+		}
 	}
 	frames := c.changes()
 	c.mu.Unlock()
@@ -487,7 +767,9 @@ func (c *Core) freeConversation(r closedRecord, j job) error {
 		if current == "" {
 			current = x.vendorID
 		}
-		if !x.dead && current == j.resume {
+		// A resting session wakes in its own pane, once its agent ended
+		// (rest.go).
+		if !x.dead && current == j.resume && id != r.ID {
 			c.mu.Unlock()
 			return ipc.Errorf(ipc.CodeBusy, "%s carries on in %q now, so it cannot reopen as well", r.Name, x.name)
 		}
@@ -532,7 +814,11 @@ func (c *Core) reopenJob(r closedRecord) (job, error) {
 	if err != nil {
 		return job{}, fmt.Errorf("cannot reopen %s: %v", r.Name, err)
 	}
-	if fi, err := os.Stat(spec.Cwd); err != nil || !fi.IsDir() {
+	// A worktree Irie dropped comes back as the session reopens.
+	c.mu.Lock()
+	back := c.restorable(spec)
+	c.mu.Unlock()
+	if fi, err := os.Stat(spec.Cwd); (err != nil || !fi.IsDir()) && !back {
 		return job{}, ipc.Errorf(ipc.CodeBadArgs, "%s ran in %s, which is gone", r.Name, spec.Cwd)
 	}
 	profile, ok := c.profile(spec.Profile)
@@ -562,6 +848,15 @@ func (c *Core) reopenJob(r closedRecord) (job, error) {
 	j := job{
 		place:   place{cwd: spec.Cwd, repo: spec.Repo, worktree: spec.Worktree, branch: spec.Branch, copied: spec.Copied},
 		profile: spec.Profile, run: profile, h: h, probe: probe, reopen: &r, data: map[string]any{"reopen": true}, tutor: spec.Tutor,
+	}
+	// An anonymous session comes back in its compartment, with its shut
+	// paths, or not at all (DESIGN §4.16).
+	if spec.Anon != "" {
+		comp, notes, err := c.prepareAnon(spec.Anon, "")
+		if err != nil {
+			return job{}, err
+		}
+		j.anon, j.probe.Warnings = &comp, append(j.probe.Warnings, notes...)
 	}
 	if _, resumes := h.(harness.Resumer); r.Resume && resumes {
 		j.resume = r.VendorID

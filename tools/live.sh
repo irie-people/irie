@@ -26,24 +26,89 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
+# The product's names, from internal/brand (DESIGN §2.10): Irie, irie and
+# IRIE unless a copy renamed it.
+eval "$(tools/brand.sh)"
+
+# A copy under another name never installs from a checkout that pushes to
+# Irie's own repository: the install would move Irie's live branch to the
+# rename and push it to Irie's main. A renamed copy installs from a clone
+# of its own (tools/rebrand.sh).
+if [ "$BRAND_SLUG" != irie ]; then
+	pushto=$(git config --get irie.push || true)
+	if [ -n "$pushto" ] && git remote get-url --push "$pushto" 2>/dev/null | grep -Eq 'irie-people/irie(\.git)?$'; then
+		echo "live: this checkout is renamed to $BRAND_NAME but pushes to Irie's own repository ($pushto, git config irie.push), so it installs nothing; install the copy from a clone of its own" >&2
+		exit 1
+	fi
+fi
+
 # Inside an Irie session IRIE_BIN names the build that started the session,
 # and `irie up` would start that one again instead of the new one.
-unset IRIE_BIN
+unset "${BRAND_ENV}_BIN"
 
 # Irie's data directory, found the way internal/paths finds it.
 case ${XDG_DATA_HOME:-} in
-/*) data=$XDG_DATA_HOME/irie ;;
-*) data=$HOME/.local/share/irie ;;
+/*) data=$XDG_DATA_HOME/$BRAND_SLUG ;;
+*) data=$HOME/.local/share/$BRAND_SLUG ;;
 esac
 case ${XDG_CONFIG_HOME:-} in
-/*) conf=$XDG_CONFIG_HOME/irie/config.toml ;;
-*) conf=$HOME/.config/irie/config.toml ;;
+/*) conf=$XDG_CONFIG_HOME/$BRAND_SLUG/config.toml ;;
+*) conf=$HOME/.config/$BRAND_SLUG/config.toml ;;
 esac
-bin=$data/bin/irie
-app=${HOME:?}/Applications/Irie.app
+bin=$data/bin/$BRAND_SLUG
+app=${HOME:?}/Applications/$BRAND_NAME.app
 appstamp=$data/bin/app.commit
 
 say() { echo "live: $*" >&2; }
+
+# Where an install's time goes, phase by phase, so that a slow one names its
+# own bottleneck: the tests, the build, or a wait for another install. A
+# phase runs from `phase NAME` to the next; phases under a second are left
+# out. IRIE_LIVE_T0 carries the start across the restart after a catch-up's
+# merge, and the runs before it count as "merge". The finished install says
+# its times and keeps them as a line of live.times in Irie's data directory.
+start=$(date +%s)
+took=
+if [ -n "${IRIE_LIVE_T0:-}" ]; then
+	if [ $((start - IRIE_LIVE_T0)) -gt 0 ]; then took=" merge=$((start - IRIE_LIVE_T0))"; fi
+else
+	IRIE_LIVE_T0=$start
+	export IRIE_LIVE_T0
+fi
+phase_name=prepare
+phase_start=$start
+phase() {
+	t=$(date +%s)
+	if [ $((t - phase_start)) -gt 0 ]; then took="$took $phase_name=$((t - phase_start))"; fi
+	phase_name=$1
+	phase_start=$t
+}
+# span prints seconds as 41s, 4m31s or 1h02m.
+span() {
+	if [ "$1" -ge 3600 ]; then
+		printf '%dh%02dm' $(($1 / 3600)) $(($1 % 3600 / 60))
+	elif [ "$1" -ge 60 ]; then
+		printf '%dm%02ds' $(($1 / 60)) $(($1 % 60))
+	else
+		printf '%ds' "$1"
+	fi
+}
+
+# app_in_front says whether the app is the one in front, by its name as
+# Launch Services lists it.
+app_in_front() { lsappinfo list 2>/dev/null | grep -F "\"$BRAND_NAME\" ASN:" | grep -q '(in front)'; }
+
+# app_pids prints the pids of the running app. irie away runs the same
+# executable with --away-helper for an agent's command, which is no app to
+# stop: stopping it would stop the command (DESIGN §2.1, principle 6).
+app_pids() {
+	for p in $(pgrep -x "$BRAND_EXE"); do
+		case $(ps -o args= -p "$p" 2>/dev/null) in
+		*--away-helper*) ;;
+		*) echo "$p" ;;
+		esac
+	done
+}
 
 # rev prints the commit a Go binary was built from.
 rev() { go version -m "$1" 2>/dev/null | sed -n 's/^[[:space:]]*build[[:space:]]*vcs\.revision=//p'; }
@@ -56,7 +121,7 @@ running() { "$1" ctl list >/dev/null 2>&1; }
 # only names the agent in a report: a row's name may change meanwhile, as
 # when Claude Code titles a new session (DESIGN §4.2).
 agents() {
-	tmux -L "${sock:-irie}" list-panes -a -f '#{==:#{@irie_role},agent}' \
+	tmux -L "${sock:-$BRAND_SLUG}" list-panes -a -f '#{==:#{@irie_role},agent}' \
 		-F '#{pane_id} #{pane_pid} #{pane_dead} #{@irie_name}' 2>/dev/null | sort || true
 }
 
@@ -72,6 +137,10 @@ tmpbin=
 macpid=
 work=$(mktemp -d "${TMPDIR:-/tmp}/irie-live.XXXXXX")
 cleanup() {
+	st=$?
+	if [ "$st" -ne 0 ] && [ "$phase_name" != done ]; then
+		say "stopped during $phase_name, $(span $(($(date +%s) - IRIE_LIVE_T0))) in"
+	fi
 	if [ -n "$locked" ]; then
 		rm -f "$lock/pid"
 		rmdir "$lock" 2>/dev/null || true
@@ -209,7 +278,7 @@ if [ -n "$live" ]; then catch_up "$live" "the live build" live; fi
 # from the config file itself.
 sock=$({ "$bin" config print 2>/dev/null || cat "$conf" 2>/dev/null || true; } |
 	sed -n '/^\[tmux\]/,/^\[/s/^[[:space:]]*socket[[:space:]]*=[[:space:]]*"\(.*\)"$/\1/p' | head -1)
-core=$(tmux -L "${sock:-irie}" list-panes -a -f '#{==:#{@irie_role},core}' -F '#{pane_pid}' 2>/dev/null | head -1 || true)
+core=$(tmux -L "${sock:-$BRAND_SLUG}" list-panes -a -f '#{==:#{@irie_role},core}' -F '#{pane_pid}' 2>/dev/null | head -1 || true)
 corebin=
 if [ -n "$core" ]; then
 	corebin=$(ps -o command= -p "$core" | cut -d' ' -f1)
@@ -236,14 +305,23 @@ if [ -n "$live" ] && git diff --quiet "$live" HEAD -- . ':(exclude)docs' ':(excl
 	code=
 fi
 
-if [ -n "$code" ]; then take_slot; fi
+if [ -n "$code" ]; then
+	# Under the floor of free disk the swap needs, no test or build starts
+	# (tools/heavy.sh): say so now, rather than fail in the tests.
+	sh tools/heavy.sh --room live
+	phase slot
+	take_slot
+	# The tests and builds take a turn among the machine's test and build
+	# runs too, as many at once as its free memory makes room for.
+	sh tools/heavy.sh $$ live
+fi
 
 # Irie.app builds while the tests run, not after them.
 newapp=
-if [ "$(uname)" = Darwin ] && [ -d mac ] && { [ -d "$app" ] || pgrep -x Irie >/dev/null; }; then
+if [ "$(uname)" = Darwin ] && [ -d mac ] && { [ -d "$app" ] || [ -n "$(app_pids)" ]; }; then
 	built=$(cat "$appstamp" 2>/dev/null || true)
 	if [ ! -d "$app" ] || [ -z "$built" ] || ! git diff --quiet "$built" HEAD -- mac tools/mkicon 2>/dev/null; then
-		newapp=mac/build/Irie.app
+		newapp="mac/build/$BRAND_NAME.app"
 		# An install that stopped after building, as at a full lock queue,
 		# leaves the app beside a note of the sources it was built from, the
 		# committed mac/ and tools/mkicon: a run again from the same sources
@@ -251,15 +329,19 @@ if [ "$(uname)" = Darwin ] && [ -d mac ] && { [ -d "$app" ] || pgrep -x Irie >/d
 		appsrc=$(git rev-parse HEAD:mac HEAD:tools/mkicon 2>/dev/null | paste -sd ' ' -)
 		if [ "$(cat mac/build/Irie.sources 2>/dev/null)" != "$appsrc" ] || [ ! -d "$newapp" ]; then
 			rm -f mac/build/Irie.sources
-			mac/build.sh >"$work/mac.log" 2>&1 &
+			# A build to install, numbered after every earlier one, so
+			# macOS opens it rather than another copy (mac/build.sh).
+			IRIE_MAC_INSTALL=1 mac/build.sh >"$work/mac.log" 2>&1 &
 			macpid=$!
 		fi
 	fi
 fi
 
+phase checks
 if [ -z "$code" ]; then
 	say "only docs changed since the live build, so the tests are skipped"
 	sh tools/provenance.sh check
+	sh tools/docpaths.sh
 else
 	# A session in macOS's background state (another one promoted, or Gabriel
 	# holding it back while the user works on something else, DESIGN §4.11)
@@ -271,28 +353,59 @@ else
 	esac
 	# gofmt, go vet, go test and PROVENANCE.md's rows, as CI runs them.
 	sh tools/check.sh
+	# The checks raise a coverage floor where coverage rose (DESIGN §2.12):
+	# the raise goes in with this install, as a commit of its own, so that
+	# the checkout stays a commit for a merge that starts this again.
+	if ! git diff --quiet -- tools/coverage/floor.txt; then
+		TZ=UTC git commit -q -s -m "test(coverage): raise the floors to what the tests now cover" -- tools/coverage/floor.txt
+		head=$(git rev-parse HEAD)
+		say "the coverage floors rose, committed as $(git log -1 --format=%h)"
+	fi
 fi
 
 # A change outside the Go code needs no new core, so the running one stays,
 # unless it runs from somewhere else. Nor does one to the tests' helpers in
-# internal/testutil, which no build of irie links.
+# internal/testutil, which no build of irie links. The Go code is every
+# folder that builds into irie: cmd, internal, and core, the package that
+# reads what is typed, whose change alone once installed nothing new.
 gonew=1
 installed=$(rev "$bin")
 if [ -n "$installed" ] && { [ -z "$corebin" ] || [ "$corebin" = "$bin" ]; } &&
-	git diff --quiet "$installed" HEAD -- go.mod go.sum cmd internal ':(exclude)*_test.go' ':(exclude)internal/testutil' 2>/dev/null; then
+	git diff --quiet "$installed" HEAD -- go.mod go.sum cmd core internal ':(exclude)*_test.go' ':(exclude)internal/testutil' 2>/dev/null; then
 	gonew=
+fi
+# irie is signed with the identity Irie.app is (mac/build.sh), when one is
+# set. The phone app's gateway runs from it and listens on the network, so
+# macOS's firewall asks whether irie may accept incoming connections, and
+# keeps the answer for the code's signature. The linker signs each build ad
+# hoc, a new program to the firewall every time, so it asked again after
+# every install; under one identity every build is the same program to it,
+# and to the privacy settings. An installed build the identity did not sign
+# is built again, so a new identity takes hold at the next install.
+sign=${IRIE_SIGN_IDENTITY:-$(git config --get irie.sign 2>/dev/null || echo -)}
+if [ -z "$gonew" ] && [ "$sign" != - ] && ! codesign -dvv "$bin" 2>&1 | grep -qxF "Authority=$sign"; then
+	gonew=1
 fi
 # Built beside the install, not at $bin.new: other installs build at the same
 # time, and only the swap below holds the lock.
 if [ -n "$gonew" ]; then
+	phase build
 	tmpbin=$bin.new.$$
-	go build -o "$tmpbin" ./cmd/irie
+	go build -tags "$BRAND_TAGS" -o "$tmpbin" ./cmd/irie
+	# For this Mac alone: no hardened runtime or timestamp, which only
+	# notarization wants (tools/release.sh). A signing that fails leaves
+	# the linker's ad hoc signature, and the install goes on.
+	if [ "$sign" != - ] && ! codesign --force --timestamp=none --sign "$sign" --identifier "$BRAND_SLUG" "$tmpbin" 2>"$work/sign.log"; then
+		say "$BRAND_SLUG stays signed ad hoc, so macOS's firewall may ask about it again: $(cat "$work/sign.log")"
+	fi
 fi
 if [ -n "$macpid" ]; then
+	# The app builds alongside the tests; this is only what is left of it.
+	phase app
 	if ! wait "$macpid"; then
 		macpid=
 		cat "$work/mac.log" >&2
-		say "Irie.app did not build"
+		say "$BRAND_NAME.app did not build"
 		exit 1
 	fi
 	macpid=
@@ -303,15 +416,18 @@ if [ -n "$slot" ]; then
 	rm -f "$slot/pid"
 	rmdir "$slot" 2>/dev/null || true
 	slot=
+	sh tools/heavy.sh --done $$
 fi
 # IRIE_LIVE_WAIT, in seconds, bounds the wait: an hour, as an install that
 # holds the lock for its whole run, as before this script, takes half that.
+phase lock
 take_lock "${IRIE_LIVE_WAIT:-3600}"
+phase swap
 # Another install may have landed while this one tested: the swap must not
 # drop it. Its merge leaves the tests it did not touch cached.
 live=$(git rev-parse -q --verify refs/heads/live || true)
 if [ -n "$live" ]; then catch_up "$live" "an install that landed while this one tested" live; fi
-core=$(tmux -L "${sock:-irie}" list-panes -a -f '#{==:#{@irie_role},core}' -F '#{pane_pid}' 2>/dev/null | head -1 || true)
+core=$(tmux -L "${sock:-$BRAND_SLUG}" list-panes -a -f '#{==:#{@irie_role},core}' -F '#{pane_pid}' 2>/dev/null | head -1 || true)
 if [ -n "$core" ]; then
 	corerev=$(rev "$(ps -o command= -p "$core" | cut -d' ' -f1)")
 	if [ -n "$corerev" ]; then catch_up "$corerev" "the running Irie's build" "$corerev"; fi
@@ -345,8 +461,7 @@ pids=
 # waits beside the old one, and the core swaps it in once another app is in
 # front or you step away (Gabriel, DESIGN §4.11).
 inuse=
-if [ -n "$newapp" ] && pgrep -x Irie >/dev/null &&
-	lsappinfo list 2>/dev/null | grep -q '"Irie" ASN:[^ ]* (in front)'; then
+if [ -n "$newapp" ] && [ -n "$(app_pids)" ] && app_in_front; then
 	idle=$(ioreg -c IOHIDSystem -d 4 -k HIDIdleTime 2>/dev/null | awk '/HIDIdleTime/ {print int($NF / 1000000000); exit}')
 	if [ "${idle:-999}" -lt 60 ]; then inuse=1; fi
 fi
@@ -354,25 +469,26 @@ if [ -n "$inuse" ]; then
 	rm -rf "$app.next"
 	ditto "$newapp" "$app.next"
 	echo "$head" >"$appstamp.next"
-	say "you are using Irie.app, so the new one waits beside it and swaps in once you look away"
+	say "you are using $BRAND_NAME.app, so the new one waits beside it and swaps in once you look away"
 	newapp=
 fi
 if [ -n "$newapp" ]; then
+	phase relaunch
 	rm -rf "$app.next" "$appstamp.next"
 	# The app keeps no state of its own (docs/MAC.md), so it is stopped, not
 	# asked to quit. Launch Services would bring back an Irie that is still
 	# running instead of starting the new one, so it waits for the exit.
-	pids=$(pgrep -x Irie || true)
+	pids=$(app_pids)
 	front=
 	if [ -n "$pids" ]; then
-		if lsappinfo list 2>/dev/null | grep -q '"Irie" ASN:[^ ]* (in front)'; then front=1; fi
+		if app_in_front; then front=1; fi
 		kill $pids 2>/dev/null || true
 		n=0
-		while pgrep -x Irie >/dev/null && [ $n -lt 30 ]; do
+		while [ -n "$(app_pids)" ] && [ $n -lt 30 ]; do
 			sleep 0.1
 			n=$((n + 1))
 		done
-		pkill -9 -x Irie || true
+		for p in $(app_pids); do kill -9 "$p" 2>/dev/null || true; done
 	fi
 	mkdir -p "$(dirname "$app")"
 	rm -rf "$app"
@@ -406,12 +522,12 @@ if [ -z "$gonew" ]; then
 elif [ -n "$up" ]; then
 	say "$what is live; every agent kept running"
 else
-	say "$what is installed; Irie is not running, and $bin starts it"
+	say "$what is installed; $BRAND_NAME is not running, and $bin starts it"
 fi
 if [ -n "$pids" ]; then
-	say "Irie.app is rebuilt and relaunched"
+	say "$BRAND_NAME.app is rebuilt and relaunched"
 elif [ -n "$newapp" ]; then
-	say "Irie.app is rebuilt in $app"
+	say "$BRAND_NAME.app is rebuilt in $app"
 fi
 
 # The push comes last, so that a slow or refused one never holds back the
@@ -421,6 +537,7 @@ fi
 # makes a missing login fail instead of wait.
 remote=$(git config --get irie.push || true)
 if [ -n "$remote" ]; then
+	phase push
 	strangers=$(git log --format='%h %ae %ce' "$head" --not --remotes="$remote" |
 		awk '{ for (i = 2; i <= 3; i++) if ($i !~ /@users\.noreply\.github\.com$/ && $i != "noreply@github.com") { print $1 " " $i; next } }')
 	if [ -n "$strangers" ]; then
@@ -441,3 +558,10 @@ if [ -n "$remote" ]; then
 		esac
 	fi
 fi
+
+phase done
+total=$(($(date +%s) - IRIE_LIVE_T0))
+summary=
+for p in $took; do summary="$summary, ${p%%=*} $(span "${p#*=}")"; done
+say "took $(span "$total")${summary:+: ${summary#, }}"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $(git rev-parse --short HEAD) total=$total$took" >>"$data/live.times" 2>/dev/null || true

@@ -5,6 +5,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -25,32 +26,187 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/irie-people/irie/internal/arch"
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/route"
+	"github.com/irie-people/roots"
 )
 
 type Config struct {
-	UI       UI                 `toml:"ui"`
-	Spawn    Spawn              `toml:"spawn"`
-	Profiles map[string]Profile `toml:"profiles"`
-	Local    Local              `toml:"local"`
-	Route    Route              `toml:"route"`
-	Repos    Repos              `toml:"repos"`
-	Worktree Worktree           `toml:"worktree"`
-	Tmux     Tmux               `toml:"tmux"`
-	Journal  Journal            `toml:"journal"`
-	Hold     Hold               `toml:"hold"`
-	Usage    Usage              `toml:"usage"`
-	Skills   Skills             `toml:"skills"`
-	Dog      Dog                `toml:"dog"`
-	Trod     Trod               `toml:"trod"`
-	Lid      Lid                `toml:"lid"`
-	Arch     Arch               `toml:"arch"`
-	Remote   Remote             `toml:"remote"`
-	Place    Place              `toml:"place"`
-	Peers    map[string]Peer    `toml:"peers"`
-	Env      Env                `toml:"env"`
-	Learn    Learn              `toml:"learn"`
-	VPN      VPN                `toml:"vpn"`
+	UI        UI                 `toml:"ui"`
+	Spawn     Spawn              `toml:"spawn"`
+	Profiles  map[string]Profile `toml:"profiles"`
+	Local     Local              `toml:"local"`
+	Route     Route              `toml:"route"`
+	Bench     Bench              `toml:"bench"`
+	Repos     Repos              `toml:"repos"`
+	Worktree  Worktree           `toml:"worktree"`
+	Tmux      Tmux               `toml:"tmux"`
+	Journal   Journal            `toml:"journal"`
+	Context   Context            `toml:"context"`
+	Hold      Hold               `toml:"hold"`
+	Usage     Usage              `toml:"usage"`
+	Lock      Lock               `toml:"lock"`
+	Skills    Skills             `toml:"skills"`
+	Dog       Dog                `toml:"dog"`
+	Trod      Trod               `toml:"trod"`
+	Lid       Lid                `toml:"lid"`
+	Arch      Arch               `toml:"arch"`
+	Remote    Remote             `toml:"remote"`
+	Place     Place              `toml:"place"`
+	Peers     map[string]Peer    `toml:"peers"`
+	Env       Env                `toml:"env"`
+	Learn     Learn              `toml:"learn"`
+	Alerts    Alerts             `toml:"alerts"`
+	VPN       VPN                `toml:"vpn"`
+	Browser   Browser            `toml:"browser"`
+	Anon      Anon               `toml:"anon"`
+	Markets   Markets            `toml:"markets"`
+	Variorum  Variorum           `toml:"variorum"`
+	Mail      Mail               `toml:"mail"`
+	Extension Extension          `toml:"extension"`
+	Yoink     Yoink              `toml:"yoink"`
+	Chat      Chat               `toml:"chat"`
+	Obsidian  Obsidian           `toml:"obsidian"`
+	Jammin    Jammin             `toml:"jammin"`
+	Plugins   Plugins            `toml:"plugins"`
+
+	Materialize Materialize `toml:"materialize"`
+}
+
+// Plugins are Irie's plugins (DESIGN §4.17, internal/plugins): sets of
+// features that go on and off together. A plugin that is off turns all of
+// its parts off, whatever their own switches say.
+type Plugins struct {
+	// VPN is the VPN in every client and the :vpn words, for whichever VPN
+	// vpn.provider names (DESIGN §4.18). vpn.on is its part's own switch.
+	VPN bool `toml:"vpn"`
+	// Privacy is anonymous research over Mullvad and Tor, Mullvad Browser
+	// for agents and the dead man's switch guide. Each part keeps its own
+	// switch too.
+	Privacy bool `toml:"privacy"`
+	// Writing is writing in Variorum: :write and the skill its sessions run
+	// (docs/proposals/writers.md).
+	Writing bool `toml:"writing"`
+	// Markets is a map of your own market research: the page in
+	// markets.folder in the Mac app's Markets window, and :markets.
+	Markets bool `toml:"markets"`
+	// Mail is Irie's own mail client: Gmail, Proton Mail and other IMAP
+	// accounts in one list, each in a colour of its own
+	// (docs/proposals/mail.md).
+	Mail bool `toml:"mail"`
+	// Bitwarden fills sign-in pages in the Mac app's plugin panes from the
+	// person's Bitwarden vault. The Mac app unlocks it with their master
+	// password and keeps the panes' logins in its own memory: the core
+	// never sees one.
+	Bitwarden bool `toml:"bitwarden"`
+	// Terms is Terms in short: what a site's terms of service mean for
+	// you, read by Irie's own code, in the Mac app's Terms tab, irie terms
+	// and the browser extension (docs/proposals/browser-extension.md).
+	Terms bool `toml:"terms"`
+	// Extension is Irie in your own browser: a browser extension with the
+	// tools of Irie's plugins, the first of them Terms in short.
+	Extension bool `toml:"extension"`
+	// Yoink downloads a video, or its sound, from a link: yt-dlp, pinned,
+	// run by the core into yoink.folder. Off until asked, so a new Irie
+	// downloads from no site of its own accord.
+	Yoink bool `toml:"yoink"`
+	// Chat is team and community chat beside the sessions: Discord and
+	// Slack through bots of the person's own, and agents' drafts the person
+	// sends (docs/proposals/chat.md).
+	Chat bool `toml:"chat"`
+	// Obsidian is an Obsidian vault beside the sessions: its notes in the
+	// Mac app's Vault cards, read and written by Irie itself, and the
+	// notepad kept as a note in it, both ways. It does nothing until
+	// obsidian.vault names the vault.
+	Obsidian bool `toml:"obsidian"`
+	// Founding is the founding documents: the Declaration of
+	// Independence, the Constitution and the Bill of Rights as the
+	// National Archives transcribes them, and the Freedom of Information
+	// Act as the United States Code sets it out, in the Mac app's Founding
+	// tab and the founding-documents skill, kept on a local chain. Off
+	// until asked.
+	Founding bool `toml:"founding"`
+	// Jammin is music beside the sessions, in the Mac app's Jammin tab:
+	// Spotify through an app of the person's own, and the Music app on
+	// this Mac, one source at a time (docs/proposals/jammin.md). It does
+	// nothing until a client asks.
+	Jammin bool `toml:"jammin"`
+	// Manifests are the switches of your own plugins, those from the
+	// manifests in the plugins folder, by the manifest's name
+	// (docs/proposals/plugin-panes.md). One the table doesn't name is on.
+	Manifests map[string]bool `toml:"manifests,omitempty"`
+}
+
+// ManifestOn says whether the plugin of your own from the manifest named
+// name is on: plugins.manifests.<name>, on when unset.
+func (p Plugins) ManifestOn(name string) bool {
+	on, set := p.Manifests[name]
+	return on || !set
+}
+
+// Markets is the markets plugin's map (DESIGN §4.17).
+type Markets struct {
+	// Folder holds the map: its index.html is the page the Markets window
+	// shows, and :markets TASK starts a session there. "" = none chosen
+	// yet.
+	Folder string `toml:"folder"`
+}
+
+// Variorum is the writing plugin's Variorum tab (docs/proposals/writers.md).
+type Variorum struct {
+	// Tab shows the note a writing session works on in the Mac app's right
+	// sidebar. Off, :write sessions still get Variorum's door.
+	Tab bool `toml:"tab"`
+}
+
+// MarketsOn says whether the markets plugin runs: plugins.markets, with
+// the plugin built in.
+func (c Config) MarketsOn() bool { return MarketsBuilt && c.Plugins.Markets }
+
+// MailOn says whether the mail plugin runs: plugins.mail, with the plugin
+// built in.
+func (c Config) MailOn() bool { return MailBuilt && c.Plugins.Mail }
+
+// BitwardenOn says whether the Bitwarden plugin runs: plugins.bitwarden,
+// with the plugin built in.
+func (c Config) BitwardenOn() bool { return BitwardenBuilt && c.Plugins.Bitwarden }
+
+// ExtensionOn says whether the browser extension plugin runs:
+// plugins.extension, with the plugin built in.
+func (c Config) ExtensionOn() bool { return ExtensionBuilt && c.Plugins.Extension }
+
+// TermsOn says whether Terms in short runs: plugins.terms, with the
+// plugin built in.
+func (c Config) TermsOn() bool { return TermsBuilt && c.Plugins.Terms }
+
+// YoinkOn says whether the yoink plugin runs: plugins.yoink, with the
+// plugin built in.
+func (c Config) YoinkOn() bool { return YoinkBuilt && c.Plugins.Yoink }
+
+// ChatOn says whether the chat plugin runs: plugins.chat, with the plugin
+// built in.
+func (c Config) ChatOn() bool { return ChatBuilt && c.Plugins.Chat }
+
+// ChatAgentsOn says whether agents may use the chat: chat.agents, with the
+// plugin on.
+func (c Config) ChatAgentsOn() bool { return c.ChatOn() && c.Chat.Agents }
+
+// FoundingOn says whether the founding plugin runs: plugins.founding, with
+// the plugin built in.
+func (c Config) FoundingOn() bool { return FoundingBuilt && c.Plugins.Founding }
+
+// VPNOn says whether VPN control runs: vpn.on, with the VPN plugin built
+// in and on.
+func (c Config) VPNOn() bool { return VPNBuilt && c.Plugins.VPN && c.VPN.On }
+
+// AnonOn says whether +anon and +tor tasks run: anon.on, with the privacy
+// plugin built in and on.
+func (c Config) AnonOn() bool { return PrivacyBuilt && c.Plugins.Privacy && c.Anon.On }
+
+// BrowserOn says whether Claude Code sessions get Irie's browser:
+// browser.connector, with the privacy plugin built in and on.
+func (c Config) BrowserOn() bool {
+	return PrivacyBuilt && c.Plugins.Privacy && c.Browser.Connector == "on"
 }
 
 // Lid is a MacBook's lid (DESIGN §4.12). macOS sleeps a MacBook the
@@ -79,11 +235,88 @@ const (
 	LidOff    = "off"
 )
 
-// VPN is Mullvad VPN control (docs/proposals/extensions.md §4): its state in
-// every client, and the :vpn words to change it.
+// VPN is VPN control (DESIGN §4.18): the VPN's state in every client, and
+// the :vpn words to change it, for the VPN that Provider names.
 type VPN struct {
-	On      bool   `toml:"on"`      // show the VPN in Irie and take the :vpn words
-	Mullvad string `toml:"mullvad"` // the mullvad CLI; "" = PATH, then /usr/local/bin and /usr/bin
+	On bool `toml:"on"` // show the VPN in Irie and take the :vpn words
+	// Provider is the VPN: one of VPNKinds that this copy offers
+	// (VPNOffered), the first of them by default.
+	Provider string `toml:"provider"`
+	// Mullvad is the mullvad CLI, for provider mullvad and anonymous
+	// research; "" = PATH, then /usr/local/bin and /usr/bin.
+	Mullvad string `toml:"mullvad"`
+	// CLI is another provider's own command, when it isn't where Irie
+	// looks: tailscale, netbird, warp-cli, nordvpn, Cisco's vpn,
+	// globalprotect, forticlient, scutil or nmcli. "" = where its app puts
+	// it.
+	CLI string `toml:"cli"`
+	// Server is what the VPN connects to: Cisco Secure Client's host,
+	// GlobalProtect's portal, FortiClient's connection, or for system the
+	// VPN's name in System Settings › VPN or NetworkManager. "" = the VPN's
+	// own choice.
+	Server string `toml:"server"`
+	// Status, Connect and Disconnect are provider command's commands, each
+	// a program and its arguments: Status prints the VPN's state, which
+	// Connected (and Connecting, when set) match as regular expressions.
+	Status     []string `toml:"status"`
+	Connect    []string `toml:"connect"`
+	Disconnect []string `toml:"disconnect"`
+	Connected  string   `toml:"connected"`
+	Connecting string   `toml:"connecting"`
+}
+
+// VPNKinds are the VPNs Irie drives (internal/vpn), as vpn.provider names
+// them, in the order they show.
+var VPNKinds = []string{"mullvad", "tailscale", "netbird", "warp", "nordvpn", "cisco", "globalprotect", "forticlient", "system", "command"}
+
+// VPNOffered are the VPNs this copy offers: brand.VPNs, or all of them
+// when it names none.
+func VPNOffered() []string { return offeredVPNs(brand.VPNs) }
+
+func offeredVPNs(list string) []string {
+	if strings.TrimSpace(list) == "" {
+		return slices.Clone(VPNKinds)
+	}
+	var out []string
+	for _, k := range strings.Split(list, ",") {
+		if k = strings.TrimSpace(k); k != "" && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// Browser is Irie's browser connector (DESIGN §4.15): a real browser,
+// Mullvad Browser by default, that Claude Code sessions drive through
+// Irie's own MCP server, `irie browser`, for pages a plain fetch cannot
+// read. Off until the user turns it on, as `irie setup browser` does.
+type Browser struct {
+	Connector string        `toml:"connector"` // on | off: give Claude Code sessions the browser
+	Path      string        `toml:"path"`      // the browser's executable; "" = Mullvad Browser where its installers put it
+	Headless  bool          `toml:"headless"`  // run it without a window
+	Idle      time.Duration `toml:"idle"`      // close it after this long without a call; 0 = keep it open
+	Proxy     string        `toml:"proxy"`     // send its traffic through this SOCKS5 proxy, socks5://host:port; "" = none
+	Search    string        `toml:"search"`    // the search tool's address, with %s for the query
+}
+
+// BrowserConnectors are the values of browser.connector.
+var BrowserConnectors = []string{"on", "off"}
+
+// Anon is anonymous research (DESIGN §4.16): a task typed with +anon or
+// +tor runs in a compartment, a line of inquiry with an exit of its own
+// that nothing else of the user's uses, and gets search and fetch through
+// it, while the paths around it are shut.
+type Anon struct {
+	On          bool     `toml:"on"`           // take +anon and +tor tasks; irie setup anon turns it on
+	Route       string   `toml:"route"`        // mullvad | tor: how a +anon task's new compartment leaves
+	Countries   []string `toml:"countries"`    // Mullvad exits only in these countries, by code such as "se"; [] = any
+	Owned       bool     `toml:"owned"`        // Mullvad exits only on servers Mullvad owns, not rents
+	Search      bool     `toml:"search"`       // run Irie's SearXNG for the search tool, once installed
+	SearchPort  int      `toml:"search_port"`  // SearXNG's port on 127.0.0.1
+	SearchRoute string   `toml:"search_route"` // mullvad | tor: where SearXNG asks the engines from
+	Browser     bool     `toml:"browser"`      // give anonymous tasks Irie's browser through their exit, when Mullvad Browser is installed
+	Tor         string   `toml:"tor"`          // the tor executable; "" = PATH, then Homebrew's and Linux's places
+	TorPort     int      `toml:"tor_port"`     // the first of the Tor compartments' SocksPorts on 127.0.0.1
 }
 
 // Place is where a task typed here starts when its words do not say
@@ -133,6 +366,7 @@ type Arch struct {
 	Mikael  Mikael  `toml:"mikael"`
 	Gabriel Gabriel `toml:"gabriel"`
 	Raphael Raphael `toml:"raphael"`
+	Raguel  Raguel  `toml:"raguel"`
 }
 
 // Mikael is the first arch agent: a helper who stands with you against evil
@@ -151,18 +385,20 @@ type Mikael struct {
 // first: the session you are looking at or messaged lately, and the app in
 // front. Every other session's processes, and your other heavy apps, step
 // back into macOS's background state until it is calm again or you walk
-// away. macOS lets a process slow another of its user's down and undo it,
-// but not raise one, and gives no way to set memory aside, so the others
-// step back instead.
+// away. The tab you are on comes first of all: while it works the machine,
+// the rest of your focus steps back for it too. macOS lets a process slow
+// another of its user's down and undo it, but not raise one, and gives no
+// way to set memory aside, so the others step back instead.
 type Gabriel struct {
 	On      bool          `toml:"on"`      // give your focus the machine first while it is busy
 	Outside bool          `toml:"outside"` // slow your heavy apps outside Irie too, not only Irie's sessions
 	Away    time.Duration `toml:"away"`    // with no keyboard or mouse for this long you are away, and nothing is held back; 0 = always at the computer
 	Word    time.Duration `toml:"word"`    // a session you message or start stays in your focus this long
-	Heavy   float64       `toml:"heavy"`   // an app outside Irie is heavy from this share of one CPU, in percent
+	Heavy   float64       `toml:"heavy"`   // heavy from this share of one CPU, in percent: an app outside Irie, which is slowed, or the tab you are on, for which the rest of your focus steps back
 	Spare   []string      `toml:"spare"`   // apps never slowed, by name, such as zoom.us or Music
 	Boost   time.Duration `toml:"boost"`   // how long a boost lasts: your focus gets the machine first whether it is busy or not
-	Guard   bool          `toml:"guard"`   // turn away an agent's call that would bring an app or a page to the front while you look elsewhere
+	Always  bool          `toml:"always"`  // boost whenever you are at the computer, busy or not: the rest runs slower even when the machine has room to spare
+	Guard   bool          `toml:"guard"`   // turn away an agent's call that would put a window in front of you or on the desktop you are on
 	Busy    float64       `toml:"busy"`    // busy with this many CPUs free or fewer; 0 = his own line, which he tunes (1 to start)
 	Calm    float64       `toml:"calm"`    // calm again once this many CPUs are free for 30s; 0 = his own line, which he tunes (2 to start)
 	Tune    bool          `toml:"tune"`    // each night while you are away, replay the day and move his own lines a small step at most
@@ -179,7 +415,26 @@ type Raphael struct {
 	Core  time.Duration `toml:"core"`  // how long the core's own loop may stand still before he restarts the core; 0 = never
 	Every time.Duration `toml:"every"` // how often he looks over the computer by himself; 0 = only when asked
 	Known []string      `toml:"known"` // startup items you know, by label, plist or program, which he no longer flags
+	// Rest is whether he rests idle cards while memory is short: their
+	// agents end, and their cards stay, conversation and all, until they
+	// are opened or sent a message (DESIGN §4.3).
+	Rest bool `toml:"rest"`
 }
+
+// Raguel is the arch agent who holds the council. He tallies what the
+// agents did and what it cost, by the journal, with no tokens; every Every,
+// at a quiet time, or when you ask, he holds a council: one session that
+// runs as him (+raguel) reads the tally and brings you up to Plans plans,
+// each for you to say yes or no to. A yes starts the plan as a jot.
+type Raguel struct {
+	On     bool          `toml:"on"`     // the tally, the council and his row; off, he does nothing
+	Every  time.Duration `toml:"every"`  // how often he holds a council by himself; 0 = only when asked
+	Plans  int           `toml:"plans"`  // the most plans a council brings, from 1 to MaxRaguelPlans
+	Folder string        `toml:"folder"` // where the council works and the minutes go; "" = ~/Documents/<Irie> Council
+}
+
+// MaxRaguelPlans is the most plans a council may bring.
+const MaxRaguelPlans = 10
 
 // MinRaphaelCore is the shortest arch.raphael.core: a core may be busy for
 // a moment, on a busy machine for many.
@@ -210,6 +465,11 @@ type Remote struct {
 	Port   int    `toml:"port"`   // its HTTPS port; the setup page is on the port below, over plain HTTP
 	Name   string `toml:"name"`   // what the phone calls this machine; "" = its host name
 	Listen string `toml:"listen"` // the address to listen on, such as 192.168.1.20; "" = every address of this machine
+	// Panes are the web panes of the plugins folder that phones reach,
+	// each over HTTPS at a port of its own (docs/PHONE.md §2.2): a pane's
+	// id, its plugin's name, a dot and the pane's, and the port, as
+	// "invoices.invoices" = 7390.
+	Panes map[string]int `toml:"panes"`
 }
 
 // DefaultRemotePort is the phone app's HTTPS port; the setup page is on the
@@ -222,16 +482,32 @@ const Auto = "auto"
 
 // Route is how auto picks a profile, and what goes with it (DESIGN §6.4).
 type Route struct {
-	Profiles     []string                      `toml:"profiles"`      // what auto chooses between
-	MinAccuracy  float64                       `toml:"min_accuracy"`  // a profile below this for a task's class is never chosen
-	PriorWeight  int                           `toml:"prior_weight"`  // how many outcomes the starting accuracies count as
-	Pressure     float64                       `toml:"pressure"`      // from this much of the plan's five hours used, in percent, cloud tokens cost more
-	Failover     bool                          `toml:"failover"`      // carry on a task on a cheaper profile when its session hits a usage limit
-	Delegate     bool                          `toml:"delegate"`      // tell Claude Code sessions they can hand subtasks to cheaper profiles
-	DelegateMode string                        `toml:"delegate_mode"` // the permission mode of a delegated session
-	Accuracy     map[string]map[string]float64 `toml:"accuracy"`      // starting guesses: first-time success, by profile and class
-	Cost         map[string]float64            `toml:"cost"`          // starting guesses: a task's cost relative to one on +claude
-	Words        route.Words                   `toml:"words"`         // what makes a task small, medium or hard
+	Profiles    []string `toml:"profiles"`     // what auto chooses between
+	MinAccuracy float64  `toml:"min_accuracy"` // a profile below this for a task's class is never chosen
+	// LocalMinAccuracy is min_accuracy for a local model's profile: a local
+	// model costs no tokens, so a miss costs only a retry, and its floor can
+	// sit lower to hand it more of the work.
+	LocalMinAccuracy float64                       `toml:"local_min_accuracy"`
+	PriorWeight      int                           `toml:"prior_weight"`  // how many outcomes the starting accuracies count as
+	Pressure         float64                       `toml:"pressure"`      // from this much of the plan's five hours used, in percent, cloud tokens cost more
+	Failover         bool                          `toml:"failover"`      // carry on a task on a cheaper profile when its session hits a usage limit
+	Delegate         bool                          `toml:"delegate"`      // tell Claude Code sessions they can hand subtasks to cheaper profiles
+	DelegateMode     string                        `toml:"delegate_mode"` // the permission mode of a delegated session
+	Accuracy         map[string]map[string]float64 `toml:"accuracy"`      // starting guesses: first-time success, by profile and class
+	Cost             map[string]float64            `toml:"cost"`          // starting guesses: a task's cost relative to one on +claude
+	Words            route.Words                   `toml:"words"`         // what makes a task small, medium or hard
+	Embed            RouteEmbed                    `toml:"embed"`         // a class from the tasks given one before
+}
+
+// RouteEmbed is how a task takes its class from the tasks given one before
+// (DESIGN §6.4): the nearest of them by an embedding model, which an
+// Ollama server runs.
+type RouteEmbed struct {
+	Model string `toml:"model"` // the embedding model; "" = route.words alone give classes
+	URL   string `toml:"url"`   // the Ollama server that runs it
+	// Near is the least cosine at which the nearest task decides; below it
+	// the task is unlike any, and route.words give its class.
+	Near float64 `toml:"near"`
 }
 
 // Prior returns where a profile starts, for the router.
@@ -258,6 +534,24 @@ func (r Route) Priors() map[string]route.Prior {
 	return out
 }
 
+// Bench is how a bench runs (DESIGN §6.6): several sessions of one
+// profile do the same task, each on its own, then a judge scores each,
+// makes the one result from the best of them, and rewrites the profile's
+// playbook, the rules its agents read at the start of every task.
+type Bench struct {
+	Runs    int           `toml:"runs"`    // how many sessions do the task
+	Judge   string        `toml:"judge"`   // the profile that judges them and makes the result
+	Pass    int           `toml:"pass"`    // a run scored this or more, of 100, is rated good
+	Timeout time.Duration `toml:"timeout"` // a run still at work after this is stopped and judged as it stands, unless its bench has its own (ctl bench --timeout)
+	Rules   int           `toml:"rules"`   // the most rules a playbook keeps
+	// Close closes a bench's runs and judge once its verdict is in: they
+	// go to the history, and the bench keeps their scores.
+	Close bool `toml:"close"`
+}
+
+// MaxBenchRuns is the most sessions one bench runs.
+const MaxBenchRuns = 8
+
 // Permission modes Claude Code takes (--permission-mode).
 var PermissionModes = []string{"acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan"}
 
@@ -277,7 +571,32 @@ type UI struct {
 	// unanswered before the dog force quits it and opens it again; 0 =
 	// never (DESIGN §2.4).
 	FreezeDog time.Duration `toml:"freeze_dog"`
+	// NewTabs is where a new session goes in the list (DESIGN §4.1): last,
+	// first (just under Pinned), or next, just after the session that
+	// started it, as a browser opens a tab beside the one it came from.
+	NewTabs string `toml:"new_tabs"`
+	// Bar is what the strip under the terminal shows (DESIGN §2.10): cheer,
+	// phrases of encouragement, or tips, tips for those new to it, one at a
+	// time. Its default is the brand's (internal/brand), which a company's
+	// copy may set to tips.
+	Bar string `toml:"bar"`
+	// TerminalLinks is where a link ⌘-clicked in one of the Mac app's
+	// terminals opens (docs/MAC.md, Links in the terminal): rolodex, the
+	// session's own panes, a page on a Browser card and a file of text on
+	// its Code card; or browser, the Mac's default browser, and a file's
+	// own app. ⇧⌘-click opens it in the other.
+	TerminalLinks string `toml:"terminal_links"`
 }
+
+// NewTabs are the places ui.new_tabs puts a new session.
+var NewTabs = []string{"last", "first", "next"}
+
+// Bars are what ui.bar may show.
+var Bars = []string{"cheer", "tips"}
+
+// TerminalLinks are the places ui.terminal_links opens a link in, the
+// default first.
+var TerminalLinks = []string{"rolodex", "browser"}
 
 // MinFreezeDog is the shortest ui.freeze_dog: a window busy for a moment,
 // as when the machine pages, is not frozen.
@@ -286,9 +605,10 @@ const MinFreezeDog = 3 * time.Second
 // HelperStyles are the ways ui.helper_style draws a helper.
 var HelperStyles = []string{"browser", "terminal"}
 
-// Themes are the sidebar's palettes (DESIGN §5.5), the Mac app's. Each has a
-// light and a dark set; the terminal's background picks one.
-var Themes = []string{"rosewater", "terracotta", "lilac", "evergreen"}
+// Themes are the sidebar's palettes (DESIGN §5.5), the Mac app's, which the
+// design library keeps (github.com/irie-people/roots, tokens.json). Each has a light and a dark
+// set; the terminal's background picks one.
+var Themes = roots.IDs()
 
 type Spawn struct {
 	DefaultProfile string        `toml:"default_profile"`
@@ -297,6 +617,11 @@ type Spawn struct {
 	HideTmux       bool          `toml:"hide_tmux"`
 	CloseWhenDone  bool          `toml:"close_when_done"` // close a session once its turn ends and it stays quiet for close_delay
 	CloseDelay     time.Duration `toml:"close_delay"`     // how long a finished session waits before it closes
+	// ShellAfterExit leaves the user's login shell in an agent's terminal
+	// once the agent exits by itself, in its folder, under its last
+	// screen, as a terminal's shell goes on after a program in it ends
+	// (DESIGN §2.3); off, the pane dies with the agent.
+	ShellAfterExit bool `toml:"shell_after_exit"`
 	// Teammates is what Claude Code sessions do with agent teams: run each
 	// teammate in a terminal pane of its own, which the Mac app shows beside
 	// its session (panes), or start no teams (off).
@@ -341,6 +666,22 @@ type Profile struct {
 	Cost           string            `toml:"cost"`   // what the + list says it costs, such as "free, 50 requests a day"; "" = Irie's own reading
 	Skills         *bool             `toml:"skills"` // false leaves Irie's skills out of this profile's sessions; unset = they go in
 	Arch           string            `toml:"arch"`   // the arch agent the session runs as, such as mikael (DESIGN §4.11); "" = none
+	Skill          string            `toml:"skill"`  // the skill of Irie's its sessions start on, such as chaos: the task goes to /irie:<skill> (DESIGN §4.19); "" = none
+	// Folder is where the profile's sessions run, in place, when a task
+	// names no place of its own: an agent of your own, whose CLAUDE.md,
+	// skills and records live in that folder (DESIGN §4.2). It is a /…
+	// or ~/… path. "" = a scratch folder, as for any task.
+	Folder string `toml:"folder"`
+	// FallbackModel is the model a session of the profile switches to, in
+	// place, when its own model's usage limit stops a turn, such as a Fable
+	// limit, as /model would; while that limit holds, new sessions start on
+	// it (DESIGN §6.4). "" = none: the session waits for the limit to reset.
+	FallbackModel string `toml:"fallback_model"`
+	// SDK runs the session on the Agent SDK: Irie's own pane program drives
+	// `claude -p`, instead of Claude Code's terminal app (DESIGN §3.5). It is
+	// for an API key whose credits cover the Agent SDK but not Claude Code,
+	// such as a Claude plan's monthly API credits.
+	SDK bool `toml:"sdk"`
 }
 
 // TakesSkills reports whether the profile's sessions get Irie's skills.
@@ -352,6 +693,10 @@ type LocalModel struct {
 	Runtime    string `toml:"runtime"`     // ollama | llama-server
 	MinContext int    `toml:"min_context"` // a spawn is refused below this context, in tokens
 	Enforce    bool   `toml:"enforce"`     // false: spawn anyway, with a warning, when the context or memory is short
+	// Peer is a peer whose llama-server runs the model (DESIGN §6.5): the
+	// agent runs here and reaches it through an ssh tunnel, so this
+	// machine holds none of the model. "" = this machine's own server.
+	Peer string `toml:"peer"`
 }
 
 // DefaultMinContext is Ollama's guidance for coding agents: 64k tokens.
@@ -364,6 +709,9 @@ var Runtimes = []string{"ollama", "llama-server"}
 // own, which it runs in its tmux server with the settings below, or one the
 // user runs at url.
 type Local struct {
+	// Here is whether Irie loads models on this computer. False keeps its
+	// own servers stopped and every model off it (here.go, DESIGN §6.3).
+	Here      bool              `toml:"here"`
 	Ollama    string            `toml:"ollama"`     // the ollama binary; "" = PATH, then the usual install places
 	URL       string            `toml:"url"`        // a server you run instead, such as "http://127.0.0.1:11434"; "" = Irie runs its own
 	Port      int               `toml:"port"`       // Irie's own server listens on 127.0.0.1 at this port
@@ -377,8 +725,12 @@ type Local struct {
 	LlamaServer string   `toml:"llama_server"` // the llama-server binary, any llama.cpp build; "" = PATH, then Homebrew's
 	LlamaPort   int      `toml:"llama_port"`   // it listens on 127.0.0.1 at this port
 	LlamaArgs   []string `toml:"llama_args"`   // more arguments for it, such as a build's own
+	LlamaSlots  int      `toml:"llama_slots"`  // how many sessions it serves at once, each with local.context of its own
 	Models      string   `toml:"models"`       // a folder of GGUF files it may run besides Ollama's models; "" = $XDG_DATA_HOME/irie/models
 }
+
+// MaxLlamaSlots is the most sessions Irie's llama-server serves at once.
+const MaxLlamaSlots = 16
 
 // KV cache types Ollama offers (DESIGN §6.3).
 var KVCaches = []string{"f16", "q8_0", "q4_0"}
@@ -389,7 +741,42 @@ type Usage struct {
 	// their cost, context and plan use. Irie runs the user's own status
 	// line and shows what it prints.
 	StatusLine bool `toml:"status_line"`
+	// Rebuilds is the prompt-cache meter (DESIGN §6.3): it counts each
+	// session's requests that wrote its context into the cache again
+	// instead of reading it, with what they cost at list price and what
+	// woke the session, and says what waking a cold session costs.
+	Rebuilds bool `toml:"rebuilds"`
+	// RebuildCard is how many dollars a session's rebuilds must cost in a
+	// day for its card to say how often it woke cold that day; 0 = from
+	// the first.
+	RebuildCard float64 `toml:"rebuild_card"`
+	// WakeMost is what a nudge is worth, in dollars at list price: the
+	// trod bot and the jot dog leave a session whose cache has run out be
+	// when waking it would cost more, and the trod bot leaves what it froze
+	// frozen; 0 = no limit.
+	WakeMost float64 `toml:"wake_most"`
 }
+
+// Lock is the agent locks (DESIGN §4.21): the core writes each session's
+// setup as its agent starts, and a check asks OSV.dev about the harness
+// and package versions the locks name, only when asked.
+type Lock struct {
+	// Check is whether the core asks OSV.dev itself: LockCheckOff, only
+	// when you ask (irie lock --check), or LockCheckDaily, once a day.
+	Check string `toml:"check"`
+	// OSV is the address of the OSV API a check asks, such as a mirror of
+	// your own.
+	OSV string `toml:"osv"`
+}
+
+// The values lock.check takes.
+const (
+	LockCheckOff   = "off"
+	LockCheckDaily = "daily"
+)
+
+// LockChecks are the values lock.check takes.
+var LockChecks = []string{LockCheckOff, LockCheckDaily}
 
 // Dog is the jot dog (DESIGN §4.8): it sees each task you jot down through
 // until its work has landed. When a jot's turn ends with work left in its
@@ -528,12 +915,55 @@ type Learn struct {
 	// made its choices; or teach, in its Learning style, which also leaves
 	// small parts for you to write. +explain and +teach set it for one task.
 	Tutor string `toml:"tutor"`
-	// Visual asks an agent in a tutor mode to draw a small diagram where a
-	// picture helps, which the Mac app's conversation view renders.
-	Visual    bool              `toml:"visual"`
+	// Visual gives a tutor mode pictures where a picture helps.
+	Visual bool `toml:"visual"`
+	// Pictures says who draws them: agent, the agent itself, as small
+	// diagrams in its replies, which the Mac app's conversation view
+	// renders and which cost tokens; or tile, the Teach tile, on a local
+	// model, for what the person asks to have explained, which costs none,
+	// so the agent is told to draw none.
+	Pictures string `toml:"pictures"`
+	// Library is the folder the Teach tile keeps its explanations in, as
+	// files to read and reuse, a folder in it for each project
+	// (internal/explained): ~ is the home folder, and "off" keeps none.
+	Library   string            `toml:"library"`
 	AgentTips bool              `toml:"agent_tips"` // Irie's tips under Claude Code's spinner
 	Links     map[string]string `toml:"links"`      // your own learning resources, by title, first in the Help menu's list
 }
+
+// Alerts is how macOS shows its own notices about the work done here
+// (DESIGN §4.11, Raphael), which System Settings › Notifications does not
+// list, so it can't change their style: "" leaves macOS's own, banners go
+// by themselves after a few seconds into Notification Center, and alerts
+// stay on screen until they are closed. The core puts the chosen style back
+// whenever macOS's differs, as it starts and as the setting changes.
+type Alerts struct {
+	// Background is Login Items' "Background Items Added", which comes each
+	// time a program is set to start by itself.
+	Background string `toml:"background"`
+	// Privacy is Privacy & Security's notices, such as that an app was
+	// kept from changing other apps.
+	Privacy string `toml:"privacy"`
+}
+
+// The styles alerts.* may name.
+const (
+	AlertsAsMacOS  = ""
+	AlertsBanners  = "banners"
+	AlertsAlerts   = "alerts"
+	alertsStyleErr = "must be banners, alerts or \"\" to leave macOS's own"
+)
+
+// Who draws a tutor mode's pictures (learn.pictures).
+const (
+	PicturesAgent = "agent"
+	PicturesTile  = "tile"
+)
+
+// DefaultLibrary is where the Teach tile keeps its explanations unless
+// learn.library says otherwise: among the person's documents, to read and
+// reuse.
+const DefaultLibrary = "~/Documents/" + brand.Name + "/Explained"
 
 // Tutor modes (learn.tutor), which are also the words +explain and +teach.
 const (
@@ -559,6 +989,10 @@ type Worktree struct {
 	BranchPrefix string   `toml:"branch_prefix"`
 	Copy         []string `toml:"copy"` // untracked files copied in, besides those of the repo's .worktreeinclude
 	Submodules   bool     `toml:"submodules"`
+	// Drop removes a closed session's worktree once its branch is in its
+	// repo's land branch (dog.land) and nothing else is in it or runs in
+	// it, keeping the branch; reopen adds the worktree back (DESIGN §4.5).
+	Drop bool `toml:"drop"`
 }
 
 type Tmux struct {
@@ -569,6 +1003,14 @@ type Tmux struct {
 type Journal struct {
 	KeepDays  int    `toml:"keep_days"`
 	ToolInput string `toml:"tool_input"` // summary | none
+}
+
+// Context is the context store, where each session's conversation is kept
+// in git, a commit per turn (DESIGN §4.13).
+type Context struct {
+	// KeepDays is how long a closed session's context stays once its newest
+	// turn is that many days old; 0 keeps every context for good.
+	KeepDays int `toml:"keep_days"`
 }
 
 // Hold is how long a paused agent may be held. Hook timeouts are set above
@@ -594,12 +1036,13 @@ const (
 // but takes the machine's memory (DESIGN §6.4).
 func Default() Config {
 	return Config{
-		UI: UI{SidebarWidth: 34, FocusKey: "C-]", FlipKey: `C-\`, View: "conversation", MaxSubRows: 6, RedOnDone: false, Ghostty: "auto", HelperStyle: "browser", Theme: "rosewater", FreezeDog: 10 * time.Second},
+		UI: UI{SidebarWidth: 34, FocusKey: "C-]", FlipKey: `C-\`, View: "conversation", MaxSubRows: 6, RedOnDone: false, Ghostty: "auto", HelperStyle: "browser", Theme: "rosewater", FreezeDog: 10 * time.Second, NewTabs: "last", Bar: brand.Bar, TerminalLinks: "rolodex"},
 		Spawn: Spawn{
 			DefaultProfile: Auto,
 			ReadyTimeout:   30 * time.Second,
 			HideTmux:       true,
 			CloseDelay:     30 * time.Second,
+			ShellAfterExit: true,
 			Teammates:      "off",
 			FollowUpWindow: 2 * time.Minute,
 			FollowUpDelay:  8 * time.Second,
@@ -656,20 +1099,48 @@ func Default() Config {
 				Env:            map[string]string{},
 				Arch:           "mikael",
 			},
+			// Raguel's council: a session that runs as him reads the tally
+			// and drafts the plans (DESIGN §4.11).
+			"raguel": {
+				Harness:        "claude-code",
+				Command:        "claude",
+				Model:          "claude-opus-5-5",
+				Effort:         "high",
+				PermissionMode: "auto",
+				Args:           []string{},
+				Env:            map[string]string{},
+				Arch:           "raguel",
+			},
+			// The chaos monkey: it tries to break what the task names, in a
+			// copy of its own, and reports what broke (DESIGN §4.19).
+			"chaos": {
+				Harness:        "claude-code",
+				Command:        "claude",
+				Model:          "claude-opus-5-5",
+				Effort:         "high",
+				PermissionMode: "auto",
+				Args:           []string{},
+				Env:            map[string]string{},
+				Skill:          "chaos",
+			},
 		},
-		Local: Local{Port: 11435, Context: DefaultMinContext, KVCache: "q8_0", Env: map[string]string{}, LlamaPort: 11436, LlamaArgs: []string{}},
+		Local: Local{Here: true, Port: 11435, Context: DefaultMinContext, KVCache: "q8_0", Env: map[string]string{}, LlamaPort: 11436, LlamaArgs: []string{}, LlamaSlots: 1},
 		Route: DefaultRoute(),
+		Bench: Bench{Runs: 3, Judge: "claude", Pass: 70, Timeout: time.Hour, Rules: 30, Close: true},
 		Repos: Repos{Roots: []string{}, Aliases: map[string]string{}},
 		Worktree: Worktree{
 			Base:         "",
-			BranchPrefix: "irie/",
+			BranchPrefix: brand.Slug + "/",
 			Copy:         []string{".claude/settings.local.json", "CLAUDE.local.md"},
 			Submodules:   true,
+			Drop:         true,
 		},
-		Tmux:    Tmux{Socket: "irie"},
+		Tmux:    Tmux{Socket: brand.Slug},
 		Journal: Journal{KeepDays: 30, ToolInput: "summary"},
+		Context: Context{KeepDays: 30},
 		Hold:    Hold{Max: 24 * time.Hour},
-		Usage:   Usage{StatusLine: true},
+		Usage:   Usage{StatusLine: true, Rebuilds: true, RebuildCard: 1, WakeMost: 4},
+		Lock:    Lock{Check: LockCheckOff, OSV: "https://api.osv.dev"},
 		Skills:  Skills{Enabled: true, Disabled: []string{}},
 		Dog:     Dog{Watch: true, Nudges: 2, Land: map[string]string{}},
 		Env:     Env{Capture: "login-shell"},
@@ -682,29 +1153,42 @@ func Default() Config {
 		Arch: Arch{
 			Mikael:  Mikael{On: true, Door: true, Good: []string{}},
 			Gabriel: Gabriel{On: true, Outside: true, Away: 5 * time.Minute, Word: 10 * time.Minute, Heavy: 50, Spare: GabrielSpare(), Boost: time.Hour, Guard: true, Tune: true},
-			Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}},
+			Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true},
+			Raguel:  Raguel{On: true, Plans: 5},
 		},
-		Remote: Remote{Port: DefaultRemotePort},
-		Place:  Place{Mode: PlaceLocal, HeadroomCPUs: 2, HeadroomGiB: 2},
-		Learn:  Learn{Tutor: TutorOff, Visual: true, AgentTips: true, Links: map[string]string{}},
+		Remote:   Remote{Port: DefaultRemotePort},
+		Place:    Place{Mode: PlaceLocal, HeadroomCPUs: 2, HeadroomGiB: 2},
+		Learn:    Learn{Tutor: TutorOff, Visual: true, Pictures: PicturesAgent, Library: DefaultLibrary, AgentTips: true, Links: map[string]string{}},
+		Browser:  Browser{Connector: "off", Headless: true, Idle: BrowserIdle, Search: BrowserSearch},
+		Anon:     Anon{Route: AnonMullvad, Countries: []string{}, Owned: true, Search: true, SearchPort: 8888, SearchRoute: AnonMullvad, Browser: true, TorPort: 9150},
+		Mail:     defaultMail(),
+		Yoink:    defaultYoink(),
+		Chat:     defaultChat(),
+		Obsidian: defaultObsidian(),
+		Jammin:   defaultJammin(),
+		Variorum: Variorum{Tab: true},
+		VPN:      VPN{On: brand.VPNs != "", Provider: VPNOffered()[0], Server: brand.VPNServer},
+		Plugins:  Plugins{VPN: true, Privacy: true, Writing: true, Mail: true, Bitwarden: true, Terms: true, Extension: true, Chat: true, Obsidian: true, Jammin: true, Manifests: map[string]bool{}},
 	}
 }
 
 // DefaultRoute is where routing starts (DESIGN §6.4). The accuracies are
 // guesses, which the user's own outcomes replace; with the floor at 85%
-// they keep hard work on claude. The costs follow Anthropic's list prices:
-// Sonnet 5.5 costs half as much as Opus 5.5 per token and spends fewer
-// thinking tokens at medium effort than at max, and Haiku 5.5 costs a
-// fortieth. A local model costs no tokens.
+// they keep hard work on claude, and a local model, at 60%, takes small
+// work. The costs follow Anthropic's list prices: Sonnet 5.5 costs half as
+// much as Opus 5.5 per token and spends fewer thinking tokens at medium
+// effort than at max, and Haiku 5.5 costs a fortieth. A local model costs
+// no tokens.
 func DefaultRoute() Route {
 	return Route{
-		Profiles:     []string{"local", "haiku", "sonnet", "claude"},
-		MinAccuracy:  0.85,
-		PriorWeight:  10,
-		Pressure:     80,
-		Failover:     true,
-		Delegate:     true,
-		DelegateMode: "acceptEdits",
+		Profiles:         []string{"local", "haiku", "sonnet", "claude"},
+		MinAccuracy:      0.85,
+		LocalMinAccuracy: 0.6,
+		PriorWeight:      10,
+		Pressure:         80,
+		Failover:         true,
+		Delegate:         true,
+		DelegateMode:     "acceptEdits",
 		Accuracy: map[string]map[string]float64{
 			"local":  {route.Small: 0.85, route.Medium: 0.40, route.Hard: 0.05},
 			"haiku":  {route.Small: 0.92, route.Medium: 0.70, route.Hard: 0.30},
@@ -717,6 +1201,11 @@ func DefaultRoute() Route {
 			Medium: slices.Clone(route.DefaultWords.Medium),
 			Hard:   slices.Clone(route.DefaultWords.Hard),
 		},
+		// The user's own Ollama, at its usual address: Irie's own server
+		// holds one model, which an embedding would push out. Its cosines
+		// run from about 0.7 up, so 0.75 hands only tasks unlike every
+		// labelled one to the words.
+		Embed: RouteEmbed{Model: "embeddinggemma-2:270m", URL: "http://127.0.0.1:11434", Near: 0.75},
 	}
 }
 
@@ -772,35 +1261,58 @@ func Parse(data []byte, path string) (Config, error) {
 	// Sections decode over the defaults. Profiles decode one by one, so a file
 	// that sets only profiles.claude.model keeps that profile's other defaults.
 	file := struct {
-		UI       *UI                       `toml:"ui"`
-		Spawn    *Spawn                    `toml:"spawn"`
-		Profiles map[string]toml.Primitive `toml:"profiles"`
-		Local    *Local                    `toml:"local"`
-		Route    *Route                    `toml:"route"`
-		Repos    *Repos                    `toml:"repos"`
-		Worktree *Worktree                 `toml:"worktree"`
-		Tmux     *Tmux                     `toml:"tmux"`
-		Journal  *Journal                  `toml:"journal"`
-		Hold     *Hold                     `toml:"hold"`
-		Usage    *Usage                    `toml:"usage"`
-		Skills   *Skills                   `toml:"skills"`
-		Dog      *Dog                      `toml:"dog"`
-		Trod     *Trod                     `toml:"trod"`
-		Lid      *Lid                      `toml:"lid"`
-		Arch     *Arch                     `toml:"arch"`
-		Remote   *Remote                   `toml:"remote"`
-		Place    *Place                    `toml:"place"`
-		Peers    map[string]Peer           `toml:"peers"`
-		Env      *Env                      `toml:"env"`
-		Learn    *Learn                    `toml:"learn"`
-		VPN      *VPN                      `toml:"vpn"`
-	}{UI: &c.UI, Spawn: &c.Spawn, Local: &c.Local, Route: &c.Route, Repos: &c.Repos, Worktree: &c.Worktree, Tmux: &c.Tmux, Journal: &c.Journal, Hold: &c.Hold, Usage: &c.Usage, Skills: &c.Skills, Dog: &c.Dog, Trod: &c.Trod, Lid: &c.Lid, Arch: &c.Arch, Remote: &c.Remote, Place: &c.Place, Env: &c.Env, VPN: &c.VPN, Learn: &c.Learn}
+		UI        *UI                       `toml:"ui"`
+		Spawn     *Spawn                    `toml:"spawn"`
+		Profiles  map[string]toml.Primitive `toml:"profiles"`
+		Local     *Local                    `toml:"local"`
+		Route     *Route                    `toml:"route"`
+		Bench     *Bench                    `toml:"bench"`
+		Repos     *Repos                    `toml:"repos"`
+		Worktree  *Worktree                 `toml:"worktree"`
+		Tmux      *Tmux                     `toml:"tmux"`
+		Journal   *Journal                  `toml:"journal"`
+		Context   *Context                  `toml:"context"`
+		Hold      *Hold                     `toml:"hold"`
+		Usage     *Usage                    `toml:"usage"`
+		Lock      *Lock                     `toml:"lock"`
+		Skills    *Skills                   `toml:"skills"`
+		Dog       *Dog                      `toml:"dog"`
+		Trod      *Trod                     `toml:"trod"`
+		Lid       *Lid                      `toml:"lid"`
+		Arch      *Arch                     `toml:"arch"`
+		Remote    *Remote                   `toml:"remote"`
+		Place     *Place                    `toml:"place"`
+		Peers     map[string]Peer           `toml:"peers"`
+		Env       *Env                      `toml:"env"`
+		Learn     *Learn                    `toml:"learn"`
+		Alerts    *Alerts                   `toml:"alerts"`
+		VPN       *VPN                      `toml:"vpn"`
+		Browser   *Browser                  `toml:"browser"`
+		Anon      *Anon                     `toml:"anon"`
+		Markets   *Markets                  `toml:"markets"`
+		Variorum  *Variorum                 `toml:"variorum"`
+		Mail      *Mail                     `toml:"mail"`
+		Extension *Extension                `toml:"extension"`
+		Yoink     *Yoink                    `toml:"yoink"`
+		Chat      *Chat                     `toml:"chat"`
+		Obsidian  *Obsidian                 `toml:"obsidian"`
+		Jammin    *Jammin                   `toml:"jammin"`
+		Plugins   *Plugins                  `toml:"plugins"`
+
+		Materialize *Materialize `toml:"materialize"`
+	}{Materialize: &c.Materialize, Plugins: &c.Plugins, Markets: &c.Markets, Variorum: &c.Variorum, Mail: &c.Mail, Extension: &c.Extension, Yoink: &c.Yoink, Chat: &c.Chat, Obsidian: &c.Obsidian, Jammin: &c.Jammin, Browser: &c.Browser, Anon: &c.Anon, UI: &c.UI, Spawn: &c.Spawn, Local: &c.Local, Route: &c.Route, Bench: &c.Bench, Repos: &c.Repos, Worktree: &c.Worktree, Tmux: &c.Tmux, Journal: &c.Journal, Context: &c.Context, Hold: &c.Hold, Usage: &c.Usage, Lock: &c.Lock, Skills: &c.Skills, Dog: &c.Dog, Trod: &c.Trod, Lid: &c.Lid, Arch: &c.Arch, Remote: &c.Remote, Place: &c.Place, Env: &c.Env, VPN: &c.VPN, Learn: &c.Learn, Alerts: &c.Alerts}
 	md, err := toml.Decode(string(data), &file)
 	if err != nil {
 		return c, fmt.Errorf("config %s: %w", path, err)
 	}
 	if file.Peers != nil {
 		c.Peers = file.Peers
+	}
+	// The VPN was the privacy plugin's until 2026-11-14 (DESIGN §4.18): a
+	// file that turned that plugin off, and says nothing of the VPN's own,
+	// keeps the VPN off too.
+	if md.IsDefined("plugins", "privacy") && !c.Plugins.Privacy && !md.IsDefined("plugins", "vpn") {
+		c.Plugins.VPN = false
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Profiles)) {
 		p, ok := c.Profiles[name]
@@ -865,8 +1377,14 @@ func Parse(data []byte, path string) (Config, error) {
 	if c.Arch.Gabriel.Spare == nil {
 		c.Arch.Gabriel.Spare = []string{}
 	}
+	if c.Plugins.Manifests == nil {
+		c.Plugins.Manifests = map[string]bool{}
+	}
 	if c.Spawn.Preferences == nil {
 		c.Spawn.Preferences = []string{}
+	}
+	if c.Mail.Accounts == nil {
+		c.Mail.Accounts = map[string]MailAccount{}
 	}
 	fillRoute(&c.Route)
 	if keys := md.Undecoded(); len(keys) > 0 {
@@ -888,6 +1406,9 @@ var (
 	repoName    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	branchChars = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	skillName   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`) // the Agent Skills spec's names
+	// paneID is a plugin pane's id: a manifest's name, a dot and its
+	// [panes.<id>] table's (internal/plugins).
+	paneID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*\.[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
 // hasPrior reports whether a route profile has an accuracy for every class
@@ -958,8 +1479,17 @@ func (c Config) Validate() error {
 	if !slices.Contains(TeammateModes, c.Spawn.Teammates) {
 		bad("spawn.teammates = %q: must be panes or off", c.Spawn.Teammates)
 	}
+	if !slices.Contains(Bars, c.UI.Bar) {
+		bad("ui.bar = %q: must be cheer or tips", c.UI.Bar)
+	}
+	if !slices.Contains(NewTabs, c.UI.NewTabs) {
+		bad("ui.new_tabs = %q: must be last, first or next", c.UI.NewTabs)
+	}
 	if !slices.Contains(HelperStyles, c.UI.HelperStyle) {
 		bad("ui.helper_style = %q: must be browser or terminal", c.UI.HelperStyle)
+	}
+	if !slices.Contains(TerminalLinks, c.UI.TerminalLinks) {
+		bad("ui.terminal_links = %q: must be rolodex or browser", c.UI.TerminalLinks)
 	}
 	if !slices.Contains(Themes, c.UI.Theme) {
 		bad("ui.theme = %q: must be one of %s", c.UI.Theme, strings.Join(Themes, ", "))
@@ -971,7 +1501,18 @@ func (c Config) Validate() error {
 		bad("spawn.default_profile = %q: no such profile, and not auto", c.Spawn.DefaultProfile)
 	}
 	if _, ok := c.Profiles[Auto]; ok {
-		bad("profiles.%s: auto is Irie's router; give the profile another name", Auto)
+		bad("profiles.%s: auto is "+brand.Name+"'s router; give the profile another name", Auto)
+	}
+	for _, a := range [][2]string{{"alerts.background", c.Alerts.Background}, {"alerts.privacy", c.Alerts.Privacy}} {
+		if v := a[1]; v != AlertsAsMacOS && v != AlertsBanners && v != AlertsAlerts {
+			bad("%s = %q: "+alertsStyleErr, a[0], v)
+		}
+	}
+	if c.Learn.Pictures != PicturesAgent && c.Learn.Pictures != PicturesTile {
+		bad("learn.pictures = %q: must be agent or tile", c.Learn.Pictures)
+	}
+	if l := c.Learn.Library; l != "off" && !filepath.IsAbs(l) && !strings.HasPrefix(l, "~/") {
+		bad("learn.library = %q: must be a folder, absolute or from ~/, or off", l)
 	}
 	if !slices.Contains(TutorModes, c.Learn.Tutor) {
 		bad("learn.tutor = %q: must be off, explain or teach", c.Learn.Tutor)
@@ -979,6 +1520,11 @@ func (c Config) Validate() error {
 	for _, m := range []string{TutorExplain, TutorTeach} {
 		if _, ok := c.Profiles[m]; ok {
 			bad("profiles.%s: +%s is tutor mode's word; give the profile another name", m, m)
+		}
+	}
+	for _, m := range []string{"anon", "tor"} {
+		if _, ok := c.Profiles[m]; ok {
+			bad("profiles.%s: +%s is anonymous research's word (§4.16); give the profile another name", m, m)
 		}
 	}
 	for _, title := range slices.Sorted(maps.Keys(c.Learn.Links)) {
@@ -997,6 +1543,33 @@ func (c Config) Validate() error {
 	}
 	if r.MinAccuracy <= 0 || r.MinAccuracy > 1 {
 		bad("route.min_accuracy = %v: must be above 0 and at most 1", r.MinAccuracy)
+	}
+	if r.LocalMinAccuracy <= 0 || r.LocalMinAccuracy > 1 {
+		bad("route.local_min_accuracy = %v: must be above 0 and at most 1", r.LocalMinAccuracy)
+	}
+	if e := r.Embed; e.Model != "" {
+		if u, err := url.Parse(e.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			bad("route.embed.url = %q: must be an http or https address, such as http://127.0.0.1:11434", e.URL)
+		}
+		if e.Near < 0 || e.Near >= 1 {
+			bad("route.embed.near = %v: must be from 0 to below 1", e.Near)
+		}
+	}
+	b := c.Bench
+	if b.Runs < 1 || b.Runs > MaxBenchRuns {
+		bad("bench.runs = %d: must be from 1 to %d", b.Runs, MaxBenchRuns)
+	}
+	if _, ok := c.Profiles[b.Judge]; !ok {
+		bad("bench.judge = %q: must be a profile", b.Judge)
+	}
+	if b.Pass < 1 || b.Pass > 100 {
+		bad("bench.pass = %d: must be from 1 to 100", b.Pass)
+	}
+	if b.Timeout < time.Minute {
+		bad("bench.timeout = %v: must be at least a minute", b.Timeout)
+	}
+	if b.Rules < 1 || b.Rules > 200 {
+		bad("bench.rules = %d: must be from 1 to 200", b.Rules)
 	}
 	if r.PriorWeight < 0 {
 		bad("route.prior_weight = %d: must not be negative", r.PriorWeight)
@@ -1050,6 +1623,25 @@ func (c Config) Validate() error {
 		if strings.ContainsAny(p.Cost, "\n\r") {
 			bad("profiles.%s.cost: must be one line", name)
 		}
+		if f := p.Folder; f != "" && (strings.ContainsAny(f, "\n\r") || !filepath.IsAbs(f) && f != "~" && !strings.HasPrefix(f, "~/")) {
+			bad("profiles.%s.folder = %q: must be a /… or ~/… path", name, f)
+		}
+		if p.SDK && p.Harness != "claude-code" {
+			bad("profiles.%s.sdk: only the claude-code harness runs on the Agent SDK", name)
+		}
+		// The switch types /model into the agent's terminal (DESIGN §6.4).
+		if f := p.FallbackModel; f != "" {
+			switch {
+			case p.Harness != "claude-code" || p.Local != nil || p.SDK:
+				bad("profiles.%s.fallback_model: only a Claude Code profile on Anthropic's models, in its terminal, switches models at a usage limit", name)
+			case f != strings.TrimSpace(f) || strings.ContainsAny(f, " \t\r\n"):
+				bad("profiles.%s.fallback_model = %q: must be one model name, such as claude-opus-5-5", name, f)
+			case f == p.Model:
+				bad("profiles.%s.fallback_model = %q: is the profile's own model", name, f)
+			case slices.Contains(p.Args, "--disable-slash-commands"):
+				bad("profiles.%s.fallback_model: the switch types /model, which --disable-slash-commands in args turns off", name)
+			}
+		}
 		if p.Arch != "" {
 			if a, ok := arch.Get(p.Arch); !ok || !a.Call {
 				bad("profiles.%s.arch = %q: the arch agents a session can run as are %s", name, p.Arch, strings.Join(arch.Callable(), ", "))
@@ -1061,6 +1653,17 @@ func (c Config) Validate() error {
 				bad("profiles.%s.args: a profile that runs as an arch agent passes no --agent or --agents of its own", name)
 			}
 		}
+		// Whether the skill is one of Irie's, and on, the spawn checks, and
+		// says why when it isn't (internal/core/guide.go).
+		switch s := p.Skill; {
+		case s == "":
+		case !skillName.MatchString(s) || len(s) > 64:
+			bad("profiles.%s.skill = %q: not a skill's name: lowercase letters, digits and single hyphens, at most 64", name, s)
+		case p.Harness != "claude-code":
+			bad("profiles.%s.skill: only the claude-code harness starts on a skill of %s's yet", name, brand.Name)
+		case !p.TakesSkills():
+			bad("profiles.%s.skill: a profile that starts on a skill takes %s's skills; drop skills = false", name, brand.Name)
+		}
 		if l := p.Local; l != nil {
 			switch {
 			case !slices.Contains(Runtimes, l.Runtime):
@@ -1069,8 +1672,12 @@ func (c Config) Validate() error {
 				bad("profiles.%s.local: only the claude-code harness runs on a local model yet", name)
 			case l.MinContext < 1:
 				bad("profiles.%s.local.min_context = %d: must be positive", name, l.MinContext)
-			case (c.Local.URL == "" || l.Runtime == "llama-server") && l.MinContext > c.Local.Context:
-				bad("profiles.%s.local.min_context = %d is above local.context = %d, so Irie's own server could never run it", name, l.MinContext, c.Local.Context)
+			case l.Peer != "" && l.Runtime != "llama-server":
+				bad("profiles.%s.local.peer: only a llama-server profile runs on a peer's server", name)
+			case l.Peer != "" && strings.ContainsAny(l.Peer, " /\t"):
+				bad("profiles.%s.local.peer = %q: must be a peer's name, as "+brand.Slug+" peer list shows it", name, l.Peer)
+			case l.Peer == "" && (c.Local.URL == "" || l.Runtime == "llama-server") && l.MinContext > c.Local.Context:
+				bad("profiles.%s.local.min_context = %d is above local.context = %d, so "+brand.Name+"'s own server could never run it", name, l.MinContext, c.Local.Context)
 			}
 		}
 		if p.Harness != "generic" {
@@ -1108,12 +1715,15 @@ func (c Config) Validate() error {
 	for _, a := range c.Local.LlamaArgs {
 		for _, own := range []string{"-m", "--model", "--host", "--port", "-c", "--ctx-size", "-np", "--parallel", "--alias", "-a"} {
 			if a == own || strings.HasPrefix(a, own+"=") {
-				bad("local.llama_args: %s is Irie's to set; use local.models, local.llama_port or local.context", own)
+				bad("local.llama_args: %s is "+brand.Name+"'s to set; use local.models, local.llama_port, local.context or local.llama_slots", own)
 			}
 		}
 	}
 	if c.Local.Context < 2048 {
 		bad("local.context = %d: must be at least 2048 tokens", c.Local.Context)
+	}
+	if c.Local.LlamaSlots < 1 || c.Local.LlamaSlots > MaxLlamaSlots {
+		bad("local.llama_slots = %d: must be from 1 to %d", c.Local.LlamaSlots, MaxLlamaSlots)
 	}
 	if !slices.Contains(KVCaches, c.Local.KVCache) {
 		bad("local.kv_cache = %q: must be one of %s", c.Local.KVCache, strings.Join(KVCaches, ", "))
@@ -1122,7 +1732,7 @@ func (c Config) Validate() error {
 		bad("local.memory_gib = %d: must not be negative", c.Local.MemoryGiB)
 	}
 	if _, ok := c.Local.Env["OLLAMA_HOST"]; ok {
-		bad("local.env: OLLAMA_HOST is Irie's to set; use local.port, or local.url for a server you run")
+		bad("local.env: OLLAMA_HOST is " + brand.Name + "'s to set; use local.port, or local.url for a server you run")
 	}
 	for _, r := range c.Repos.Roots {
 		if !pathLike(r) {
@@ -1144,7 +1754,7 @@ func (c Config) Validate() error {
 		bad("worktree.base = %q: must name a commit, such as HEAD", c.Worktree.Base)
 	}
 	if !branchPrefix(c.Worktree.BranchPrefix) {
-		bad("worktree.branch_prefix = %q: must be able to start a git branch name, such as irie/", c.Worktree.BranchPrefix)
+		bad("worktree.branch_prefix = %q: must be able to start a git branch name, such as "+brand.Slug+"/", c.Worktree.BranchPrefix)
 	}
 	for _, f := range c.Worktree.Copy {
 		if !inRepo(f) {
@@ -1163,15 +1773,36 @@ func (c Config) Validate() error {
 	if c.Journal.KeepDays < 1 {
 		bad("journal.keep_days = %d: must be at least 1", c.Journal.KeepDays)
 	}
+	if c.Context.KeepDays < 0 {
+		bad("context.keep_days = %d: must be 0, to keep contexts for good, or more", c.Context.KeepDays)
+	}
 	if c.Journal.ToolInput != "summary" && c.Journal.ToolInput != "none" {
 		bad("journal.tool_input = %q: must be summary or none", c.Journal.ToolInput)
 	}
 	if c.Hold.Max <= 0 {
 		bad("hold.max = %v: must be positive", c.Hold.Max)
 	}
+	if c.Usage.RebuildCard < 0 {
+		bad("usage.rebuild_card = %v: must not be negative", c.Usage.RebuildCard)
+	}
+	if c.Usage.WakeMost < 0 {
+		bad("usage.wake_most = %v: must be 0, for no limit, or more", c.Usage.WakeMost)
+	}
+	if !slices.Contains(LockChecks, c.Lock.Check) {
+		bad("lock.check = %q: must be off or daily", c.Lock.Check)
+	}
+	if u, err := url.Parse(c.Lock.OSV); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		bad("lock.osv = %q: must be an address such as https://api.osv.dev", c.Lock.OSV)
+	}
 	for _, n := range c.Skills.Disabled {
 		if !skillName.MatchString(n) || len(n) > 64 {
 			bad("skills.disabled: %q is not a skill's name: lowercase letters, digits and single hyphens, at most 64", n)
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(c.Plugins.Manifests)) {
+		// A manifest's name is its file's: plugins/<name>.toml.
+		if !skillName.MatchString(n) || len(n) > 64 {
+			bad("plugins.manifests: %q is not a manifest's name: lowercase letters, digits and single hyphens, at most 64, as its file plugins/%s.toml has", n, n)
 		}
 	}
 	if c.Dog.Nudges < 0 {
@@ -1181,7 +1812,7 @@ func (c Config) Validate() error {
 		branch := c.Dog.Land[repo]
 		switch {
 		case strings.TrimSpace(repo) == "":
-			bad("dog.land: a repo needs a name, such as irie")
+			bad("dog.land: a repo needs a name, such as " + brand.Slug)
 		case !branchChars.MatchString(branch) || strings.HasPrefix(branch, "-") || strings.Contains(branch, ".."):
 			bad("dog.land.%s = %q: must name a branch, such as live", repo, branch)
 		}
@@ -1224,7 +1855,7 @@ func (c Config) Validate() error {
 	checkLines(bad, "trod.rules", n.Rules, maxTrodLines, "every message the trod bot sends")
 	checkLines(bad, "trod.guidelines", n.Guidelines, maxTrodLines, "every message the trod bot sends")
 	checkLines(bad, "spawn.preferences", c.Spawn.Preferences, maxPreferences, "what every session is told as it starts")
-	checkLines(bad, "arch.mikael.good", c.Arch.Mikael.Good, maxGoodLines, "what every session Mikael is with hears")
+	checkLines(bad, "arch.mikael.good", c.Arch.Mikael.Good, maxGoodLines, "what every session "+brand.Mikael+" is with hears")
 	g := c.Arch.Gabriel
 	if g.Away < 0 || g.Word < 0 {
 		bad("arch.gabriel.away and arch.gabriel.word must not be negative")
@@ -1240,7 +1871,7 @@ func (c Config) Validate() error {
 	if g.Boost < time.Minute || g.Boost > MaxBoost {
 		bad("arch.gabriel.boost = %v: must be from 1m to %v", g.Boost, MaxBoost)
 	}
-	checkLines(bad, "arch.gabriel.spare", g.Spare, 100, "the apps Gabriel never slows")
+	checkLines(bad, "arch.gabriel.spare", g.Spare, 100, "the apps "+brand.Gabriel+" never slows")
 	ra := c.Arch.Raphael
 	if ra.Core != 0 && ra.Core < MinRaphaelCore {
 		bad("arch.raphael.core = %v: must be 0s, for never, or at least %v", ra.Core, MinRaphaelCore)
@@ -1248,7 +1879,17 @@ func (c Config) Validate() error {
 	if ra.Every != 0 && ra.Every < 10*time.Minute {
 		bad("arch.raphael.every = %v: must be 0s, for only when asked, or at least 10m", ra.Every)
 	}
-	checkLines(bad, "arch.raphael.known", ra.Known, 200, "the startup items Raphael no longer flags")
+	checkLines(bad, "arch.raphael.known", ra.Known, 200, "the startup items "+brand.Raphael+" no longer flags")
+	rg := c.Arch.Raguel
+	if rg.Every < 0 {
+		bad("arch.raguel.every = %v: must not be negative; 0s for only when asked", rg.Every)
+	}
+	if rg.Plans < 1 || rg.Plans > MaxRaguelPlans {
+		bad("arch.raguel.plans = %d: must be from 1 to %d", rg.Plans, MaxRaguelPlans)
+	}
+	if f := rg.Folder; f != "" && !filepath.IsAbs(f) && f != "~" && !strings.HasPrefix(f, "~/") {
+		bad("arch.raguel.folder = %q: must be an absolute path or start with ~/; \"\" for ~/Documents/%s Council", f, brand.Name)
+	}
 	switch c.Place.Mode {
 	case PlaceLocal, PlaceAuto:
 	default:
@@ -1277,13 +1918,181 @@ func (c Config) Validate() error {
 	if strings.ContainsFunc(rm.Name, unicode.IsControl) || utf8.RuneCountInString(rm.Name) > 60 {
 		bad("remote.name = %q: must be one line of at most 60 characters", rm.Name)
 	}
-	if m := c.VPN.Mullvad; m != "" && !pathLike(m) {
+	paneAt := map[int]string{}
+	for _, id := range slices.Sorted(maps.Keys(rm.Panes)) {
+		port := rm.Panes[id]
+		switch {
+		case !paneID.MatchString(id):
+			bad("remote.panes: %q isn't a pane's id: its plugin's name, a dot and the pane's, as \"invoices.invoices\" = 7390", id)
+		case port < 1024 || port > 65535:
+			bad("remote.panes.%q = %d: must be a port from 1024 to 65535", id, port)
+		case port == rm.Port || port == rm.Port-1:
+			bad("remote.panes.%q = %d: the phone app has that port (remote.port and the one below it)", id, port)
+		case paneAt[port] != "":
+			bad("remote.panes.%q = %d: %s has that port too", id, port, paneAt[port])
+		}
+		paneAt[port] = id
+	}
+	v := c.VPN
+	if offered := VPNOffered(); !slices.Contains(offered, v.Provider) {
+		if slices.Contains(VPNKinds, v.Provider) {
+			bad("vpn.provider = %q: this copy of %s offers %s", v.Provider, brand.Name, strings.Join(offered, ", "))
+		} else {
+			bad("vpn.provider = %q: must be one of %s", v.Provider, strings.Join(offered, ", "))
+		}
+	}
+	if m := v.Mullvad; m != "" && !pathLike(m) {
 		bad("vpn.mullvad = %q: must be an absolute or ~ path, or empty for the usual places", m)
 	}
+	if m := v.CLI; m != "" && !pathLike(m) {
+		bad("vpn.cli = %q: must be an absolute or ~ path, or empty for where the VPN's app puts it", m)
+	}
+	if strings.ContainsFunc(v.Server, unicode.IsControl) || len(v.Server) > 200 {
+		bad("vpn.server = %q: must be one line of at most 200 characters", v.Server)
+	}
+	for key, argv := range map[string][]string{"vpn.status": v.Status, "vpn.connect": v.Connect, "vpn.disconnect": v.Disconnect} {
+		if len(argv) > 0 && (argv[0] == "" || strings.HasPrefix(argv[0], "-")) {
+			bad("%s = %q: must start with the program, by its path or its name", key, argv)
+		}
+	}
+	for key, pattern := range map[string]string{"vpn.connected": v.Connected, "vpn.connecting": v.Connecting} {
+		if _, err := regexp.Compile(pattern); err != nil {
+			bad("%s = %q: must be a regular expression: %v", key, pattern, err)
+		}
+	}
+	if f := c.Markets.Folder; f != "" && !pathLike(f) {
+		bad("markets.folder = %q: must be an absolute or ~ path to the folder that holds your map, or empty for none", f)
+	}
+	br := c.Browser
+	if !slices.Contains(BrowserConnectors, br.Connector) {
+		bad("browser.connector = %q: must be on or off", br.Connector)
+	}
+	if br.Path != "" && !pathLike(br.Path) {
+		bad("browser.path = %q: must be an absolute or ~ path to the browser's executable, or empty for Mullvad Browser", br.Path)
+	} else if strings.HasSuffix(strings.TrimSuffix(br.Path, "/"), ".app") {
+		bad("browser.path = %q: names an app; give the executable inside it, such as …/Contents/MacOS/mullvadbrowser", br.Path)
+	}
+	if br.Idle < 0 {
+		bad("browser.idle = %s: must be 0 or more", br.Idle)
+	}
+	if br.Proxy != "" {
+		if _, _, err := ParseProxy(br.Proxy); err != nil {
+			bad("browser.proxy = %q: %v", br.Proxy, err)
+		}
+	}
+	if u, err := url.Parse(br.Search); br.Search != "" && (err != nil || (u.Scheme != "https" && u.Scheme != "http") || !strings.Contains(br.Search, "%s")) {
+		bad("browser.search = %q: must be an http or https address with %%s where the query goes", br.Search)
+	}
+	an := c.Anon
+	for k, v := range map[string]string{"anon.route": an.Route, "anon.search_route": an.SearchRoute} {
+		if !slices.Contains(AnonRoutes, v) {
+			bad("%s = %q: must be mullvad or tor", k, v)
+		}
+	}
+	for i, cc := range an.Countries {
+		if len(cc) != 2 || strings.ToLower(cc) != cc || strings.Trim(cc, "abcdefghijklmnopqrstuvwxyz") != "" {
+			bad("anon.countries[%d] = %q: must be a country's two-letter code in lower case, as Mullvad's relays have, such as \"se\"", i, cc)
+		}
+	}
+	for k, v := range map[string]int{"anon.search_port": an.SearchPort, "anon.tor_port": an.TorPort} {
+		if v < 1024 || v > 65000 {
+			bad("%s = %d: must be a port from 1024 to 65000", k, v)
+		}
+	}
+	if an.SearchPort >= an.TorPort && an.SearchPort < an.TorPort+100 {
+		bad("anon.search_port = %d: the hundred ports from anon.tor_port = %d are the Tor compartments'", an.SearchPort, an.TorPort)
+	}
+	if an.Tor != "" && !pathLike(an.Tor) {
+		bad("anon.tor = %q: must be an absolute or ~ path, or empty for the usual places", an.Tor)
+	}
+	checkMail(c.Mail, bad)
+	checkExtension(c.Extension, bad)
+	checkMaterialize(c.Materialize, bad)
+	checkYoink(c.Yoink, bad)
+	checkChat(c.Chat, bad)
+	checkObsidian(c.Obsidian, bad)
+	checkJammin(c.Jammin, bad)
 	return errors.Join(errs...)
 }
 
 // Write prints c as TOML.
 func (c Config) Write(w io.Writer) error {
-	return toml.NewEncoder(w).Encode(c)
+	mullvad := PrivacyBuilt || slices.Contains(VPNOffered(), "mullvad")
+	if VPNBuilt && PrivacyBuilt && WritingBuilt && MarketsBuilt && MailBuilt && BitwardenBuilt && TermsBuilt && ExtensionBuilt && YoinkBuilt && ChatBuilt && ObsidianBuilt && FoundingBuilt && JamminBuilt {
+		return toml.NewEncoder(w).Encode(c)
+	}
+	// A build without a plugin (DESIGN §4.17) prints none of its keys:
+	// they still load from a file, and do nothing.
+	var b bytes.Buffer
+	if err := toml.NewEncoder(&b).Encode(c); err != nil {
+		return err
+	}
+	var m map[string]any
+	if _, err := toml.Decode(b.String(), &m); err != nil {
+		return err
+	}
+	plugins, _ := m["plugins"].(map[string]any)
+	if !VPNBuilt {
+		// Anonymous research still finds Mullvad by vpn.mullvad.
+		if v, ok := m["vpn"].(map[string]any); ok && PrivacyBuilt {
+			m["vpn"] = map[string]any{"mullvad": v["mullvad"]}
+		} else {
+			delete(m, "vpn")
+		}
+		delete(plugins, "vpn")
+	} else if v, ok := m["vpn"].(map[string]any); ok && !mullvad {
+		// A copy that offers no Mullvad, and has no anonymous research,
+		// has no use for its CLI's path.
+		delete(v, "mullvad")
+	}
+	if !PrivacyBuilt {
+		delete(m, "anon")
+		delete(m, "browser")
+		delete(plugins, "privacy")
+	}
+	if !WritingBuilt {
+		delete(m, "variorum")
+		delete(plugins, "writing")
+	}
+	if !MarketsBuilt {
+		delete(m, "markets")
+		delete(plugins, "markets")
+	}
+	if !MailBuilt {
+		delete(m, "mail")
+		delete(plugins, "mail")
+	}
+	if !BitwardenBuilt {
+		delete(plugins, "bitwarden")
+	}
+	if !TermsBuilt {
+		delete(plugins, "terms")
+	}
+	if !ExtensionBuilt {
+		delete(m, "extension")
+		delete(plugins, "extension")
+	}
+	if !YoinkBuilt {
+		delete(m, "yoink")
+		delete(plugins, "yoink")
+	}
+	if !ChatBuilt {
+		delete(m, "chat")
+		delete(plugins, "chat")
+	}
+	if !ObsidianBuilt {
+		delete(m, "obsidian")
+		delete(plugins, "obsidian")
+	}
+	if !FoundingBuilt {
+		delete(plugins, "founding")
+	}
+	if !JamminBuilt {
+		delete(m, "jammin")
+		delete(plugins, "jammin")
+	}
+	if len(plugins) == 0 {
+		delete(m, "plugins")
+	}
+	return toml.NewEncoder(w).Encode(m)
 }

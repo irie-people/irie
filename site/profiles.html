@@ -6,6 +6,20 @@
 <meta name="color-scheme" content="light dark">
 <title>Profiles and models · Irie</title>
 <meta name="description" content="Irie's settings file, every setting and its default, and profiles for cloud and local models.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Irie">
+<meta property="og:title" content="Profiles and models · Irie">
+<meta property="og:description" content="Irie's settings file, every setting and its default, and profiles for cloud and local models.">
+<meta property="og:url" content="https://irie-people.github.io/irie/profiles.html">
+<meta property="og:image" content="https://irie-people.github.io/irie/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Irie's mark, a sun rising over two waves, and the words: Irie runs your AI coding agents side by side, in one calm view.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Profiles and models · Irie">
+<meta name="twitter:description" content="Irie's settings file, every setting and its default, and profiles for cloud and local models.">
+<meta name="twitter:image" content="https://irie-people.github.io/irie/preview.png">
+<meta name="twitter:image:alt" content="Irie's mark, a sun rising over two waves, and the words: Irie runs your AI coding agents side by side, in one calm view.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -14,7 +28,7 @@
 
 <header class="site-header">
   <a class="brand" href="index.html">
-    <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="14" fill="#1E5A42"/><path d="M32 14v5M18.5 20.5l3.5 3.5M45.5 20.5l-3.5 3.5M12.5 35h5M46.5 35h5" stroke="#F2B544" stroke-width="3" stroke-linecap="round"/><path d="M20 38a12 12 0 0 1 24 0z" fill="#F2B544"/><path d="M11 43q5.25-4 10.5 0t10.5 0t10.5 0t10.5 0" fill="none" stroke="#2E9E77" stroke-width="3.2" stroke-linecap="round"/><path d="M16 51q4-3.2 8 0t8 0t8 0t8 0" fill="none" stroke="#EAF6EF" stroke-width="3.2" stroke-linecap="round"/></svg>
+    <svg viewBox="8 8 48 48" aria-hidden="true" focusable="false"><path d="M32 14v5M18.5 20.5l3.5 3.5M45.5 20.5l-3.5 3.5M12.5 35h5M46.5 35h5" fill="none" class="s-stroke-sun" stroke-width="3.4" stroke-linecap="round"/><path d="M20 38a12 12 0 0 1 24 0z" class="s-sun"/><path d="M11 43q5.25-4 10.5 0t10.5 0t10.5 0t10.5 0" fill="none" class="s-stroke-waves" stroke-width="3.4" stroke-linecap="round"/><path d="M16 51q4-3.2 8 0t8 0t8 0t8 0" fill="none" class="s-stroke-wave-2" stroke-width="3.4" stroke-linecap="round"/></svg>
     <span>Irie</span>
   </a>
   <nav aria-label="Site">
@@ -29,6 +43,23 @@
     </ul>
   </nav>
 </header>
+
+<div class="docs-layout">
+<nav class="docs-side" aria-label="Docs pages">
+  <p class="docs-side-title"><a href="docs.html">Docs</a></p>
+  <ol>
+    <li><a href="install.html">Install</a></li>
+    <li><a href="first-session.html">Your first session</a></li>
+    <li><a href="tasks.html">Tasks, repos and worktrees</a></li>
+    <li><a href="profiles.html" aria-current="page">Profiles and models</a></li>
+    <li><a href="agents.html">Other agents</a></li>
+    <li><a href="themes.html">Themes</a></li>
+    <li><a href="keys.html">Keys and commands</a></li>
+    <li><a href="recipes.html">Recipes</a></li>
+    <li><a href="work.html">Irie at work</a></li>
+    <li><a href="troubleshooting.html">Troubleshooting</a></li>
+  </ol>
+</nav>
 
 <main id="main" class="doc">
   <h1>Profiles and models</h1>
@@ -160,7 +191,7 @@ task = "paste"</code></pre>
     <li><code>task = "arg"</code>, the default, adds the task as the program’s last argument.</li>
     <li><code>task = "paste"</code> types the task into the program once it’s running, then presses Enter. It suits programs that take their task at a prompt.</li>
   </ul>
-  <p>Fuller support for more agents, starting with Codex CLI, is planned after version 1. <a class="tag" href="roadmap.html#after" data-m="after">Planned</a></p>
+  <p>Fuller support for more agents, starting with Codex CLI, is planned after the milestones. <a class="tag" href="roadmap.html#after" data-m="after">Planned</a></p>
   <p><a href="agents.html">Other agents</a> covers them in full, including a launcher or an agent your own team built.</p>
 
   <h2 id="settings">Every setting</h2>
@@ -295,7 +326,7 @@ task = "paste"</code></pre>
   </div>
 
   <h3 id="trod">[trod]</h3>
-  <p>The trod bot keeps your sessions going while you’re away at night, until their tasks are through. An agent that asks you something is told that you’re away and to decide for itself. A turn that an API error stopped is sent on, and so is a task that isn’t through, once the jot dog has had its tries. While any session still has work, the bot keeps the Mac awake, so a session stopped at a usage limit carries on when the limit resets. It never answers in your name, and never approves a permission or a plan. It leaves alone any session you park or freeze. Every message it sends carries your rules and guidelines. It is off until you turn it on, with <code>on = true</code>, <code>irie ctl trod on</code> or the app’s Settings. To watch it work, start a run at once with <a href="keys.html#ctl-trod"><code>irie ctl trod now</code></a> or File &gt; Start the Trod Bot Now. Each card it sends on gets its boot print.</p>
+  <p>The trod bot keeps your sessions going while you’re away at night, until their tasks are through. An agent that asks you something is told that you’re away and to decide for itself. A turn that an API error stopped is sent on, and so is a task that isn’t through, once the jot dog has had its tries. While any session still has work, the bot keeps the Mac awake, so a session stopped at a usage limit carries on when the limit resets. It never answers in your name, and never approves a permission or a plan. It leaves alone any session you park or freeze. Every message it sends carries your rules and guidelines. It is off until you turn it on, with <code>on = true</code>, <code>irie ctl trod on</code> or the app’s Settings. To watch it work, start a run at once with <a href="keys.html#ctl-trod"><code>irie ctl trod now</code></a> or Session &gt; Start Trod Bot Now. Each card it sends on gets its boot print. A session idle longer than its prompt cache lasts writes its whole conversation into the cache again when it wakes, so the bot leaves it be when that would cost more than <code>wake_most</code> in <code>[usage]</code>, $4 at list price, and warm sessions go first (<a href="keys.html#ctl-rebuilds"><code>irie ctl rebuilds</code></a>).</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
@@ -344,9 +375,27 @@ guidelines = ["Prefer the smallest change that finishes the task."]</code></pre>
       <thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
       <tbody>
         <tr><td><code>tutor</code></td><td><code>"off"</code></td><td>How every task works with you: <code>off</code>, <code>explain</code> or <code>teach</code>. Off leaves the output style you chose yourself, if any. While a session is in a tutor mode, change it from Irie: Claude Code’s own <code>/output-style</code> can’t override it there.</td></tr>
-        <tr><td><code>visual</code></td><td><code>true</code></td><td>In a tutor mode, the agent draws a small diagram where a picture helps you follow what it explains, such as how parts of the code connect or how branches and commits relate.</td></tr>
+        <tr><td><code>visual</code></td><td><code>true</code></td><td>In a tutor mode, a picture where one helps you follow what is explained, such as how parts of the code connect or how branches and commits relate; <code>pictures</code> says who draws it.</td></tr>
+        <tr><td><code>library</code></td><td><code>"~/Documents/Irie/Explained"</code></td><td>Where the Teach tile keeps every explanation as files, a folder for each project: Markdown to read in any editor, with its diagram in Mermaid, and JSON beside it with every version. A question asked again is answered from them at once. <code>off</code> keeps none.</td></tr>
+        <tr><td><code>pictures</code></td><td><code>"agent"</code></td><td>Who draws those pictures: <code>agent</code>, the agent itself, as small diagrams in its replies, which cost tokens; or <code>tile</code>, the Teach tile in the Mac app (Help › Teach Tile, ⌃⌘T), which a local model draws for what you ask to have explained, at no cost in tokens, while the agent is asked to draw none.</td></tr>
         <tr><td><code>agent_tips</code></td><td><code>true</code></td><td>Add Irie’s tips to the tips Claude Code shows under its spinner while it works, now and then, marked “Irie tip”. Claude Code’s own setting to hide tips hides these too.</td></tr>
         <tr><td><code>links</code></td><td><code>{}</code></td><td>Your own learning resources, by title, such as <code>{ "Team handbook" = "https://example.com/handbook" }</code>. They come first in the Help menu’s list.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="browser">[browser]</h3>
+  <p>A real browser for your agents, for the pages their web fetch can’t read: pages that build themselves with JavaScript, and pages behind a click or a form. Run <code>irie setup browser</code> once: it installs Mullvad Browser if you say yes, checks it on a page, and turns it on for new Claude Code sessions. The browser starts without a window when an agent first asks for a page, on a profile that is thrown away when it closes. Websites can tell it is under remote control, and it has none of your logins.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>connector</code></td><td><code>"off"</code></td><td><code>"on"</code> gives each Claude Code session started from then on the browser, as <code>irie-browser</code>. <code>irie setup browser</code> sets it.</td></tr>
+        <tr><td><code>path</code></td><td><code>""</code></td><td>The browser’s program. Empty finds Mullvad Browser where its installers put it. Another Firefox works too: name the program inside its app, not the app.</td></tr>
+        <tr><td><code>headless</code></td><td><code>true</code></td><td>Run it without a window. With <code>false</code> its window shows, and may come to the front.</td></tr>
+        <tr><td><code>idle</code></td><td><code>"10m"</code></td><td>Close it after this long without a call. The next call starts it again. <code>"0s"</code> keeps it open until its session ends.</td></tr>
+        <tr><td><code>proxy</code></td><td><code>""</code></td><td>Send its traffic, and its DNS lookups, through this SOCKS5 proxy, such as <code>"socks5://nl-ams-wg-socks5-001.relays.mullvad.net:1080"</code>, one of Mullvad’s, so it leaves from another address than the rest of your computer.</td></tr>
+        <tr><td><code>search</code></td><td>DuckDuckGo’s page for browsers without JavaScript</td><td>The page the search tool opens, with <code>%s</code> where the query goes.</td></tr>
       </tbody>
     </table>
   </div>
@@ -369,17 +418,20 @@ guidelines = ["Prefer the smallest change that finishes the task."]</code></pre>
     </ol>
   </nav>
 </main>
+</div>
 
 <footer class="site-footer">
   <nav class="family" aria-label="Irie People">
     <a href="https://irie-people.github.io/"><strong>Irie People</strong></a>
-    <a href="https://irie-people.github.io/irie/"><span class="dot irie" aria-hidden="true"></span>Irie</a>
+    <a href="https://irie-people.github.io/irie/" aria-current="page"><span class="dot irie" aria-hidden="true"></span>Irie</a>
     <a href="https://irie-people.github.io/riddim/"><span class="dot riddim" aria-hidden="true"></span>Riddim</a>
     <a href="https://irie-people.github.io/steak/"><span class="dot steak" aria-hidden="true"></span>Steak</a>
+    <a href="https://irie-people.github.io/roots/"><span class="dot roots" aria-hidden="true"></span>Roots</a>
   </nav>
   <p>Irie is free, and anyone may read, change and share its code under the <a href="https://github.com/irie-people/irie/blob/main/LICENSE">Apache 2.0 license</a>.</p>
   <p>If Irie ever makes money, it all goes back to the people who build it, after running costs. <a href="contribute.html">See how</a>.</p>
   <p>Built from public documentation. Every source is listed in <a href="https://github.com/irie-people/irie/blob/main/PROVENANCE.md">PROVENANCE.md</a>.</p>
+  <p><a href="https://discord.gg/XrP63ujbPH">Chat on Discord</a> · <a href="https://www.instagram.com/irie_people/">Instagram</a> · <a href="https://www.threads.com/@irie_people">Threads</a></p>
 </footer>
 </body>
 </html>

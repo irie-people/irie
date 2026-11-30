@@ -133,7 +133,30 @@ func TestATutorModeIsANoteBeforeTheTask(t *testing.T) {
 			t.Errorf("task argument = %q", argv[len(argv)-1])
 		}
 	}
-	if harness.WithTutor(config.TutorOff, true, "x") != "x" || harness.WithTutor("", true, "x") != "x" {
+	if harness.WithTutor(config.TutorOff, harness.VisualNote, "x") != "x" || harness.WithTutor("", harness.VisualNote, "x") != "x" {
 		t.Error("off adds nothing")
+	}
+	s := spawnOf("x")
+	s.Tutor, s.Visual, s.Tile = config.TutorTeach, true, true
+	if _, _, files, _ := (Harness{}).Launch(aider(config.TaskArg), s); !strings.Contains(string(files[harness.TaskFile]), harness.TileNote) {
+		t.Errorf("the tile draws the pictures, yet the task file says %q", files[harness.TaskFile])
+	}
+}
+
+// A generic harness can shut no path, so an anonymous research session
+// doesn't start on one: it would leave from the Mac's own exit (DESIGN
+// §4.16).
+func TestAnonymousResearchIsRefused(t *testing.T) {
+	p := config.Profile{Command: "aider"}
+	for name, change := range map[string]func(*harness.Spawn){
+		"strict MCP": func(s *harness.Spawn) { s.StrictMCP = true },
+		"denied":     func(s *harness.Spawn) { s.Deny = []string{"WebFetch"} },
+		"sandboxed":  func(s *harness.Spawn) { s.Sandbox = &harness.Sandbox{SOCKSPort: 9250, HTTPPort: 9251} },
+	} {
+		s := spawnOf("x")
+		change(&s)
+		if _, _, _, err := (Harness{}).Launch(p, s); err == nil || !strings.Contains(err.Error(), "anonymous research") {
+			t.Errorf("%s: %v, want the launch refused", name, err)
+		}
 	}
 }

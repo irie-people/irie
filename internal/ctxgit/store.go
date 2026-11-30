@@ -21,7 +21,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // Session is what the store is told of a session when it syncs one.
@@ -62,7 +65,11 @@ type Store struct {
 	mu    sync.Mutex
 	feeds map[string]*feed // by transcript path
 	heads map[string]*head // by session id
-	syncs int              // syncs so far, for gc
+	// gcMu lets one gc run at a time; dropped says Expire let refs go
+	// since the last gc that rewrote the packs, whose objects only such a
+	// gc deletes.
+	gcMu    sync.Mutex
+	dropped atomic.Bool
 }
 
 // head is what a session's branch holds: its turns, oldest first, along its
@@ -90,7 +97,7 @@ func Open(dir string) (*Store, error) {
 	if _, err := s.git(nil, "config", "core.logAllRefUpdates", "always"); err != nil {
 		return nil, err
 	}
-	os.WriteFile(filepath.Join(dir, "description"), []byte("Irie's contexts: a branch per session, a commit per turn (DESIGN §4.13)\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "description"), []byte(brand.Name+"'s contexts: a branch per session, a commit per turn (DESIGN §4.13)\n"), 0o600)
 	return s, nil
 }
 
@@ -158,7 +165,6 @@ func (st *Store) Sync(s Session) (string, error) {
 		}
 	}
 	st.trim(maxNodes)
-	st.maybeGC()
 	if len(h.turns) == 0 {
 		return "", nil
 	}
@@ -190,22 +196,50 @@ func (st *Store) trim(max int) {
 	}
 }
 
-// gcEvery is how many syncs go by between two looks by git gc --auto,
-// which packs the loose objects the store writes once there are enough.
-const gcEvery = 200
+// packLoose is how many loose objects git gc --auto lets build up before
+// it packs them. Git's own 6,700 suits source files, but a turn's objects
+// run to tens of kilobytes, and that many would leave a few hundred
+// megabytes loose; packed, the store takes about half the room.
+const packLoose = 256
 
-// maybeGC runs git gc --auto every gcEvery syncs, in the background.
-func (st *Store) maybeGC() {
-	st.syncs++
-	if st.syncs%gcEvery != 0 {
-		return
+// pruneAfter is how long an object nothing holds stays before gc deletes
+// it. A sync writes its objects a moment before the ref that holds them,
+// and write freshens one it finds there already, so what a sync is about
+// to hold is always younger than this, and gc can run while syncs go on.
+const pruneAfter = "1.hour.ago"
+
+// Pack has git pack the objects syncs wrote loose, once there are a few
+// hundred of them, and delete what nothing has held for an hour. After
+// Expire has let contexts go, it rewrites the packs, which deletes their
+// objects from the disk. Syncs and reads go on while it runs, on one
+// thread; that can take a minute on a store of some hundreds of megabytes.
+func (st *Store) Pack() error {
+	st.gcMu.Lock()
+	defer st.gcMu.Unlock()
+	full := st.dropped.Swap(false)
+	args := []string{
+		"-c", "gc.auto=" + strconv.Itoa(packLoose),
+		"-c", "gc.autoDetach=false",
+		"-c", "gc.pruneExpire=" + pruneAfter,
+		"-c", "pack.threads=1",
+		"gc", "--quiet",
 	}
-	go st.git(nil, "gc", "--auto", "--quiet")
+	if !full {
+		args = append(args, "--auto")
+	}
+	if _, err := runFor(gcTimeout, st.dir, nil, args...); err != nil {
+		if full {
+			st.dropped.Store(true)
+		}
+		return err
+	}
+	return nil
 }
 
-// lean is a turn with only what syncing needs, which is all a head keeps.
+// lean is a turn with only what syncing needs, which is all a head keeps:
+// the code it recorded too, for a turn committed again in its place.
 func lean(t Turn) Turn {
-	return Turn{Commit: t.Commit, Turn: t.Turn, Leaf: t.Leaf, Partial: t.Partial, Cut: t.Cut, Session: t.Session}
+	return Turn{Commit: t.Commit, Turn: t.Turn, Leaf: t.Leaf, Partial: t.Partial, Cut: t.Cut, Session: t.Session, Code: t.Code, Dirty: t.Dirty}
 }
 
 // Forget drops what the store keeps in memory for a session, such as once
@@ -225,8 +259,11 @@ func (st *Store) Forget(s Session) {
 // Claude Code writes a turn's bookkeeping, such as how long it took and
 // what its Stop hooks said, after the Stop hook that stores the turn. Such
 // entries alone, with no new message, make no commit of their own: they go
-// into the next turn's commit, or, once the session has ended, a last one.
-// So a turn is one commit.
+// into the next turn's commit, or, once the session has ended, the turn's
+// own again. A turn stored again, grown since or with its last bookkeeping,
+// is committed in its old commit's place, which the reflog keeps, with the
+// code that commit recorded unless it is the newest turn. So a turn is one
+// commit.
 func (st *Store) commitLine(s Session, h *head, f *feed, chain []*node, working, final bool) error {
 	if len(chain) == 0 {
 		return nil
@@ -246,6 +283,7 @@ func (st *Store) commitLine(s Session, h *head, f *feed, chain []*node, working,
 		}
 	}
 	start, parent, fold := 0, "", -1 // fold: a turn whose bookkeeping goes into the next turn's commit
+	var again *Turn                  // the base, when its own turn is committed again in its place
 	var tree []treeEntry
 	if base >= 0 {
 		b := h.turns[base]
@@ -262,6 +300,14 @@ func (st *Store) commitLine(s Session, h *head, f *feed, chain []*node, working,
 			}
 			fold = t
 		}
+		if start == t && (fold != t || t == len(ts)-1) {
+			// The head holds the branch's whole first-parent line, from
+			// its root, so the turn before is the base's parent.
+			again, parent = &b, ""
+			if base > 0 {
+				parent = h.turns[base-1].Commit
+			}
+		}
 		var err error
 		if tree, err = st.treeOf(h, base); err != nil {
 			return err
@@ -276,10 +322,13 @@ func (st *Store) commitLine(s Session, h *head, f *feed, chain []*node, working,
 		old = h.turns[len(h.turns)-1].Commit
 	}
 	if base >= 0 && base < len(h.turns)-1 {
-		if err := st.updateRef(fmt.Sprintf("refs/irie/rewound/%s/%d", s.ID, time.Now().UnixMilli()), old, "", "rewound"); err != nil {
+		if err := st.updateRef(fmt.Sprintf("refs/"+brand.Slug+"/rewound/%s/%d", s.ID, time.Now().UnixMilli()), old, "", "rewound"); err != nil {
 			return err
 		}
 		h.turns = h.turns[:base+1]
+	}
+	if again != nil {
+		h.turns = h.turns[:base]
 	}
 	var made []Turn
 	for t := start; t < len(ts); t++ {
@@ -312,8 +361,11 @@ func (st *Store) commitLine(s Session, h *head, f *feed, chain []*node, working,
 			Conversation: s.Conversation, Leaf: end.id, Model: s.Model,
 			Partial: working && t == len(ts)-1, Time: end.at,
 		}
-		if t == len(ts)-1 {
+		switch {
+		case t == len(ts)-1:
 			turn.Code, turn.Dirty = s.Code, s.Dirty
+		case again != nil && t == start:
+			turn.Code, turn.Dirty = again.Code, again.Dirty
 		}
 		if turn.Time.IsZero() {
 			turn.Time = time.Now()
@@ -409,7 +461,7 @@ func (st *Store) lsTurns(commit string) ([]treeEntry, error) {
 // updateRef moves ref from old ("" when it must not exist) to id, with a
 // reflog line saying why.
 func (st *Store) updateRef(ref, id, old, why string) error {
-	args := []string{"update-ref", "--create-reflog", "-m", "irie: " + why, ref, id}
+	args := []string{"update-ref", "--create-reflog", "-m", brand.Slug + ": " + why, ref, id}
 	if old != "" {
 		args = append(args, old)
 	} else {
@@ -688,6 +740,54 @@ func lineUUID(b []byte, l *line) string {
 	return l.UUID
 }
 
+// Expire lets go of the contexts kept past keep: the branch of each
+// session whose newest turn is older than keep, unless open says the
+// session is still open, and each rewound line of that age, with every
+// reflog's entries of that age. A tag keeps the turns it names. The next
+// Pack deletes from the disk what no branch or tag holds any more. It
+// returns the sessions whose contexts went.
+func (st *Store) Expire(keep time.Duration, open func(session string) bool, now time.Time) ([]string, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out, err := st.git(nil, "for-each-ref", "--format=%(refname)%09%(committerdate:unix)", "refs/heads/", "refs/"+brand.Slug+"/rewound/")
+	if err != nil {
+		return nil, err
+	}
+	cutoff := now.Add(-keep).Unix()
+	var refs, sessions []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		ref, stamp, ok := strings.Cut(line, "\t")
+		when, err := strconv.ParseInt(stamp, 10, 64)
+		if !ok || err != nil || when >= cutoff {
+			continue
+		}
+		if id, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			if open(id) {
+				continue
+			}
+			sessions = append(sessions, id)
+		}
+		refs = append(refs, ref)
+	}
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	var in bytes.Buffer
+	for _, r := range refs {
+		in.WriteString("delete " + r + "\n")
+	}
+	if _, err := st.git(in.Bytes(), "update-ref", "--stdin"); err != nil {
+		return nil, err
+	}
+	for _, id := range sessions {
+		delete(st.heads, id)
+	}
+	st.dropped.Store(true)
+	at := fmt.Sprintf("@%d", cutoff)
+	_, err = st.git(nil, "reflog", "expire", "--expire="+at, "--expire-unreachable="+at, "--all")
+	return sessions, err
+}
+
 // StartBranch makes a session's branch start at commit, as a fork's does. The
 // branch must not exist yet.
 func (st *Store) StartBranch(session, commit string) error {
@@ -707,7 +807,7 @@ func (st *Store) Tag(name, commit string) error {
 	if _, err := st.git(nil, "check-ref-format", "refs/tags/"+name); err != nil || strings.HasPrefix(name, "-") {
 		return fmt.Errorf("%q cannot be a tag's name", name)
 	}
-	_, err := st.git(nil, "update-ref", "--create-reflog", "-m", "irie: tag", "refs/tags/"+name, commit)
+	_, err := st.git(nil, "update-ref", "--create-reflog", "-m", brand.Slug+": tag", "refs/tags/"+name, commit)
 	return err
 }
 

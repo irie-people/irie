@@ -6,6 +6,20 @@
 <meta name="color-scheme" content="light dark">
 <title>Recipes · Irie</title>
 <meta name="description" content="From an idea to a merged change with Irie: agents side by side in worktrees, local and cloud models, scripts, and more.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Irie">
+<meta property="og:title" content="Recipes · Irie">
+<meta property="og:description" content="From an idea to a merged change with Irie: agents side by side in worktrees, local and cloud models, scripts, and more.">
+<meta property="og:url" content="https://irie-people.github.io/irie/recipes.html">
+<meta property="og:image" content="https://irie-people.github.io/irie/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Irie's mark, a sun rising over two waves, and the words: Irie runs your AI coding agents side by side, in one calm view.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Recipes · Irie">
+<meta name="twitter:description" content="From an idea to a merged change with Irie: agents side by side in worktrees, local and cloud models, scripts, and more.">
+<meta name="twitter:image" content="https://irie-people.github.io/irie/preview.png">
+<meta name="twitter:image:alt" content="Irie's mark, a sun rising over two waves, and the words: Irie runs your AI coding agents side by side, in one calm view.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -22,7 +36,7 @@
 
 <header class="site-header">
   <a class="brand" href="index.html">
-    <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="14" fill="#1E5A42"/><path d="M32 14v5M18.5 20.5l3.5 3.5M45.5 20.5l-3.5 3.5M12.5 35h5M46.5 35h5" stroke="#F2B544" stroke-width="3" stroke-linecap="round"/><path d="M20 38a12 12 0 0 1 24 0z" fill="#F2B544"/><path d="M11 43q5.25-4 10.5 0t10.5 0t10.5 0t10.5 0" fill="none" stroke="#2E9E77" stroke-width="3.2" stroke-linecap="round"/><path d="M16 51q4-3.2 8 0t8 0t8 0t8 0" fill="none" stroke="#EAF6EF" stroke-width="3.2" stroke-linecap="round"/></svg>
+    <svg viewBox="8 8 48 48" aria-hidden="true" focusable="false"><path d="M32 14v5M18.5 20.5l3.5 3.5M45.5 20.5l-3.5 3.5M12.5 35h5M46.5 35h5" fill="none" class="s-stroke-sun" stroke-width="3.4" stroke-linecap="round"/><path d="M20 38a12 12 0 0 1 24 0z" class="s-sun"/><path d="M11 43q5.25-4 10.5 0t10.5 0t10.5 0t10.5 0" fill="none" class="s-stroke-waves" stroke-width="3.4" stroke-linecap="round"/><path d="M16 51q4-3.2 8 0t8 0t8 0t8 0" fill="none" class="s-stroke-wave-2" stroke-width="3.4" stroke-linecap="round"/></svg>
     <span>Irie</span>
   </a>
   <nav aria-label="Site">
@@ -37,6 +51,23 @@
     </ul>
   </nav>
 </header>
+
+<div class="docs-layout">
+<nav class="docs-side" aria-label="Docs pages">
+  <p class="docs-side-title"><a href="docs.html">Docs</a></p>
+  <ol>
+    <li><a href="install.html">Install</a></li>
+    <li><a href="first-session.html">Your first session</a></li>
+    <li><a href="tasks.html">Tasks, repos and worktrees</a></li>
+    <li><a href="profiles.html">Profiles and models</a></li>
+    <li><a href="agents.html">Other agents</a></li>
+    <li><a href="themes.html">Themes</a></li>
+    <li><a href="keys.html">Keys and commands</a></li>
+    <li><a href="recipes.html" aria-current="page">Recipes</a></li>
+    <li><a href="work.html">Irie at work</a></li>
+    <li><a href="troubleshooting.html">Troubleshooting</a></li>
+  </ol>
+</nav>
 
 <main id="main" class="doc">
   <h1>Recipes</h1>
@@ -94,6 +125,10 @@
     <li><a href="#long-input">Hand over a long log or spec</a></li>
     <li><a href="#away">Keep agents working while you’re away</a></li>
     <li><a href="#handoff">Let an agent hand work to another</a></li>
+    <li><a href="#privacy">The privacy plugin</a></li>
+    <li><a href="#charters">The charters, as a map</a></li>
+    <li><a href="#markets">Your markets, as a map</a></li>
+    <li><a href="#schools">Common Schools, as pies</a></li>
   </ul>
 
   <h2 id="parallel">Several agents on one feature</h2>
@@ -228,10 +263,23 @@ and read their branches before you merge them.</code></pre>
     <li>The helper’s result coming back to the first agent as a note. <a class="tag" href="roadmap.html#after" data-m="after">Planned</a></li>
   </ul>
 
+  <h2 id="privacy">The privacy plugin</h2>
+  <p>Irie’s plugins are sets of features that go on and off together. The first, Privacy, holds the next three recipes: a dead man’s switch for your family, Mullvad VPN in Irie, and Mullvad Browser for agents.</p>
+  <ol class="rules">
+    <li>See how each part stands on your computer, and what each still needs:
+<pre><code>irie plugins</code></pre>
+      Or type <code>:plugins</code> in a task bar, or open the Mac app’s Settings › Plugins.</li>
+    <li>Set up each part in turn. It asks before it installs or changes anything:
+<pre><code>irie setup privacy</code></pre>
+      Or type <code>:setup privacy</code> in a task bar.</li>
+    <li>To turn the whole plugin off, whatever each part’s own switch says:
+<pre><code>irie plugins off privacy</code></pre></li>
+  </ol>
+
   <h2 id="dead-mans-switch">Set up a dead man’s switch</h2>
   <p>If something happens to you, the people you love need to know what to do, and how to get into the accounts that matter. Irie walks you through setting that up, one step at a time. If you stop checking in, you get a reminder first; much later, the people you chose get an email that says what has happened and what to do.</p>
   <ol class="rules">
-    <li>Type <code>:setup switch</code> in the task bar, or in the Mac app choose File › Set Up a Dead Man’s Switch….</li>
+    <li>Type <code>:setup switch</code> in the task bar, or in the Mac app choose Plugins › Dead man’s switch › Set Up….</li>
     <li>The first time, Claude Code asks whether to trust the guide’s folder. It’s Irie’s own: choose <strong>Yes, I trust this folder</strong>.</li>
     <li>Answer the guide’s questions: who should be told, which password manager you use, which phone you have, and how often you want to check in. It suggests every 14 days: a reminder 2 days after a missed check-in, and the email to your people 16 days after that.</li>
     <li>Write the letter with it: READ ME FIRST, which says where things are and what to do first. You keep it in your password manager. It never holds a password.</li>
@@ -251,11 +299,11 @@ and read their branches before you merge them.</code></pre>
   <h2 id="vpn">Mullvad VPN in Irie</h2>
   <p>If you use Mullvad VPN, Irie can show it where you already look, and change it from any task bar, your phone’s included.</p>
   <ol class="rules">
-    <li>Turn it on in the Mac app’s Settings › General › Mullvad VPN, or in <code>config.toml</code>:
+    <li>Turn it on in the Mac app’s Settings › Plugins, or with <code>irie plugins on privacy vpn</code>, or in <code>config.toml</code>:
 <pre><code>[vpn]
 on = true</code></pre></li>
     <li>Type <code>:vpn</code> to see it, <code>:vpn on</code> or <code>:vpn off</code> to connect or disconnect, <code>:vpn se got</code> to go through Gothenburg, <code>:vpn lockdown on</code> to block the network while it is off, and <code>:vpn time</code> for your account’s time left.</li>
-    <li>Watch its mark: green while connected, yellow while it connects, red when something is wrong. In the Mac app it is a shield in the title bar, and File › VPN changes it.</li>
+    <li>Watch its mark: green while connected, yellow while it connects, red when something is wrong. In the Mac app it is a shield in the title bar, and Plugins › Mullvad VPN changes it.</li>
   </ol>
   <p>Irie reads your VPN through Mullvad’s own <code>mullvad</code> command. It never reads your account number, and never keeps your own address. Agents can’t change the VPN through Irie: it’s yours.</p>
   <h3>What works today</h3>
@@ -264,26 +312,62 @@ on = true</code></pre></li>
   </ul>
 
   <h2 id="mullvad-browser">Let an agent browse in Mullvad Browser</h2>
-  <p>Mullvad Browser is made so that everyone who uses it looks the same to websites. An agent can drive it, but a browser under remote control says so: sites can tell it is automated, so it no longer looks like everyone else. It keeps no logins either. If what you want is your agents’ browsing kept away from your own address, Mullvad VPN does that for every browser. If you want Mullvad Browser itself:</p>
+  <p>Some pages read as almost nothing to an agent’s web fetch: pricing pages and apps that build themselves with JavaScript, and pages behind a click or a form. Irie can hand each Claude Code session a real browser for them, Mullvad Browser. It starts without a window when the agent first needs a page, on a fresh profile that is thrown away when the browser closes. One thing first: a browser under remote control tells websites so, so it no longer looks like every other Mullvad Browser, and it keeps no logins. If what you want is your agents’ traffic away from your own address, Mullvad VPN does that for every browser.</p>
   <ol class="rules">
-    <li>Give it a profile folder of its own, so your own browsing stays apart, and keep its own settings:
-<pre><code>mkdir -p ~/agent-browser
-echo 'user_pref("remote.prefs.recommended", false);' &gt; ~/agent-browser/user.js</code></pre></li>
-    <li>Start it with remote control on. It listens on your own computer only:
-<pre><code>"/Applications/Mullvad Browser.app/Contents/MacOS/mullvadbrowser" --no-remote --new-instance \
-  --profile ~/agent-browser --marionette --remote-debugging-port 9222</code></pre></li>
-    <li>Hand Claude Code Mozilla’s browser server, <code>@mozilla/firefox-devtools-mcp</code>, attached to it, in a file such as <code>~/.config/irie/agent-browser.json</code>:
-<pre><code>{"mcpServers": {"browser": {"command": "npx", "args": ["-y",
-  "@mozilla/firefox-devtools-mcp@0.10.6", "--connect-existing"]}}}</code></pre></li>
-    <li>Make a profile that loads it, and start a task on it with <code>+private-web</code>:
-<pre><code>[profiles.private-web]
-args = ["--mcp-config", "/home/alice/.config/irie/agent-browser.json"]</code></pre></li>
-    <li>Turn Mullvad VPN on: the browser alone doesn’t hide your address.</li>
+    <li>Set it up. This installs Mullvad Browser if you don’t have it (with Homebrew on a Mac, once you say yes), opens a page the way an agent would, and turns the browser on for new sessions:
+<pre><code>irie setup browser</code></pre></li>
+    <li>Start a task. Its agent can open and search, read on through long pages, click, type and take screenshots; each step shows in the conversation.</li>
+    <li>To have the browser leave from another address than the rest of your computer, give it one of Mullvad’s SOCKS5 proxies, from a relay other than your VPN’s, in <code>config.toml</code>:
+<pre><code>[browser]
+proxy = "socks5://nl-ams-wg-socks5-001.relays.mullvad.net:1080"</code></pre></li>
   </ol>
-  <p>Any program on your computer can drive the browser while it runs this way, so close it when the task is done.</p>
+  <p>The browser listens on your own computer only, closes after 10 minutes without a call, and ends with its session. <code>[browser] connector = "off"</code> turns it off again.</p>
   <h3>What works today</h3>
   <ul class="rules">
-    <li>Driving Mullvad Browser 16 over WebDriver BiDi and Marionette, checked on a Mac. Mozilla’s server attaching to a running browser is from Mozilla’s own docs; Irie doesn’t start the browser for you yet.</li>
+    <li>Claude Code sessions with Mullvad Browser 16 on a Mac. Another Firefox works too, with <code>[browser] path</code>. Other agents and the Mac app’s Settings don’t have it yet.</li>
+  </ul>
+
+  <h2 id="charters">The charters, as a map</h2>
+  <p>The Charters plugin keeps thirty-eight texts of rights word for word, from Magna Carta to the Disabilities Convention, the Declaration of Independence, the Constitution and the Bill of Rights among them, each checked against other copies. Its map, the Charters Graph, lays them on a timeline by when and where they were made, with how each drew on the ones before it and the rights each one names. <a href="charters/">Explore the map here</a>, in your browser: it is one of this site's two pages with a script, and it loads nothing from elsewhere.</p>
+  <ol class="rules">
+    <li>Turn the plugin on in the Mac app’s Settings › Plugins, or with:
+<pre><code>irie plugins on founding</code></pre></li>
+    <li>Open Window › Charters Graph, or the map button beside the Charters tab’s choice of text, which opens it at that text.</li>
+    <li>Pick a text, an amendment or a right, such as Trial by jury. The map lights what it bears on, and the card beside it gives the words, with the passages each link quotes lit.</li>
+  </ol>
+  <h3>What works today</h3>
+  <ul class="rules">
+    <li>The map in the Mac app and on this site: 1,577 articles, sections and chapters, 42 rights and ideas, and 76 links between the texts, most quoting both and each pinned to the passages it quotes; search in any spelling, so “chuse” finds “choose”.</li>
+    <li><code>irie ctl charters graph</code>, which says where the page is on your computer, to open in a browser.</li>
+  </ul>
+
+  <h2 id="markets">Your markets, as a map</h2>
+  <p>The Markets plugin shows a market map of your own in a window beside your sessions: a page you keep in a folder, often beside the research and the scripts that build it, loaded again each time it is rebuilt and kept from the network. Irie People keeps one in the open: the markets the largest US companies hold and the boards behind them, with which boardrooms touch which markets and who sits on two boards in one. <a href="https://irie-people.github.io/markets/">Explore it here</a>, in your browser.</p>
+  <ol class="rules">
+    <li>Turn the plugin on in the Mac app’s Settings › Plugins, or with:
+<pre><code>irie plugins on markets</code></pre></li>
+    <li>Open Window › Markets (⇧⌘M) and choose the folder that holds your map’s <code>index.html</code>, or set <code>markets.folder</code> in config.toml. To show Irie People’s map there, clone it and choose its folder:
+<pre><code>git clone https://github.com/irie-people/markets</code></pre></li>
+    <li>Type <code>:markets</code> and a task, such as “map the US airline market”, to start a session that works in that folder; in an empty one it makes a map. The window shows each rebuild once it is written.</li>
+  </ol>
+  <h3>What works today</h3>
+  <ul class="rules">
+    <li>Irie People’s map on the web: 80 markets in 12 verticals, every share dated and sourced, and the boards of 587 of the largest US companies, with 5,461 directors and their public roles and political donations, from LittleSis, Wikidata and the SEC’s filings.</li>
+    <li>The Markets window in the Mac app, which loads nothing from the network, and <code>:markets</code>, which shows it or starts a session in its folder.</li>
+  </ul>
+
+  <h2 id="schools">Common Schools, as pies</h2>
+  <p>The Charters plugin's second part draws America's public schools as pies that open into smaller ones: how they began, the 48 states of 1922 by the land Congress gave them for their schools, with the laws that founded them kept word for word as the charters are; what the school buildings need a year and who pays; who makes and owns the buses; and the Supreme Court's decisions on religion in schools. Every figure names its source. <a href="schools/">Explore it here</a>, in your browser: like the charters' map it loads nothing from elsewhere.</p>
+  <ol class="rules">
+    <li>Turn the plugin on in the Mac app’s Settings › Plugins, or with:
+<pre><code>irie plugins on founding</code></pre></li>
+    <li>Open Window › Common Schools, or Open Common Schools in the Plugins menu.</li>
+    <li>Pick a slice, or its row in the table beside the pie. A slice with parts opens into a pie of its own; one without says what it is, with the texts behind it. Escape goes back up a step.</li>
+  </ol>
+  <h3>What works today</h3>
+  <ul class="rules">
+    <li>Four pies to start from, each slice’s amount and share in a table beside it, and 25 texts word for word, from Massachusetts Bay’s school laws of 1642 and 1647 to the Ten Commandments laws of 2024 to 2026, each with its links to the texts it drew on.</li>
+    <li><code>irie ctl schools</code>, which says where the page is on your computer, to open in a browser.</li>
   </ul>
 
   <nav class="docs-nav" aria-label="Docs">
@@ -302,17 +386,20 @@ args = ["--mcp-config", "/home/alice/.config/irie/agent-browser.json"]</code></p
     </ol>
   </nav>
 </main>
+</div>
 
 <footer class="site-footer">
   <nav class="family" aria-label="Irie People">
     <a href="https://irie-people.github.io/"><strong>Irie People</strong></a>
-    <a href="https://irie-people.github.io/irie/"><span class="dot irie" aria-hidden="true"></span>Irie</a>
+    <a href="https://irie-people.github.io/irie/" aria-current="page"><span class="dot irie" aria-hidden="true"></span>Irie</a>
     <a href="https://irie-people.github.io/riddim/"><span class="dot riddim" aria-hidden="true"></span>Riddim</a>
     <a href="https://irie-people.github.io/steak/"><span class="dot steak" aria-hidden="true"></span>Steak</a>
+    <a href="https://irie-people.github.io/roots/"><span class="dot roots" aria-hidden="true"></span>Roots</a>
   </nav>
   <p>Irie is free, and anyone may read, change and share its code under the <a href="https://github.com/irie-people/irie/blob/main/LICENSE">Apache 2.0 license</a>.</p>
   <p>If Irie ever makes money, it all goes back to the people who build it, after running costs. <a href="contribute.html">See how</a>.</p>
   <p>Built from public documentation. Every source is listed in <a href="https://github.com/irie-people/irie/blob/main/PROVENANCE.md">PROVENANCE.md</a>.</p>
+  <p><a href="https://discord.gg/XrP63ujbPH">Chat on Discord</a> · <a href="https://www.instagram.com/irie_people/">Instagram</a> · <a href="https://www.threads.com/@irie_people">Threads</a></p>
 </footer>
 </body>
 </html>

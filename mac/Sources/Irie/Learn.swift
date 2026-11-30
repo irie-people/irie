@@ -8,14 +8,17 @@ enum LearnTab: String, Hashable {
 }
 
 /// The Help menu (docs/proposals/learning.md §7.1): Irie's guide pages on its
-/// site, opened in the browser, and the Learn window's two pages.
+/// site, opened in the browser, the Teach tile, and the Learn window's two
+/// pages.
 struct LearnCommands: Commands {
     let store: Store
+    /// The menus' facts, for the Teach tile's tick (MenuBar.swift).
+    let menu: MenuState
     @Environment(\.openWindow) private var openWindow
 
-    static let site = URL(string: "https://irie-people.github.io/irie/")!
+    static let site = URL(string: Brand.site)!
     static let pages = [
-        ("Irie Guide", "docs.html"),
+        ("\(Brand.name) Guide", "docs.html"),
         ("Your First Session", "first-session.html"),
         ("Tasks, Repos and Worktrees", "tasks.html"),
         ("Keys and Commands", "keys.html"),
@@ -23,11 +26,18 @@ struct LearnCommands: Commands {
     ]
 
     var body: some Commands {
+        let f = MainActor.assumeIsolated { menu.facts }
         CommandGroup(replacing: .help) {
             ForEach(Self.pages, id: \.1) { page in
                 Button(page.0) { NSWorkspace.shared.open(Self.site.appendingPathComponent(page.1)) }
             }
             Divider()
+            // The Teach tile: a picture of what you want explained, drawn
+            // on a local model (TeachTile.swift).
+            Toggle("Teach Tile", isOn: Binding(
+                get: { f.teach },
+                set: { on in MainActor.assumeIsolated { store.teach.shown = on } }))
+                .keyboardShortcut("t", modifiers: [.command, .control])
             Button("Learning Resources…") {
                 MainActor.assumeIsolated { store.learnTab = .resources }
                 openWindow(id: LearnWindow.id)
@@ -69,7 +79,7 @@ struct LearnWindow: View {
                 case .glossary: GlossaryList(terms: result.glossary, find: $find)
                 }
             } else if loaded {
-                Text("These come from Irie’s core, which isn’t answering. Start it in a terminal with `irie up`.")
+                Text("These come from \(Brand.name)’s core, which isn’t answering. Start it in a terminal with `\(Brand.slug) up`.")
                     .font(Theme.font(13))
                     .foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
@@ -116,7 +126,7 @@ private struct ResourceList: View {
                         ForEach(g.items) { r in ResourceRow(resource: r) }
                     }
                 }
-                Text("Irie links to these and copies nothing of them. Each opens in your browser.")
+                Text("\(Brand.name) links to these and copies nothing of them. Each opens in your browser.")
                     .font(Theme.font(11.5))
                     .foregroundStyle(Theme.muted)
             }

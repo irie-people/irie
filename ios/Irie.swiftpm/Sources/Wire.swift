@@ -44,10 +44,16 @@ struct Session: Decodable, Identifiable, Equatable {
     /// Which of the agents' colours it takes while it works, from 1; the
     /// core picks it so that cards side by side differ.
     var hue: Int?
+    /// Its prompt-cache rebuilds today, in the core's words for the card
+    /// once they matter (DESIGN §6.3).
+    var rebuilds: Rebuilds?
+    /// A known advisory for its harness or a package its agent lock names,
+    /// in the core's words for the card (DESIGN §4.21).
+    var lock: LockRow?
 
     enum CodingKeys: String, CodingKey {
         case id, name, state, reason, detail, command, warnings, created, cwd, repo, worktree, branch, profile, subagents, tokens
-        case model, context, memory, routed, rated, order, parked, priority, frozen, freezing, loose, hue
+        case model, context, memory, routed, rated, order, parked, priority, frozen, freezing, loose, hue, rebuilds, lock
         case exitCode = "exit_code"
         case costUSD = "cost_usd"
         case taskClass = "class"
@@ -56,6 +62,20 @@ struct Session: Decodable, Identifiable, Equatable {
     var isParked: Bool { parked ?? false }
     var isPromoted: Bool { (priority ?? 0) > 0 }
     var isFrozen: Bool { state == "frozen" || frozen != nil }
+}
+
+/// How often a session's prompt cache was written again today: the core
+/// sends the card's words, "$4.10 today: woke cold 3 times", only once
+/// that matters.
+struct Rebuilds: Decodable, Equatable {
+    var words: String?
+}
+
+/// What a session's agent lock says on its card: the core sends the
+/// words, "Claude Code 2.1.250: 1 advisory, fixed in 2.1.251", only while a
+/// known advisory affects its harness or one of its packages.
+struct LockRow: Decodable, Equatable {
+    var words: String?
 }
 
 /// A running helper of a session.
@@ -89,11 +109,13 @@ struct Tokens: Decodable, Equatable {
     }
 }
 
-/// What a jot left that has not landed (DESIGN §4.8).
+/// What a jot left that has not landed, or a claim its own record
+/// contradicts (DESIGN §4.8).
 struct Loose: Decodable, Equatable {
     var dirty: Int?
     var ahead: Int?
     var land: String?
+    var unproven: String?
 
     /// 2 files not committed · 1 commit not in main
     var words: String {
@@ -101,6 +123,7 @@ struct Loose: Decodable, Equatable {
         var parts: [String] = []
         if let d = dirty, d > 0 { parts.append(n(d, "file") + " not committed") }
         if let a = ahead, a > 0 { parts.append(n(a, "commit") + " not in " + (land.flatMap { $0.isEmpty ? nil : $0 } ?? "its branch")) }
+        if unproven == "tests" { parts.append("says the tests pass, but the last run failed") }
         return parts.joined(separator: " · ")
     }
 }
@@ -131,17 +154,26 @@ struct Header: Decodable, Equatable {
     var version: String?
     var redOnDone: Bool?
     var plan: Plan?
-    /// Mullvad VPN on that machine, while its vpn.on
-    /// (docs/proposals/extensions.md §4).
+    /// The VPN on that machine, whichever its vpn.provider names, while
+    /// its vpn.on (DESIGN §4.18).
     var vpn: VPNMark?
+    /// The palette its Mac app draws in, once it has said.
+    var theme: ThemeColors?
 
     enum CodingKeys: String, CodingKey {
-        case version, plan, vpn
+        case version, plan, vpn, theme
         case redOnDone = "red_on_done"
     }
 }
 
-/// Mullvad VPN as a machine's core sees it: its state and the state in one
+/// A palette: its name, and each set's colours, "#RRGGBB" by role.
+struct ThemeColors: Decodable, Equatable {
+    var name: String
+    var light: [String: String]?
+    var dark: [String: String]?
+}
+
+/// The VPN as a machine's core sees it: its state and the state in one
 /// line. Never an address or the account's number.
 struct VPNMark: Decodable, Equatable {
     var state: String?

@@ -13,6 +13,7 @@ package core
 // answers, so a stale one is refused.
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/harness"
 	"github.com/irie-people/irie/internal/host"
@@ -52,6 +54,12 @@ type action struct {
 	Label   string         `json:"label"`   // what the header shows, as `close "api-fix"`
 	At      time.Time      `json:"at"`
 	Data    map[string]any `json:"data,omitempty"` // what the kind needs to undo it, such as when it closed
+	// Moved is when undo or redo last took the step, or settled it: zero
+	// until one has. A confirmation says it (confirmChoice).
+	Moved time.Time `json:"moved,omitzero"`
+	// Batch names the steps taken together, as one close of several
+	// sessions: undo and redo take them together (undo).
+	Batch string `json:"batch,omitempty"`
 }
 
 func (a action) with(k string, v any) action {
@@ -155,21 +163,108 @@ func (h *history) drop(dir, id string) bool {
 
 // labels are what the header shows: the next undo and redo, or "".
 func (h *history) labels() (undo, redo string) {
-	if a, ok := h.top(dirUndo); ok {
-		undo = a.Label
-	}
-	if a, ok := h.top(dirRedo); ok {
-		redo = a.Label
-	}
-	return undo, redo
+	return h.label(dirUndo), h.label(dirRedo)
 }
 
-// stateFile is state.json. Keys this version does not know, such as a later
-// version's, are kept as they are.
+// label is what the header shows for what dir takes next: its step's
+// label, or for a batch its own label, or one its kind gives from the
+// names of its sessions, `freeze "a", "b" and "c"`, or the verb and how
+// many sessions, `close 6 sessions`; "" when there is nothing to take.
+func (h *history) label(dir string) string {
+	a, ok := h.top(dir)
+	if !ok {
+		return ""
+	}
+	n := h.batched(dir)
+	if n < 2 {
+		return a.Label
+	}
+	// A batch that says what it did, as `ungroup "Work"`, says it.
+	if l, _ := a.Data["batch_label"].(string); l != "" {
+		return l
+	}
+	k, known := actionKinds[a.Kind]
+	if known && k.batch != nil {
+		return k.batch(h.batchNames(dir, n))
+	}
+	verb := a.Kind
+	if known {
+		verb = k.verb
+	}
+	return fmt.Sprintf("%s %d sessions", verb, n)
+}
+
+// batchNames are the names of the n steps at the top of dir's stack, in
+// the order they were taken: undo took them from the top down, so the redo
+// stack holds them the other way round.
+func (h *history) batchNames(dir string, n int) []string {
+	from, _ := h.stack(dir)
+	top := (*from)[len(*from)-n:]
+	names := make([]string, len(top))
+	for i, a := range top {
+		names[i] = a.Name
+	}
+	if dir == dirRedo {
+		slices.Reverse(names)
+	}
+	return names
+}
+
+// namesLabel is a label that names its sessions, as `freeze "a", "b" and
+// "c"`. Past four it names the first three and counts the rest, `freeze
+// "a", "b", "c" and 4 more`, so that it still fits a menu.
+func namesLabel(verb string, names []string) string {
+	if len(names) == 0 {
+		return verb
+	}
+	return verb + " " + namesList(names)
+}
+
+// namesList names sessions as a label does: `"a", "b" and "c"`, and past
+// four the first three and how many more.
+func namesList(names []string) string {
+	q := make([]string, 0, len(names))
+	for _, n := range names {
+		q = append(q, fmt.Sprintf("%q", n))
+	}
+	if len(q) > 4 {
+		q = append(q[:3], fmt.Sprintf("%d more", len(names)-3))
+	}
+	if len(q) < 2 {
+		return strings.Join(q, "")
+	}
+	return strings.Join(q[:len(q)-1], ", ") + " and " + q[len(q)-1]
+}
+
+// batched is how many steps at the top of dir's stack share the batch of
+// the step there: 1 for a step taken on its own, 0 for none.
+func (h *history) batched(dir string) int {
+	from, _ := h.stack(dir)
+	t, ok := h.top(dir)
+	switch {
+	case !ok:
+		return 0
+	case t.Batch == "":
+		return 1
+	}
+	n := 0
+	for i := len(*from) - 1; i >= 0 && (*from)[i].Batch == t.Batch; i-- {
+		n++
+	}
+	return n
+}
+
+// stateFile is state.json: the history, and a thaw of several under way
+// (freeze.go). Keys this version does not know, such as a later version's,
+// are kept as they are.
 type stateFile struct {
 	hist  history
+	thaws thawQueue
 	extra map[string]json.RawMessage
 }
+
+// stateThawing is state.json's key for a thaw of several under way.
+const stateThawing = "thawing"
 
 // readState reads state.json. A missing file is an empty history; so are
 // missing stacks, as in a file from before undo. A file that is not JSON is
@@ -206,6 +301,13 @@ func readState(path string) (stateFile, error) {
 			st.hist.Redo = list
 		}
 	}
+	if raw, ok := st.extra[stateThawing]; ok {
+		delete(st.extra, stateThawing)
+		if err := json.Unmarshal(raw, &st.thaws); err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", stateThawing, err))
+			st.thaws = thawQueue{}
+		}
+	}
 	delete(st.extra, "version")
 	if n := len(st.hist.Undo) - maxHistory; n > 0 {
 		st.hist.Undo = st.hist.Undo[n:]
@@ -233,6 +335,9 @@ func writeState(path string, st stateFile) error {
 		redo = []action{}
 	}
 	out["version"], out[dirUndo], out[dirRedo] = stateVersion, undo, redo
+	if len(st.thaws.IDs) > 0 {
+		out[stateThawing] = st.thaws
+	}
 	return writeJSON(path, out)
 }
 
@@ -255,10 +360,18 @@ func (c *Core) saveState() {
 // actionKind is one kind of undoable action: the verb of its label, and
 // what its undo and its redo do. A kind whose label needs more than the
 // verb and the session's name, such as rename's two names, gives label.
+// One whose steps are taken together, as freezing them all, gives batch:
+// the label of such a batch, from the names of its sessions in the order
+// they were taken; without it the batch says how many, `close 6 sessions`.
 type actionKind struct {
 	verb       string
 	label      func(a action) string
+	batch      func(names []string) string
 	undo, redo effect
+	// noPoll says its checks and effects read nothing tmux holds, as
+	// Gabriel's night tuning's, so undo takes its steps without reading
+	// the registry first.
+	noPoll bool
 }
 
 // labelOf is what the header shows for step a of kind k.
@@ -277,6 +390,10 @@ type effect struct {
 	// do takes the effect, without c.mu, and returns the step as it then
 	// stands, such as the session's new name. On an error nothing changed.
 	do func(c *Core, a action) (action, error)
+	// note, when set, is what a confirmation adds about taking the
+	// effect, such as what waking a cold conversation costs; "" for
+	// nothing. The caller holds c.mu.
+	note func(c *Core, a action) string
 }
 
 // problem is one reason an effect is uncertain, and what the user may do
@@ -310,7 +427,7 @@ const (
 
 func init() {
 	closeEff := effect{check: checkClose, do: doClose}
-	reopenEff := effect{check: checkReopen, do: doReopen}
+	reopenEff := effect{check: checkReopen, do: doReopen, note: reopenPrice}
 	registerAction(actSpawn, actionKind{verb: "start", undo: closeEff, redo: reopenEff})
 	registerAction(actClose, actionKind{verb: "close", undo: reopenEff, redo: closeEff})
 	registerAction(actReopen, actionKind{verb: "reopen", undo: closeEff, redo: reopenEff})
@@ -328,19 +445,68 @@ func newActionID() string {
 // now done, and tells clients the history changed. It never runs for what
 // undo and redo do.
 func (c *Core) recordAction(kind, id string, data map[string]any) {
-	k, ok := actionKinds[kind]
-	if !ok {
-		c.log.Warn("history: unknown action kind", "kind", kind)
+	c.recordSteps(kind, []string{id}, data)
+}
+
+// recordSteps records that the user took an action of kind on each of the
+// sessions ids at once, now done: a step for each, which for more than one
+// share a batch, so that undo and redo take them together. It never runs
+// for what undo and redo do.
+func (c *Core) recordSteps(kind string, ids []string, data map[string]any) {
+	c.recordEach(kind, ids, func(string) map[string]any { return maps.Clone(data) })
+}
+
+// recordEach is recordSteps with data of each session's own.
+func (c *Core) recordEach(kind string, ids []string, data func(id string) map[string]any) {
+	steps := make([]takenStep, len(ids))
+	for i, id := range ids {
+		steps[i] = takenStep{kind: kind, session: id, data: data(id)}
+	}
+	c.recordTaken(steps)
+}
+
+// takenStep is one step of what the user took at once: its kind, the
+// session it acted on, and what undoing it needs.
+type takenStep struct {
+	kind, session string
+	data          map[string]any
+}
+
+// recordTaken records steps the user took at once, now done, of one kind
+// or several, as a group op moves sessions and groups together: for more
+// than one they share a batch, so that undo and redo take them together.
+// It never runs for what undo and redo do.
+func (c *Core) recordTaken(steps []takenStep) {
+	steps = slices.DeleteFunc(slices.Clone(steps), func(s takenStep) bool {
+		if _, ok := actionKinds[s.kind]; !ok {
+			c.log.Warn("history: unknown action kind", "kind", s.kind)
+			return true
+		}
+		return false
+	})
+	if len(steps) == 0 {
 		return
 	}
-	c.mu.Lock()
-	a := action{ID: newActionID(), Kind: kind, Session: id, Name: c.nameOf(id), At: time.Now().UTC().Truncate(time.Millisecond), Data: data}
-	if r, ok := c.closedRecord(id); ok && c.sessions[id] == nil {
-		a = a.with("closed", r.Closed.Format(time.RFC3339Nano))
+	batch := ""
+	if len(steps) > 1 {
+		batch = newActionID()
 	}
-	a.Label = k.labelOf(a)
-	c.steps.hist.push(a)
+	c.mu.Lock()
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	for _, s := range steps {
+		a := action{ID: newActionID(), Kind: s.kind, Session: s.session, Name: c.nameOf(s.session), At: at, Data: s.data, Batch: batch}
+		if r, ok := c.closedRecord(s.session); ok && c.sessions[s.session] == nil {
+			a = a.with("closed", r.Closed.Format(time.RFC3339Nano))
+		}
+		a.Label = actionKinds[s.kind].labelOf(a)
+		c.steps.hist.push(a)
+	}
 	c.saveState()
+	// What changed the organisation is a version of the sidebar's chain,
+	// taken once state.json is written (chain.go).
+	if what, ok := orgWhat(steps); ok {
+		c.noteOrg(what)
+	}
 	c.mu.Unlock()
 	c.publishHistory()
 }
@@ -455,11 +621,127 @@ func offers(p *problem, key string) bool {
 	return slices.ContainsFunc(p.options, func(o ipc.ChoiceOption) bool { return o.Key == key })
 }
 
+// confirmCode names the question UndoArgs.Confirm asks, which is about no
+// problem: only whether to take the step.
+const confirmCode = "confirm"
+
+// confirmChoice asks whether dir should take step a, next under label,
+// which for the first step of a batch is the batch's: when the step was
+// taken, or last undone or redone, what the other way does, and what eff's
+// note adds. Apply, recommended, takes it; cancel changes nothing. The
+// caller holds c.mu.
+func (c *Core) confirmChoice(a action, dir, label string, eff effect, now time.Time) *ipc.Choice {
+	verb, then := "Undo", "Redo does it again."
+	when, at := "Done", a.At
+	if !a.Moved.IsZero() {
+		when, at = "Redone", a.Moved
+	}
+	if dir == dirRedo {
+		verb, then = "Redo", "Undo takes it back again."
+		when, at = "Undone", a.Moved
+	}
+	detail := then
+	if !at.IsZero() {
+		detail = when + " " + ago(now.Sub(at)) + ". " + then
+	}
+	if eff.note != nil {
+		if n := eff.note(c, a); n != "" {
+			detail += " " + n
+		}
+	}
+	return &ipc.Choice{
+		ID:       choiceID(a, dir, []string{confirmCode}),
+		Question: verb + " " + label + "?",
+		Options: []ipc.ChoiceOption{
+			{Key: ipc.ChoiceApply, Label: verb, Detail: detail, Recommended: true},
+			{Key: ipc.ChoiceCancel, Label: "Cancel", Detail: "Leaves everything as it is, the history too."},
+		},
+		Confirm: true,
+	}
+}
+
+// ago says roughly how long ago d was: just now, 12 minutes ago, 3 hours
+// ago, 2 days ago.
+func ago(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return counted(int(d/time.Minute), "minute") + " ago"
+	case d < 48*time.Hour:
+		return counted(int(d/time.Hour), "hour") + " ago"
+	}
+	return counted(int(d/(24*time.Hour)), "day") + " ago"
+}
+
+// reopenPrice is what a confirmation of a reopen adds: what the session's
+// next turn costs once its prompt cache has run out, or "". The caller
+// holds c.mu.
+func reopenPrice(c *Core, a action) string {
+	r, ok := c.closedRecord(a.Session)
+	if !ok || c.sessions[a.Session] != nil {
+		return ""
+	}
+	return strings.TrimSpace(c.reopenNote(r, time.Now()))
+}
+
 // undo undoes or redoes, by dir, the next step of the history (DESIGN
-// §4.5). One at a time: a second waits for the first. When the step is
-// uncertain nothing changes and the result asks what to do; a.Choice
-// answers such a question. A failed effect leaves the history as it was.
+// §4.5), and with it the rest of its batch: steps taken together, as one
+// close of several sessions, go back together, under the batch's label.
+// A question about one of them stops there, with the rest still next, so
+// that once it is answered the same undo goes on with them.
 func (c *Core) undo(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
+	c.mu.Lock()
+	first, _ := c.steps.hist.top(dir)
+	label := c.steps.hist.label(dir)
+	c.mu.Unlock()
+	res, err := c.undoStep(dir, a)
+	// What the steps taken changed of the organisation is one version of
+	// the sidebar's chain, once they are all taken (chain.go).
+	what := ipc.ChainWhat{Do: dir}
+	took := func(s action, did string) {
+		if (did == ipc.DidUndo || did == ipc.DidRedo) && orgKinds[s.Kind] {
+			what.Of = cmp.Or(what.Of, s.Kind)
+			what = withStep(what, s.Kind, s.Session, s.Data)
+		}
+	}
+	took(first, res.Did)
+	for first.Batch != "" && err == nil && moved(res.Did) {
+		c.mu.Lock()
+		next, ok := c.steps.hist.top(dir)
+		c.mu.Unlock()
+		if !ok || next.Batch != first.Batch {
+			break
+		}
+		res, err = c.undoStep(dir, ipc.UndoArgs{})
+		took(next, res.Did)
+	}
+	if first.Batch != "" && err == nil && moved(res.Did) {
+		res.Label = label
+	}
+	if what.Of != "" {
+		c.mu.Lock()
+		c.noteOrg(what)
+		c.mu.Unlock()
+	}
+	return res, err
+}
+
+// moved reports whether a step left the stack it was on: it was taken,
+// counted as taken, or skipped.
+func moved(did string) bool {
+	switch did {
+	case ipc.DidUndo, ipc.DidRedo, ipc.DidSettle, ipc.DidSkip:
+		return true
+	}
+	return false
+}
+
+// undoStep undoes or redoes, by dir, the next step of the history. One at
+// a time: a second waits for the first. When the step is uncertain nothing
+// changes and the result asks what to do; a.Choice answers such a
+// question. A failed effect leaves the history as it was.
+func (c *Core) undoStep(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 	c.undoMu.Lock()
 	defer c.undoMu.Unlock()
 	if (a.Choice == "") != (a.ChoiceID == "") {
@@ -472,11 +754,11 @@ func (c *Core) undo(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 		unlock()
 		return ipc.UndoResult{}, ipc.Errorf(ipc.CodeNotFound, "nothing to %s", dir)
 	}
-	// The checks of a session's step read the registry as tmux has it
-	// now. Should tmux not answer, they read it as last seen, and the
-	// effect itself fails. A step of Irie's own, such as Gabriel's night
-	// tuning, names no session.
-	if top.Session != "" {
+	// The checks read the registry as tmux has it now. Should tmux not
+	// answer, they read it as last seen, and the effect itself fails. A
+	// kind that reads nothing tmux holds, such as Gabriel's night tuning,
+	// skips it.
+	if !actionKinds[top.Kind].noPoll {
 		if err := c.refresh(); err != nil {
 			c.log.Warn("history: poll", "err", err)
 		}
@@ -488,7 +770,7 @@ func (c *Core) undo(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 		id, d, codes, ok := parseChoiceID(a.ChoiceID)
 		if !ok || id != top.ID || d != dir {
 			unlock()
-			return res, ipc.Errorf(ipc.CodeStale, "the history changed since Irie asked, so nothing was done; press %s again", map[string]string{dirUndo: "u", dirRedo: "U"}[dir])
+			return res, ipc.Errorf(ipc.CodeStale, "the history changed since "+brand.Name+" asked, so nothing was done; press %s again", map[string]string{dirUndo: "u", dirRedo: "U"}[dir])
 		}
 		accepted, asked = codes[:len(codes)-1], codes[len(codes)-1]
 	}
@@ -499,7 +781,7 @@ func (c *Core) undo(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 	}
 	var probs []problem
 	if !known {
-		probs = []problem{{code: "unknown", question: fmt.Sprintf("This version of Irie cannot %s %s.", dir, top.Label), recommend: ipc.ChoiceSkip}}
+		probs = []problem{{code: "unknown", question: fmt.Sprintf("This version of "+brand.Name+" cannot %s %s.", dir, top.Label), recommend: ipc.ChoiceSkip}}
 	} else {
 		probs = eff.check(c, top)
 	}
@@ -535,9 +817,11 @@ func (c *Core) undo(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 				return ask(p, accepted)
 			}
 			unlock()
-			return res, ipc.Errorf(ipc.CodeStale, "things changed since Irie asked, so nothing was done; press %s again", map[string]string{dirUndo: "u", dirRedo: "U"}[dir])
+			return res, ipc.Errorf(ipc.CodeStale, "things changed since "+brand.Name+" asked, so nothing was done; press %s again", map[string]string{dirUndo: "u", dirRedo: "U"}[dir])
 		}
-		c.steps.hist.finish(dir, top.ID, top)
+		settled := top
+		settled.Moved = time.Now().UTC().Truncate(time.Millisecond)
+		c.steps.hist.finish(dir, top.ID, settled)
 		c.saveState()
 		c.journalStep(dir, top, before, before, ipc.ChoiceSettle)
 		unlock()
@@ -557,6 +841,13 @@ func (c *Core) undo(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 		return res, ipc.Errorf(ipc.CodeBadArgs, "unknown choice %q", a.Choice)
 	case p != nil:
 		return ask(p, nil)
+	case a.Confirm:
+		// Certain, but asked to confirm first: the question names the step
+		// as the header does, a batch by its own label.
+		res.Label = c.steps.hist.label(dir)
+		res.Did, res.Choice = ipc.DidAsk, c.confirmChoice(top, dir, res.Label, eff, time.Now())
+		unlock()
+		return res, nil
 	}
 	unlock()
 
@@ -567,6 +858,7 @@ func (c *Core) undo(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 	}
 	c.mu.Lock()
 	done.Label = kind.labelOf(done)
+	done.Moved = time.Now().UTC().Truncate(time.Millisecond)
 	c.steps.hist.finish(dir, top.ID, done)
 	c.saveState()
 	c.journalStep(dir, done, before, c.whereIs(top.Session), a.Choice)
@@ -593,13 +885,14 @@ func (c *Core) journalStep(dir string, a action, before, after, choice string) {
 	if choice != "" {
 		e.Data["choice"] = choice
 	}
-	if a.Session == "" {
-		// The journal is the sessions'; a step of Irie's own goes in its log.
-		c.log.Info("history: "+kind, "action", a.Kind, "label", a.Label)
-		return
-	}
 	if x := c.sessions[a.Session]; x != nil {
 		c.record(x, e)
+		return
+	}
+	// A step of no one session, as a restore of the sidebar's chain or
+	// Gabriel's night tuning, has no session's journal to go in: the chain
+	// keeps a restore (chain.go), and Gabriel's note the tuning (gabtune.go).
+	if a.Session == "" {
 		return
 	}
 	// A closed session's events name the harness it ran.
@@ -628,7 +921,7 @@ func checkClose(c *Core, a action) []problem {
 		if _, ok := c.closedRecord(a.Session); ok {
 			return []problem{{code: "closed", question: fmt.Sprintf("%q is closed already.", c.nameOf(a.Session)),
 				options: []ipc.ChoiceOption{{Key: ipc.ChoiceSettle, Label: "Leave it closed and move on",
-					Detail: "Nothing needs closing, so the history moves on as if Irie had closed it."}},
+					Detail: "Nothing needs closing, so the history moves on as if " + brand.Name + " had closed it."}},
 				recommend: ipc.ChoiceSettle}}
 		}
 		return []problem{gone(a)}
@@ -662,12 +955,23 @@ func checkClose(c *Core, a action) []problem {
 			options: []ipc.ChoiceOption{{Key: ipc.ChoiceApply, Label: "Close it now",
 				Detail: "Stops its agent mid-task. Its folder and conversation stay, so it can be reopened and carry on."}},
 			recommend: ipc.ChoiceCancel})
+	} else if subs, ok := x.subsAtWork(); ok && (state == ipc.StateDone || state == ipc.StateIdle) {
+		// Its turn is over, but closing it ends the helpers and teammates
+		// it waits on too.
+		what := "waits on " + subs.Words() + " still at work"
+		if frozen {
+			what = "is frozen while it waits on " + subs.Words()
+		}
+		ps = append(ps, problem{code: "busy", question: fmt.Sprintf("%q %s.", x.name, what),
+			options: []ipc.ChoiceOption{{Key: ipc.ChoiceApply, Label: "Close it now",
+				Detail: "Stops them mid-task. Its folder and conversation stay, so it can be reopened."}},
+			recommend: ipc.ChoiceCancel})
 	}
 	return ps
 }
 
 func gone(a action) problem {
-	return problem{code: "gone", question: fmt.Sprintf("%q is gone: Irie no longer has it, open or closed.", a.Name), recommend: ipc.ChoiceSkip}
+	return problem{code: "gone", question: fmt.Sprintf("%q is gone: "+brand.Name+" no longer has it, open or closed.", a.Name), recommend: ipc.ChoiceSkip}
 }
 
 // notOpen is what makes a step about an open session uncertain when its
@@ -685,13 +989,13 @@ func notOpen(c *Core, a action, verb string) []problem {
 func alreadyDone(question string) problem {
 	return problem{code: "already", question: question,
 		options: []ipc.ChoiceOption{{Key: ipc.ChoiceSettle, Label: "Leave it as it is and move on",
-			Detail: "Nothing needs doing, so the history moves on as if Irie had done it."}},
+			Detail: "Nothing needs doing, so the history moves on as if " + brand.Name + " had done it."}},
 		recommend: ipc.ChoiceSettle}
 }
 
 // doClose closes a's session the way the close op does, and notes when.
 func doClose(c *Core, a action) (action, error) {
-	if err := c.close(ipc.CloseArgs{Session: a.Session}); err != nil {
+	if _, err := c.close(ipc.CloseArgs{Session: a.Session}); err != nil {
 		return a, err
 	}
 	c.mu.Lock()
@@ -708,7 +1012,7 @@ func checkReopen(c *Core, a action) []problem {
 	if x := c.sessions[a.Session]; x != nil {
 		return []problem{{code: "open", question: fmt.Sprintf("%q is open already.", x.name),
 			options: []ipc.ChoiceOption{{Key: ipc.ChoiceSettle, Label: "Leave it open and move on",
-				Detail: "Nothing needs reopening, so the history moves on as if Irie had reopened it."}},
+				Detail: "Nothing needs reopening, so the history moves on as if " + brand.Name + " had reopened it."}},
 			recommend: ipc.ChoiceSettle}}
 	}
 	r, ok := c.closedRecord(a.Session)
@@ -720,9 +1024,9 @@ func checkReopen(c *Core, a action) []problem {
 	}
 	spec, err := host.ReadSpec(c.paths.SpecFile(r.ID))
 	if err != nil {
-		return cannot("no-spec", "Irie lost how it ran")
+		return cannot("no-spec", brand.Name+" lost how it ran")
 	}
-	if fi, err := os.Stat(spec.Cwd); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(spec.Cwd); (err != nil || !fi.IsDir()) && !c.restorable(spec) {
 		return cannot("no-folder", fmt.Sprintf("its folder %s is gone", spec.Cwd))
 	}
 	profile, ok := c.profile(spec.Profile)
@@ -730,15 +1034,17 @@ func checkReopen(c *Core, a action) []problem {
 		return cannot("no-profile", fmt.Sprintf("its profile +%s is gone", spec.Profile))
 	}
 	var ps []problem
+	// What its next turn costs once it is back, when its cache has run out.
+	price := c.reopenNote(r, time.Now())
 	if when, err := time.Parse(time.RFC3339Nano, a.str("closed")); err == nil && !when.Equal(r.Closed) {
 		ps = append(ps, problem{code: "changed", question: fmt.Sprintf("%q was reopened and closed again since.", r.Name),
-			options:   []ipc.ChoiceOption{{Key: ipc.ChoiceApply, Label: "Reopen it anyway", Detail: "Brings back the session as it was closed last."}},
+			options:   []ipc.ChoiceOption{{Key: ipc.ChoiceApply, Label: "Reopen it anyway", Detail: "Brings back the session as it was closed last." + price}},
 			recommend: ipc.ChoiceApply})
 	}
 	if c.names(nil)[r.Name] {
 		n := unique(r.Name, c.names(nil))
 		ps = append(ps, problem{code: "name-taken", question: fmt.Sprintf("Another session is called %q now.", r.Name),
-			options:   []ipc.ChoiceOption{{Key: ipc.ChoiceApply, Label: fmt.Sprintf("Reopen it as %q", n), Detail: fmt.Sprintf("Brings it back in its own row under the name %q.", n)}},
+			options:   []ipc.ChoiceOption{{Key: ipc.ChoiceApply, Label: fmt.Sprintf("Reopen it as %q", n), Detail: fmt.Sprintf("Brings it back in its own row under the name %q.", n) + price}},
 			recommend: ipc.ChoiceApply})
 	}
 	h, herr := harnessFor(profile.Harness)

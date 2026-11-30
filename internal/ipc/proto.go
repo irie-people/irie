@@ -48,10 +48,20 @@ const (
 	OpRoute  = "route"
 	OpResult = "result"
 	OpTool   = "tool"
+	// OpLabel gives tasks their classes, which the router sorts new tasks
+	// by (DESIGN §6.4).
+	OpLabel = "label"
+	// OpFind looks sessions up by what they did: their names, their tasks
+	// and what their agents said (DESIGN §4.5).
+	OpFind = "find"
 	// OpClose ends a session's agent and removes its row; OpReopen, its
 	// undo, carries the session on again (DESIGN §2.4, §4.5).
 	OpClose  = "close"
 	OpReopen = "reopen"
+	// OpUnlanded says what of the work of the sessions a close would close
+	// has not landed, and closes nothing: a client asks before it closes,
+	// to say so first (DESIGN §4.5, "Work that is not live").
+	OpUnlanded = "unlanded"
 	// OpUndo and OpRedo step back and forth through the history of what
 	// the user did (DESIGN §2.4, §4.5).
 	OpUndo = "undo"
@@ -88,13 +98,43 @@ const (
 	// see it: tmux, Claude Code, signed in, git (DESIGN §2.7). It answers
 	// a ready.Report, for the Mac app's welcome.
 	OpReady = "ready"
-	// OpVPN reads or changes Mullvad VPN through its CLI, while vpn.on
-	// (docs/proposals/extensions.md §4). A change from inside an agent is
-	// refused.
+	// OpVPN reads or changes the VPN that vpn.provider names through its
+	// own command line, while vpn.on (DESIGN §4.18). A change from inside
+	// an agent is refused.
 	OpVPN = "vpn"
+	// OpAnon says how anonymous research stands, and starts Irie's own
+	// Tor and SearXNG (DESIGN §4.16).
+	OpAnon = "anon"
+	// OpPlugins lists Irie's plugins, each with its parts and how far each
+	// is set up on this computer (DESIGN §4.17).
+	OpPlugins = "plugins"
+	// OpHelpers lists your helpers, the programs of yours that Irie keeps
+	// running from your plugins' manifests, each with whether it runs and
+	// what its status file says (DESIGN §4.17); it starts one again when
+	// asked.
+	OpHelpers = "helpers"
+	// OpMarkets is the markets plugin's map (DESIGN §4.17): where the page
+	// in markets.folder is, for :markets and the Mac app's Markets window,
+	// or with a task, a session that works on the map in its folder.
+	OpMarkets = "markets"
 	// OpLearn gives what the Help menu shows: the learning resources, the
 	// user's own links and the glossary (docs/proposals/learning.md).
 	OpLearn = "learn"
+	// OpVariorum is the writing plugin's Variorum tab
+	// (docs/proposals/writers.md): where Irie's part of Variorum stands,
+	// Variorum's two setups kept or forgotten, and the notes shared with
+	// Irie read through Variorum's door. It answers a VariorumResult.
+	OpVariorum = "variorum"
+	// OpRebuilds is the prompt-cache meter's report (DESIGN §6.3): the
+	// sessions and the causes that rebuilt their caches most today and in
+	// the last seven days, and what that cost. It answers a RebuildsResult.
+	OpRebuilds = "rebuilds"
+	// OpCosts is the ledger's report (DESIGN §6.3): what the model calls of
+	// Irie's sessions and of Irie itself cost at the list price of their
+	// day, today, in the last seven days and in the last 30, by purpose and
+	// model, with the calls that have no price counted apart. It answers a
+	// CostsResult.
+	OpCosts = "costs"
 )
 
 // FeatureTutor is in hello's features when spawn takes SpawnArgs.Tutor.
@@ -103,9 +143,26 @@ const FeatureTutor = "spawn-tutor"
 // FeatureSpawnModel is in hello's features when spawn takes SpawnArgs.Model.
 const FeatureSpawnModel = "spawn-model"
 
+// FeatureSpawnTop is in hello's features when spawn takes SpawnArgs.Top
+// and input InputArgs.Top: a task sent to the top.
+const FeatureSpawnTop = "spawn-top"
+
+// FeatureBoostAlways is in hello's features when the core boosts the
+// user's focus always with arch.gabriel.always, and its header says how
+// Gabriel boosts (Header.Boost).
+const FeatureBoostAlways = "boost-always"
+
 // FeatureWatch is in hello's features when subscribe takes ViewWatch: the
 // freeze dog watches the window that asks (DESIGN §2.4).
 const FeatureWatch = "watch"
+
+// FeatureExplain is in hello's features when materialize takes
+// MaterializeArgs.Explain: a card that explains, as the Teach tile shows.
+const FeatureExplain = "materialize-explain"
+
+// FeatureUndoConfirm is in hello's features when undo and redo take
+// UndoArgs.Confirm.
+const FeatureUndoConfirm = "undo-confirm"
 
 // ViewApp is the SubscribeArgs.View of the Mac app. While one subscribes
 // with it, the slot fills irie:0 (docs/MAC.md).
@@ -147,6 +204,11 @@ const (
 	StateIdle     = "idle"
 	StatePaused   = "paused"
 	StatePausing  = "pausing"
+	// StateResting is a session whose agent ended to free memory while its
+	// card stays, conversation and all: opening it or sending it a message
+	// starts its agent again (DESIGN §4.3). It comes after failed and
+	// before exited.
+	StateResting = "resting"
 )
 
 // Session is one row of the session list.
@@ -176,12 +238,17 @@ type Session struct {
 	// Team is the session's teammates, each in a terminal pane of its own
 	// on the team server, in the order they started (DESIGN §2.3).
 	Team []Teammate `json:"team,omitempty"`
+	// Subs is set while its own turn is over (done or idle) and its helpers
+	// or teammates still work: it waits on them, which its row says in
+	// place of to verify (DESIGN §5.3).
+	Subs *Subs `json:"subs,omitempty"`
 	// Tokens is what the session's model calls have used, from its
 	// transcripts; nil until Irie has read any usage.
 	Tokens *Tokens `json:"tokens,omitempty"`
 
 	// What the session runs on and costs (DESIGN §6.3).
 	Tutor   string   `json:"tutor,omitempty"`    // its tutor mode, explain or teach; empty when off (learn.tutor)
+	Anon    string   `json:"anon,omitempty"`     // the compartment it researches in, anonymously (DESIGN §4.16)
 	Model   string   `json:"model,omitempty"`    // the model the agent runs
 	Local   bool     `json:"local,omitempty"`    // a local model, which costs memory rather than tokens
 	CostUSD *float64 `json:"cost_usd,omitempty"` // what it has cost at list price, from its status line
@@ -197,9 +264,19 @@ type Session struct {
 	// Where the user put it and what they did to it (control.go).
 	Order    int        `json:"order"`              // its place in the list, from 0 at the top
 	Parked   bool       `json:"parked,omitempty"`   // in the Parked group at the end of the list
+	Pinned   bool       `json:"pinned,omitempty"`   // in the Pinned group at the top of the list
+	Space    string     `json:"space,omitempty"`    // the space it is in (spaces.go); "" for the first
+	Group    string     `json:"group,omitempty"`    // the group it is in (groups.go); "" for none
 	Priority int        `json:"priority,omitempty"` // 1 while it is promoted
 	Frozen   *time.Time `json:"frozen,omitempty"`   // when it was frozen, while it is
 	Freezing bool       `json:"freezing,omitempty"` // frozen, but its agent runs until its next tool call
+	// Rest is set while it rests: its agent ended to free memory, and its
+	// card stays, with its conversation (DESIGN §4.3).
+	Rest *Rest `json:"rest,omitempty"`
+	// Shell is set while its agent has ended (exited or failed) and its
+	// terminal goes on as the user's shell, in its folder: what is typed
+	// there runs (spawn.shell_after_exit, DESIGN §2.3).
+	Shell bool `json:"shell,omitempty"`
 
 	// Hue is which of the agents' colours it takes while it works, from 1
 	// to ui.AgentColors, the same for as long as it lives (internal/core,
@@ -221,6 +298,140 @@ type Session struct {
 	// Trod is what the trod bot did for it in this night's shift or
 	// the last (DESIGN §4.10); nil when it did nothing.
 	Trod *TrodRow `json:"trod,omitempty"`
+
+	// Rebuilds is how often its prompt cache was written again in the
+	// last seven days, and what that cost (DESIGN §6.3); nil when it was
+	// not.
+	Rebuilds *Rebuilds `json:"rebuilds,omitempty"`
+	// Cold is what waking it costs now that its prompt cache has run out:
+	// its next turn writes its whole context into the cache again; nil
+	// while the cache is warm, while it works, or when Irie cannot tell.
+	Cold *Cold `json:"cold,omitempty"`
+
+	// Lock is what its agent lock names that a check asks OSV.dev about,
+	// with what the last check found and, while an advisory affects one,
+	// the card's words (DESIGN §4.21); nil when its lock names none.
+	Lock *LockRow `json:"lock,omitempty"`
+}
+
+// Rebuilds is the prompt-cache meter's count for one session (DESIGN §6.3):
+// the requests that wrote most of its context into the cache again instead
+// of reading it, today since midnight and in the last seven days, today's
+// among them, with what they cost at list price.
+type Rebuilds struct {
+	Today    int       `json:"today"`
+	TodayUSD float64   `json:"today_usd"`
+	Week     int       `json:"week"`
+	WeekUSD  float64   `json:"week_usd"`
+	Last     time.Time `json:"last"`            // when the latest was
+	Cause    string    `json:"cause,omitempty"` // what woke it for the latest, RebuildYou and the rest; "" when Irie cannot tell
+	// Words say it for its card, in plain words, once today's rebuilds cost
+	// usage.rebuild_card: "$4.10 today: woke cold 3 times". "" until then.
+	Words string `json:"words,omitempty"`
+}
+
+// What woke a session for a rebuild of its prompt cache (DESIGN §6.3), as
+// a rebuild's cause.
+const (
+	RebuildYou        = "you"        // your message, or your answer at a prompt, after a long idle
+	RebuildTrod       = "trod"       // a message the trod bot typed
+	RebuildDog        = "dog"        // the jot dog sent its turn on
+	RebuildThaw       = "thaw"       // a thaw, in the middle of its work
+	RebuildReopen     = "reopen"     // a reopen
+	RebuildBackground = "background" // work of its own in the background, or a wakeup
+	RebuildLimit      = "limit"      // Claude Code carried it on at a usage limit's reset
+	RebuildBoost      = "boost"      // Irie's carry-on after its turns failed on API errors (boost.on)
+	RebuildTool       = "tool"       // one of its tool calls ran longer than the cache lives
+	RebuildChanged    = "changed"    // not cold: the start of its prompt changed, as for another model or other tools
+)
+
+// Cold is what waking a session costs once its prompt cache has run out
+// (DESIGN §6.3): its next turn writes the whole context into the cache
+// again.
+type Cold struct {
+	Since  time.Time `json:"since"`  // when its cache ran out
+	Tokens int64     `json:"tokens"` // its context, which the next turn writes again
+	USD    float64   `json:"usd"`    // what that costs at list price
+	Words  string    `json:"words"`  // the price in a few words, for where you wake it: "~$2.40 to wake"
+}
+
+// RebuildsResult is the prompt-cache meter's report (irie ctl rebuilds):
+// today since midnight and the last seven days, today included.
+type RebuildsResult struct {
+	On    bool         `json:"on"` // usage.rebuilds
+	Today RebuildsSpan `json:"today"`
+	Week  RebuildsSpan `json:"week"`
+}
+
+// RebuildsSpan is the rebuilds of one span of time, with the sessions and
+// the causes ranked by what their rebuilds cost, the most first.
+type RebuildsSpan struct {
+	From     time.Time      `json:"from"`
+	Count    int            `json:"count"`
+	Tokens   int64          `json:"tokens"`
+	USD      float64        `json:"usd"`
+	Sessions []RebuildsPart `json:"sessions"`
+	Causes   []RebuildsPart `json:"causes"`
+}
+
+// CostsResult is the ledger's report (irie ctl costs).
+type CostsResult struct {
+	Spans []CostsSpan `json:"spans"` // today since midnight, the last seven days and the last 30, today included
+	// Sessions are those with calls in the last 30 days, what they cost
+	// first, then those with calls that have no price.
+	Sessions []CostsSession `json:"sessions"`
+}
+
+// CostsSpan is what the calls of a span of days came to.
+type CostsSpan struct {
+	Name     string      `json:"name"` // today, week or month
+	From     string      `json:"from"` // its first day, 2006-01-02
+	Total    CostsTally  `json:"total"`
+	Purposes []CostsPart `json:"purposes"` // what cost most first
+	Models   []CostsPart `json:"models"`
+}
+
+// CostsTally is what some calls came to.
+type CostsTally struct {
+	Calls    int     `json:"calls"`
+	USD      float64 `json:"usd"`                // what those with a price cost
+	Unpriced int     `json:"unpriced,omitempty"` // calls to a model with no price, whose cost is not known
+	Free     int     `json:"free,omitempty"`     // calls on this computer or a server of the owner's
+	Searches int64   `json:"searches,omitempty"` // web searches among them
+	Words    string  `json:"words"`              // "$12.40, plus 3 calls with no price"
+}
+
+// CostsPart is one purpose's or one model's share of a span.
+type CostsPart struct {
+	Name string `json:"name"`
+	CostsTally
+}
+
+// CostsSession is one session's calls since it began, and Claude Code's
+// own figure for it from its last status line, which a reopen starts
+// again at $0.
+type CostsSession struct {
+	ID      string     `json:"id"`
+	Name    string     `json:"name"`
+	Open    bool       `json:"open,omitempty"`
+	Profile string     `json:"profile,omitempty"`
+	Class   string     `json:"class,omitempty"`
+	Ledger  CostsTally `json:"ledger"`
+	Claude  *float64   `json:"claude_usd,omitempty"`
+}
+
+// RebuildsPart is one session's or one cause's share of a span's rebuilds.
+// A cause's Name is one of RebuildYou and the rest, "trod-thaw" for the
+// trod bot's thaws, or "" when Irie could not tell; Words say it in plain
+// words.
+type RebuildsPart struct {
+	ID     string  `json:"id,omitempty"` // the session's id, for a session
+	Name   string  `json:"name"`
+	Words  string  `json:"words,omitempty"`
+	Open   bool    `json:"open,omitempty"` // the session is open
+	Count  int     `json:"count"`
+	Tokens int64   `json:"tokens"`
+	USD    float64 `json:"usd"`
 }
 
 // TrodRow is what the trod bot did for a session in one shift.
@@ -272,7 +483,8 @@ type ArchResult struct {
 
 // ArchAgent is one arch agent as a client shows him.
 type ArchAgent struct {
-	Name     string        `json:"name"`               // such as gabriel
+	Name     string        `json:"name"`               // such as gabriel: its key, the same in every copy
+	Called   string        `json:"called,omitempty"`   // its name as a person reads it, such as Gabriel; a copy's own
 	Nickname string        `json:"nickname,omitempty"` // what people may call him for short, such as Raffi
 	Icon     string        `json:"icon,omitempty"`     // his mark, one or two emoji
 	Title    string        `json:"title"`              // his work in a few words
@@ -341,13 +553,43 @@ const (
 // at the computer again first; with Fix and OK he runs that finding's fix,
 // which the person has read and said OK to; with Mine he no longer flags
 // that startup item, which the person knows. Wait answers once the look or
-// the fix is done, rather than as it starts.
+// the fix is done, rather than as it starts. Told says the person was shown
+// that tell (Header.Tells), so that no header carries it again.
 type RaphaelArgs struct {
 	Check bool   `json:"check,omitempty"`
 	Fix   string `json:"fix,omitempty"` // a finding's id
 	OK    bool   `json:"ok,omitempty"`  // the person said OK to the fix, having read what it runs
 	Mine  string `json:"mine,omitempty"`
 	Wait  bool   `json:"wait,omitempty"`
+	Told  string `json:"told,omitempty"` // a tell's id
+}
+
+// Tell is news an arch agent tells the person once, such as Raffi's after
+// a kernel panic, or when the disk falls short of the room he keeps for
+// swap (DESIGN §4.11). Every header carries it until a client the person
+// reads says it showed it (RaphaelArgs.Told), for a day at most: the Mac
+// app shows it as a notice, which its Notices tab keeps, and a sidebar says
+// it in its status line.
+type Tell struct {
+	ID    string    `json:"id"`              // the same for the same news, such as panic:<report>
+	From  string    `json:"from"`            // the arch agent, such as raphael
+	At    time.Time `json:"at"`              // when he told it
+	Level string    `json:"level"`           // note, or warn for what needs care
+	Text  string    `json:"text"`            // the point, in one plain sentence
+	Lines []string  `json:"lines,omitempty"` // up to three short lines after it
+}
+
+// RaphaelCleared is a cache Raphael cleared by himself, to keep the room
+// the swap needs free (DESIGN §4.11).
+type RaphaelCleared struct {
+	At    time.Time `json:"at"`
+	ID    string    `json:"id"`              // which cache, such as go-build
+	What  string    `json:"what"`            // what he cleared, in words
+	Path  string    `json:"path"`            // where, with ~ for the home folder
+	Size  int64     `json:"size"`            // what it took on the disk, in bytes
+	Freed int64     `json:"freed"`           // what the disk's free space gained, which other programs move too
+	Free  int64     `json:"free"`            // the free disk after it
+	Error string    `json:"error,omitempty"` // why it stopped short, when it did
 }
 
 // RaphaelResult is Raphael's report (OpRaphael).
@@ -363,12 +605,18 @@ type RaphaelResult struct {
 	Did      string           `json:"did,omitempty"`     // what the fix asked for did, with Wait
 	Fixes    []RaphaelDone    `json:"fixes,omitempty"`   // the fixes he ran lately, newest first
 	Restarts []RaphaelRestart `json:"restarts,omitempty"`
+	// Room is the free disk against the room he keeps for swap, in words.
+	Room string `json:"room,omitempty"`
+	// Cleared are the caches he cleared by himself lately, newest first.
+	Cleared []RaphaelCleared `json:"cleared,omitempty"`
+	// Told is what he told the person lately, newest first.
+	Told []Tell `json:"told,omitempty"`
 }
 
 // RaphaelFinding is one thing Raphael found.
 type RaphaelFinding struct {
 	ID       string      `json:"id"`
-	Area     string      `json:"area"`  // processes, memory, disk, caches, startup or protection
+	Area     string      `json:"area"`  // processes, memory, disk, caches, startup, protection or alerts
 	Level    string      `json:"level"` // ok, note or warn
 	Text     string      `json:"text"`
 	Advice   string      `json:"advice,omitempty"`
@@ -423,15 +671,24 @@ type GabrielResult struct {
 	// BoostUntil is when the boost ends, while one is on: the user's focus
 	// gets the machine first then whether it is busy or not.
 	BoostUntil *time.Time       `json:"boost_until,omitempty"`
+	Always     bool             `json:"always,omitempty"`    // arch.gabriel.always: a boost that never ends, while the user is at the computer
 	LowPower   bool             `json:"low_power,omitempty"` // macOS's Low Power Mode is on, which slows the whole machine
 	Freed      []string         `json:"freed,omitempty"`     // the idle local models the boost unloaded
 	CPUs       int              `json:"cpus"`
 	RunQueue   float64          `json:"run_queue"`
 	Pressure   int              `json:"pressure"`        // the kernel's memory pressure: 1 normal, 2 warn, 4 critical
 	Front      string           `json:"front,omitempty"` // the app in front, when he read it
-	Focus      []GabrielSession `json:"focus,omitempty"` // the sessions in the user's focus
-	Held       []GabrielSession `json:"held,omitempty"`  // the sessions he holds back
-	Apps       []GabrielApp     `json:"apps,omitempty"`  // the apps outside Irie he slowed
+	Focus      []GabrielSession `json:"focus,omitempty"` // the sessions in the user's focus, the top among them
+	// Top is the tab the user is on, first, with the subtasks it delegated:
+	// it never steps back, and while it works the machine (TopBusy) every
+	// other session but an install steps back for it, the rest of the focus
+	// too (Back).
+	Top     []GabrielSession `json:"top,omitempty"`
+	TopBusy bool             `json:"top_busy,omitempty"`
+	TopCPU  float64          `json:"top_cpu,omitempty"` // the top's share of the CPUs, in percent of one
+	Back    []GabrielSession `json:"back,omitempty"`    // the sessions of the focus that step back for the top now
+	Held    []GabrielSession `json:"held,omitempty"`    // the sessions he holds back, out of the focus
+	Apps    []GabrielApp     `json:"apps,omitempty"`    // the apps outside Irie he slowed
 }
 
 // GabrielSession is a session in Gabriel's report.
@@ -493,7 +750,26 @@ type Loose struct {
 	Land   string       `json:"land,omitempty"`   // that branch, when its repo has one (dog.land)
 	Where  []LoosePlace `json:"where"`            // the worktrees that hold them
 	Nudged int          `json:"nudged,omitempty"` // how often the dog sent it back to finish since your last prompt
+	// Unproven is what its last message says that its own record
+	// contradicts: UnprovenTests, that the tests pass while its latest
+	// test run failed; UnprovenFaster or UnprovenSame, that it made
+	// something faster, or left its output the same, while its latest
+	// `irie ab` run said otherwise.
+	Unproven string `json:"unproven,omitempty"`
 }
+
+// UnprovenTests is a jot whose last message says the tests pass while its
+// latest test run failed (Loose.Unproven).
+const UnprovenTests = "tests"
+
+// UnprovenFaster is a jot whose last message says it made something faster
+// while its latest `irie ab` run said new is slower, and UnprovenSame one
+// that says the output is the same while that run said it differs
+// (Loose.Unproven, DESIGN §4.24).
+const (
+	UnprovenFaster = "faster"
+	UnprovenSame   = "same"
+)
 
 // Words says what is left in plain words, such as "3 files not committed ·
 // 2 commits not in live".
@@ -504,6 +780,14 @@ func (l Loose) Words() string {
 	}
 	if l.Ahead > 0 {
 		parts = append(parts, counted(l.Ahead, "commit")+" not in "+l.Land)
+	}
+	switch l.Unproven {
+	case UnprovenTests:
+		parts = append(parts, "says the tests pass, but the last run failed")
+	case UnprovenFaster:
+		parts = append(parts, "says it's faster, but its last A/B was slower")
+	case UnprovenSame:
+		parts = append(parts, "says the output is the same, but its last A/B differed")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -524,8 +808,10 @@ type LoosePlace struct {
 }
 
 // DogResult lists the jots that are not through: the open ones in the
-// list's order, then those that closed on their own in the last day, the
-// last closed first. A jot you closed is done and never listed.
+// list's order, then the closed ones, the last closed first: those that
+// closed on their own in the last day, and the cards you closed in the last
+// week whose commits had not landed as they closed and still have not. A
+// jot you closed is done and listed for nothing else.
 type DogResult struct {
 	Jots []Jot `json:"jots"`
 }
@@ -536,7 +822,10 @@ type Jot struct {
 	Name   string     `json:"name"`
 	State  string     `json:"state"`            // its row's state, or closed
 	Closed *time.Time `json:"closed,omitempty"` // when it was closed
-	Loose  Loose      `json:"loose"`
+	// NotLive says you closed it with commits of its work not landed,
+	// which Loose counts, its files not looked at (DESIGN §4.5).
+	NotLive bool  `json:"not_live,omitempty"`
+	Loose   Loose `json:"loose"`
 }
 
 // Tokens counts a session's model usage: each reply once, from the usage
@@ -558,6 +847,25 @@ type Subagent struct {
 	Detail   string    `json:"detail,omitempty"`  // what it needs, or else what its newest running tool does, in plain words
 	Command  string    `json:"command,omitempty"` // the tool call the detail is about
 	NeedsYou bool      `json:"needs_you,omitempty"`
+}
+
+// Subs counts what a session whose own turn is over still waits on: its
+// running helpers and its teammates at work.
+type Subs struct {
+	Helpers   int `json:"helpers,omitempty"`
+	Teammates int `json:"teammates,omitempty"`
+}
+
+// Words says it in plain words, such as "2 helpers and 1 teammate".
+func (s Subs) Words() string {
+	var parts []string
+	if s.Helpers > 0 {
+		parts = append(parts, counted(s.Helpers, "helper"))
+	}
+	if s.Teammates > 0 {
+		parts = append(parts, counted(s.Teammates, "teammate"))
+	}
+	return strings.Join(parts, " and ")
 }
 
 // Teammate is one of a session's agent-team teammates: a Claude Code
@@ -584,10 +892,15 @@ type Header struct {
 	CloseWhenDone bool `json:"close_when_done,omitempty"`
 	// HelperStyle is ui.helper_style: how a view draws a helper beside its
 	// session, as cards ("browser") or as a terminal ("terminal").
-	HelperStyle string  `json:"helper_style,omitempty"`
-	Plan        *Plan   `json:"plan,omitempty"`   // the Claude plan's use, from the newest status line
-	Memory      *Memory `json:"memory,omitempty"` // the machine's memory
-	Load        *Load   `json:"load,omitempty"`   // how busy the machine is
+	HelperStyle string `json:"helper_style,omitempty"`
+	// TerminalLinks is ui.terminal_links: where a link clicked in a
+	// terminal opens, "rolodex" (the session's panes) or "browser" (the
+	// computer's own apps). The link op applies it; a settings window
+	// shows it while it can't read the config.
+	TerminalLinks string  `json:"terminal_links,omitempty"`
+	Plan          *Plan   `json:"plan,omitempty"`   // the Claude plan's use, from the newest status line
+	Memory        *Memory `json:"memory,omitempty"` // the machine's memory
+	Load          *Load   `json:"load,omitempty"`   // how busy the machine is
 	// Machine is what another core needs to know of this machine before
 	// it starts a task here.
 	Machine *Machine `json:"machine,omitempty"`
@@ -595,8 +908,33 @@ type Header struct {
 	Peers []PeerInfo `json:"peers,omitempty"`
 	// Trod is the trod bot while it is in its hours (DESIGN §4.10).
 	Trod *TrodShift `json:"trod,omitempty"`
-	// VPN is Mullvad VPN, while vpn.on (docs/proposals/extensions.md §4).
+	// VPN is the VPN, while vpn.on (DESIGN §4.18).
 	VPN *VPN `json:"vpn,omitempty"`
+	// Boost is Gabriel's boost while one is on (DESIGN §4.11), however it
+	// was started, so every client can say so.
+	Boost *Boost `json:"boost,omitempty"`
+	// Spaces are the spaces, in their order, the first first (spaces.go).
+	Spaces []Space `json:"spaces,omitempty"`
+	// Groups are your groups (groups.go), in the order they were made: a
+	// sidebar draws each where the first of its sessions is.
+	Groups []Group `json:"groups,omitempty"`
+	// Theme is the palette the Mac app draws in, once it has said (the
+	// theme op), so the terminal sidebar, the slot and the phone app draw
+	// in it too; until then each keeps its own (ui.theme, Evergreen).
+	Theme *Theme `json:"theme,omitempty"`
+	// Zen is your zen, whether an app shows it, and what it offers now
+	// (docs/proposals/zen.md), so every client draws zen's calm alike.
+	Zen *Zen `json:"zen,omitempty"`
+	// Tells is the news the arch agents tell the person once, which no
+	// client has shown yet, oldest first (Tell).
+	Tells []Tell `json:"tells,omitempty"`
+}
+
+// Boost is Gabriel's boost as the header gives it: the user's focus gets
+// the machine first, busy or not.
+type Boost struct {
+	Until  *time.Time `json:"until,omitempty"`  // when a boost started by hand ends
+	Always bool       `json:"always,omitempty"` // arch.gabriel.always: whenever the user is at the computer
 }
 
 // Load is how busy the machine is, which a core also advertises to the
@@ -659,23 +997,95 @@ type ListResult struct {
 
 // ClosedSession is a closed session that reopen can carry on. Auto says
 // that it closed on its own, by spawn.close_when_done; one closed by you,
-// or by an agent at your word, is done (DESIGN §4.5).
+// or by an agent at your word, is done (DESIGN §4.5). Lost says that its
+// agent ended with Irie's tmux server, as when the Mac restarted, so it
+// closed on its own as the core started again, and reopen brings it back
+// as it was.
 type ClosedSession struct {
 	ID     string    `json:"id"`
 	Name   string    `json:"name"`
 	Closed time.Time `json:"closed"`
 	Auto   bool      `json:"auto,omitempty"`
+	Lost   bool      `json:"lost,omitempty"`
+	// Working says a lost session was at work when it was lost, or was
+	// boosted: a restore starts its agent again, and brings back the rest
+	// resting (DESIGN §4.5).
+	Working bool `json:"working,omitempty"`
+	// Cold is what its next turn would cost once reopened, now that its
+	// prompt cache has run out (DESIGN §6.3); nil while the cache is warm
+	// or when Irie cannot tell.
+	Cold *Cold `json:"cold,omitempty"`
 }
 
-// CloseArgs name the session to close.
+// CloseArgs name the session to close, or several: Sessions close together,
+// as one step of the history, which one undo takes back (DESIGN §4.5).
+// Finished adds every session whose work is through, as close_when_done
+// would close it, but for the pinned ones, the parked ones and another
+// machine's: the sidebars' Close All Finished.
 type CloseArgs struct {
-	Session string `json:"session"`
+	Session  string   `json:"session,omitempty"`
+	Sessions []string `json:"sessions,omitempty"`
+	Finished bool     `json:"finished,omitempty"`
+	// Space keeps Finished to the sessions of one space ("" for the
+	// first); without it, every space's.
+	Space *string `json:"space,omitempty"`
+}
+
+// CloseResult lists the sessions a close closed, and those of them whose
+// work had not landed, which a close never waits on: a script hears it
+// here, and irie ctl dog lists them for a week (DESIGN §4.5, §4.8).
+type CloseResult struct {
+	Sessions []string  `json:"sessions"`
+	NotLive  []NotLive `json:"not_live,omitempty"`
+}
+
+// UnlandedResult is what of the work of the sessions a close of its
+// args would close has not landed: those sessions, in the list's order,
+// and the cards among them whose work has not landed.
+type UnlandedResult struct {
+	Sessions []string  `json:"sessions"`
+	NotLive  []NotLive `json:"not_live"`
+}
+
+// NotLive is a card whose work has not landed: the commits on the branch
+// of the worktree Irie made for it whose work its repo's land branch
+// lacks, dog.land or else live. A merge is not counted, nor a commit the
+// land branch has in another form, as a cherry-pick (DESIGN §4.5).
+type NotLive struct {
+	Session string   `json:"session"`
+	Name    string   `json:"name"`
+	Path    string   `json:"path"`             // its worktree
+	Branch  string   `json:"branch,omitempty"` // that worktree's branch
+	Land    string   `json:"land"`             // the branch its work has not reached
+	Ahead   int      `json:"ahead"`            // how many of its commits
+	Commits []string `json:"commits"`          // the first of them, as "abc1234 subject", newest first
+}
+
+// Words says it in a line: "2 commits on irie/fix not in live: abc1234
+// Fix it; def5678 Test it".
+func (n NotLive) Words() string {
+	s := counted(n.Ahead, "commit")
+	if n.Branch != "" {
+		s += " on " + n.Branch
+	}
+	s += " not in " + n.Land
+	if len(n.Commits) > 0 {
+		s += ": " + strings.Join(n.Commits, "; ")
+		if n.Ahead > len(n.Commits) {
+			s += fmt.Sprintf(" and %d more", n.Ahead-len(n.Commits))
+		}
+	}
+	return s
 }
 
 // ReopenArgs name the closed session to reopen: the one closed last when
 // Session is empty.
 type ReopenArgs struct {
 	Session string `json:"session,omitempty"`
+	// Rest brings it back resting: its card in its place, with no agent
+	// until it is opened or sent a message (DESIGN §4.3), as a restore
+	// brings back the sessions that were not at work.
+	Rest bool `json:"rest,omitempty"`
 }
 
 type ReopenResult struct {
@@ -686,9 +1096,16 @@ type ReopenResult struct {
 // own they undo it, unless that is uncertain: then nothing changes and the
 // result asks a Choice. ChoiceID and Choice answer it: the question's id,
 // which the core checks against the history's head, and the key picked.
+//
+// Confirm asks first even when the step is certain: a Choice with Confirm
+// set that names the step and says when it was taken, so that a key that
+// shows nothing of what it would take, as the Mac app's ⌘Z, takes only the
+// step the person saw. An uncertain step asks its own question instead,
+// which asks as much.
 type UndoArgs struct {
 	ChoiceID string `json:"choice_id,omitempty"`
 	Choice   string `json:"choice,omitempty"`
+	Confirm  bool   `json:"confirm,omitempty"`
 }
 
 // What an undo or redo did (UndoResult.Did).
@@ -718,11 +1135,14 @@ type UndoResult struct {
 
 // Choice is a question the core asks before an uncertain undo or redo:
 // two to four options in plain words, the recommended one first, and always
-// skip and cancel among them.
+// skip and cancel among them. With Confirm it is the question
+// UndoArgs.Confirm asks of a certain step: apply, which takes it and is
+// recommended, and cancel.
 type Choice struct {
 	ID       string         `json:"id"`
 	Question string         `json:"question"`
 	Options  []ChoiceOption `json:"options"`
+	Confirm  bool           `json:"confirm,omitempty"`
 }
 
 // ChoiceOption is one answer to a Choice: its key, what it says, and what
@@ -744,6 +1164,9 @@ type SubscribeArgs struct {
 	View  string `json:"view,omitempty"` // "", ViewApp or ViewWatch
 	// Conversation adds the session's conversation frames; it needs Session.
 	Conversation bool `json:"conversation,omitempty"`
+	// Screen adds frames of what the session's terminal shows, as it
+	// changes (FrameScreen); it needs Session.
+	Screen bool `json:"screen,omitempty"`
 	// With ViewWatch: the window's process, which the freeze dog force
 	// quits, and the Mac app it then opens again, if any.
 	PID    int    `json:"pid,omitempty"`
@@ -788,6 +1211,11 @@ type SpawnArgs struct {
 	// Claude Code's titles and passed to it with --name. Without one the
 	// task's first line names the session until Claude Code titles it.
 	Name string `json:"name,omitempty"`
+	// Skill is a skill the session starts on, as a profile's skill starts
+	// +chaos (DESIGN §4.19): one of Irie's or a plugin's of yours, which a
+	// word of the plugin's names, as :grants does (DESIGN §4.17). The task
+	// goes to the skill, and names the session.
+	Skill string `json:"skill,omitempty"`
 	// Force spawns a local profile even when its model's context or the
 	// machine's memory falls short, with a warning (M10).
 	Force bool `json:"force,omitempty"`
@@ -805,6 +1233,28 @@ type SpawnArgs struct {
 	Model string `json:"model,omitempty"`
 	// Continues is the session a failover carries the task on from.
 	Continues string `json:"continues,omitempty"`
+	// After is the session that started this one: the session whose agent
+	// ran irie ctl spawn, or the one selected where the task was typed.
+	// With ui.new_tabs = "next" the new session goes just after it in the
+	// list, as a browser opens a tab beside the one it came from.
+	After string `json:"after,omitempty"`
+	// Space is the space the new session goes in: a space's id, or a name
+	// in any case, which makes a space of that name, last, when none has
+	// it. An id never makes one: a space that is gone takes the first.
+	// "" takes the space of the session that started it (After, Parent or
+	// Continues), else the first.
+	Space string `json:"space,omitempty"`
+	// Group is the group the new session goes in: a group's id, or a name,
+	// which makes a group of that name when none has it. "" puts it in the
+	// group of the session whose agent started it (After, Parent or
+	// Continues), or, for a jot with ui.new_tabs = "next", the group of the
+	// session it goes beside; else in none.
+	Group string `json:"group,omitempty"`
+	// Top sends the new session to the top (DESIGN §4.1, "Pinned"): first
+	// in Pinned, over every card, and boosted (§4.3), as the user's own pin
+	// and boost would, wherever ui.new_tabs puts the rest. A jot sent to the
+	// top is a task of its own: it never adds to the jot before it.
+	Top bool `json:"top,omitempty"`
 	// Jot is a task the user typed in a task bar or the command bar. One
 	// that reads as more for the jot sent just before it, in the same place
 	// and for the same agent, within spawn.follow_up_window, goes to that
@@ -818,7 +1268,39 @@ type SpawnArgs struct {
 	// explain or teach; "" takes learn.tutor. A delegated subtask runs off
 	// unless it says otherwise (docs/proposals/learning.md).
 	Tutor string `json:"tutor,omitempty"`
+	// Anon runs the task as anonymous research (DESIGN §4.16), in the
+	// compartment of that name, which tasks share, or with AnonNew in one
+	// of its own. AnonRoute is the route it leaves by, mullvad or tor; ""
+	// takes the compartment's own, or anon.route for a new one. A subtask
+	// that an anonymous session hands on stays in its compartment.
+	Anon      string `json:"anon,omitempty"`
+	AnonRoute string `json:"anon_route,omitempty"`
+	// Unattended is a session that no one watches, such as a bench's run
+	// or its judge (DESIGN §6.6): a tool call that would wait on a
+	// permission prompt is refused instead, and its turn goes on.
+	Unattended bool `json:"unattended,omitempty"`
+	// Wait is how long the caller waits for a delegated subtask's answer
+	// (irie ctl delegate --timeout): auto passes over a profile that takes
+	// longer than that to answer such a task (DESIGN §6.4).
+	Wait time.Duration `json:"wait,omitempty"`
+	// Instead is a routed delegated session of Parent's still at work after
+	// Wait, which this spawn takes the subtask over from: Irie stops it,
+	// and auto passes over its profile.
+	Instead string `json:"instead,omitempty"`
+	// From is a git repo the task starts from: it runs in a new scratch
+	// folder that holds a copy of the files of its last commit, with no
+	// git history of its own, as a bench's runs do with --from (DESIGN
+	// §6.6), so that each starts from the same files. It takes no Cwd or
+	// Repo.
+	From string `json:"from,omitempty"`
+	// Folder names the session's scratch folder or worktree in its name's
+	// place, as a bench names its runs' (DESIGN §6.6). Only the core sets
+	// it, so it is not on the wire.
+	Folder string `json:"-"`
 }
+
+// AnonNew is SpawnArgs.Anon for a compartment of the task's own.
+const AnonNew = "+"
 
 type SpawnResult struct {
 	Session Session `json:"session"`
@@ -932,8 +1414,76 @@ const (
 
 // RouteArgs ask the router where a task would run, without running it.
 type RouteArgs struct {
-	Task   string `json:"task"`
-	Parent string `json:"parent,omitempty"` // as a subtask of this session
+	Task   string        `json:"task"`
+	Parent string        `json:"parent,omitempty"` // as a subtask of this session
+	Wait   time.Duration `json:"wait,omitempty"`   // as a subtask its caller waits this long for
+}
+
+// LabelArgs give tasks their classes, which the router sorts new tasks by
+// (DESIGN §6.4): a task takes the class of the nearest of them.
+type LabelArgs struct {
+	Labels []Label `json:"labels"`
+}
+
+// Label is one task and its class: small, medium or hard.
+type Label struct {
+	Text  string `json:"text"`
+	Class string `json:"class"`
+}
+
+// LabelResult says how many tasks have a class now, how many of them the
+// embedding model has read, and whether the router sorts by them.
+type LabelResult struct {
+	Added    int    `json:"added"`
+	Labels   int    `json:"labels"`
+	Embedded int    `json:"embedded"`
+	Sorting  bool   `json:"sorting"`
+	Model    string `json:"model,omitempty"`
+	Note     string `json:"note,omitempty"` // why it does not sort by them yet
+}
+
+// FindArgs look sessions up by what they did (DESIGN §4.5).
+type FindArgs struct {
+	Query string `json:"query"`
+	Limit int    `json:"limit,omitempty"` // how many to show; 5 when 0
+	// From is the session that asks, which is left out: its own task has
+	// the words it looks up.
+	From string `json:"from,omitempty"`
+}
+
+// FindResult is the sessions most like what was looked up, the likeliest
+// first.
+type FindResult struct {
+	Found []Found `json:"found"`
+	// Close says some session is close to what was looked up; else Found
+	// holds the nearest few.
+	Close bool `json:"close"`
+	// Meaning says they were ranked by their meaning, by route.embed's
+	// model, as well as by their words.
+	Meaning bool `json:"meaning"`
+	// Reading counts the sessions the model has yet to read, which rank by
+	// their words alone until it has.
+	Reading int    `json:"reading,omitempty"`
+	Note    string `json:"note,omitempty"` // why meaning did not rank them, when it did not, and words alone did
+}
+
+// Found is a session find found.
+type Found struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// State is open, closed, lost (closed with Irie's tmux server, as in
+	// a restart), or old: closed past what reopen reaches.
+	State  string    `json:"state"`
+	Closed time.Time `json:"closed,omitzero"`
+	Reopen bool      `json:"reopen"` // irie ctl reopen can bring it back
+	// Close says it is near what was looked up: by meaning, or by having
+	// every word.
+	Close  bool    `json:"close"`
+	Cosine float64 `json:"cosine,omitempty"` // that of its nearer text, its task or what its agent said
+	Words  int     `json:"words"`            // the words looked up that it has
+	Task   string  `json:"task"`             // its task, cut
+	Said   string  `json:"said,omitempty"`   // the start of what its agent said at the end of its last turn
+	File   string  `json:"file,omitempty"`   // where all of that is kept
 }
 
 // ResultArgs ask for what a session's agent said at the end of its last
@@ -948,31 +1498,259 @@ type ResultResult struct {
 
 // ToolArgs start a tool session: setup (`irie setup local`), models
 // (`irie ctl local`), ready (`irie setup`, which fixes what the ready op
-// finds missing) or switch, the dead man's switch guide: a Claude Code
+// finds missing), switch, the dead man's switch guide: a Claude Code
 // session that runs one of Irie's own skills (docs/proposals/extensions.md
-// §2.2).
+// §2.2), or write, a writing session in Variorum, which takes a task
+// (docs/proposals/writers.md).
 type ToolArgs struct {
 	Name string `json:"name"`
+	Task string `json:"task,omitempty"` // write's: what the writer wants done, if they said
 }
 
-// Tools.
+// Tools. Anon, browser and privacy run `irie setup NAME`, which sets up
+// that part of the privacy plugin, or each part of it in turn, vpn
+// `irie setup vpn`, which sets up the VPN plugin, and extension `irie setup
+// extension`, which sets up the browser extension plugin (DESIGN §4.17).
 const (
-	ToolSetup  = "setup"
-	ToolModels = "models"
-	ToolReady  = "ready"
-	ToolSwitch = "switch"
+	ToolSetup     = "setup"
+	ToolModels    = "models"
+	ToolReady     = "ready"
+	ToolSwitch    = "switch"
+	ToolAnon      = "anon"
+	ToolBrowser   = "browser"
+	ToolPrivacy   = "privacy"
+	ToolVPN       = "vpn"
+	ToolWrite     = "write"
+	ToolExtension = "extension"
 )
+
+// PluginsArgs ask the plugins op for Irie's plugins, after turning a
+// plugin, or one part of it, on or off when On is set. The core knows which
+// key in config.toml each takes, and the value. Bundle, in place of Plugin,
+// turns each plugin a bundle names on or off at once.
+type PluginsArgs struct {
+	Plugin string `json:"plugin,omitempty"` // such as privacy
+	Part   string `json:"part,omitempty"`   // such as vpn; "" = the plugin itself
+	Bundle string `json:"bundle,omitempty"` // such as small-business
+	On     *bool  `json:"on,omitempty"`
+}
+
+// PluginsResult are Irie's plugins (DESIGN §4.17), then those of your own
+// from the manifests in the plugins folder, and the bundles there.
+type PluginsResult struct {
+	Plugins []Plugin       `json:"plugins"`
+	Bundles []PluginBundle `json:"bundles,omitempty"`
+	Text    string         `json:"text"` // them in words, a line for each part, as :plugins answers
+}
+
+// HelpersArgs asks for your helpers; with Restart, it first starts the one
+// named by ID again.
+type HelpersArgs struct {
+	ID      string `json:"id,omitempty"`
+	Restart bool   `json:"restart,omitempty"`
+}
+
+// HelpersResult is your helpers, in the order of their manifests.
+type HelpersResult struct {
+	Helpers []HelperInfo `json:"helpers"`
+}
+
+// HelperInfo is one helper of yours: a program of yours that Irie keeps
+// running while its plugin is on, from a manifest's [helpers.<id>] table,
+// and what its status file says.
+type HelperInfo struct {
+	ID     string `json:"id"`             // its plugin's name, a dot and its own, such as inbox.listen
+	Plugin string `json:"plugin"`         // the plugin it comes with, whose switch turns it on
+	Title  string `json:"title"`          // its name
+	Icon   string `json:"icon,omitempty"` // an SF Symbols name; "" = the client's own
+	On     bool   `json:"on"`             // its plugin is on
+	// Runs is set when it has a program for Irie to keep running, and
+	// Running while that program runs now, Since when Irie last started it.
+	Runs    bool   `json:"runs"`
+	Running bool   `json:"running"`
+	Since   string `json:"since,omitempty"`
+	// Problem says why it doesn't run while its plugin is on, or why its
+	// table or status file doesn't read, in a sentence.
+	Problem string `json:"problem,omitempty"`
+	// What its status file says: State is ok, working, needs_you or
+	// error; Line is the one line that says how it does; Items are what
+	// it works on, at most HelperItemsMax; Updated is when the file was
+	// last written.
+	State   string       `json:"state,omitempty"`
+	Line    string       `json:"line,omitempty"`
+	Items   []HelperItem `json:"items"`
+	Updated string       `json:"updated,omitempty"`
+	// Open is the file or folder its Open button opens, on this computer.
+	Open     string `json:"open,omitempty"`
+	Manifest string `json:"manifest"` // the manifest it comes from
+}
+
+// HelperItem is one thing a helper works on, as its status file lists it.
+type HelperItem struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
+	State  string `json:"state,omitempty"` // working, waiting, needs_you, done or error
+	// Session is a session of Irie's it is about, which a click shows.
+	Session string `json:"session,omitempty"`
+	// Open is a file on this computer that a click opens.
+	Open string `json:"open,omitempty"`
+}
+
+// HelperItemsMax is the most items a helper's status shows.
+const HelperItemsMax = 20
+
+// Plugin is one of Irie's plugins: features that go on and off together.
+type Plugin struct {
+	Name    string `json:"name"`            // its key under [plugins], such as privacy
+	Title   string `json:"title"`           // Privacy
+	Summary string `json:"summary"`         // what it is for, in a sentence
+	On      bool   `json:"on"`              // plugins.<name>, or plugins.manifests.<name> for one of your own
+	Setup   string `json:"setup,omitempty"` // the words that set up each of its parts in turn, such as :setup privacy
+	// Manifest is the file a plugin of your own comes from, in the plugins
+	// folder; "" = one of Irie's.
+	Manifest string       `json:"manifest,omitempty"`
+	Parts    []PluginPart `json:"parts"`
+	// Problem says why its manifest doesn't read, when it doesn't: it has
+	// no switch and no parts until it does.
+	Problem string `json:"problem,omitempty"`
+}
+
+// PluginPart is one feature of a plugin, and how far it is set up here.
+type PluginPart struct {
+	Name    string   `json:"name"`             // vpn
+	Title   string   `json:"title"`            // Mullvad VPN
+	Summary string   `json:"summary"`          // what it lets you do, in a sentence
+	Switch  string   `json:"switch,omitempty"` // the config key that turns it on, such as vpn.on; "" = it has none of its own
+	On      bool     `json:"on"`               // its own switch, as config.toml has it
+	State   string   `json:"state"`            // ready, off, needs, plugin_off or held
+	Detail  string   `json:"detail"`           // what it has and lacks, in a sentence
+	Setup   string   `json:"setup,omitempty"`  // the words that set it up, such as :setup anon
+	Brings  []string `json:"brings,omitempty"` // what it adds to Irie: commands, words, skills and agents' tools
+	// Pane is the tab it brings to a client's right sidebar, which shows
+	// while the part is on: ready, or needing something.
+	Pane *PluginPane `json:"pane,omitempty"`
+}
+
+// PluginPane is a tab a plugin's part brings to the Mac app's right
+// sidebar (docs/proposals/plugin-panes.md).
+type PluginPane struct {
+	ID    string `json:"id"`             // the plugin's name, a dot and the part's, such as invoices.invoices
+	Title string `json:"title"`          // the tab's name
+	Icon  string `json:"icon,omitempty"` // an SF Symbols name; "" = the client's own
+	// Kind is web, Address's page in a web view, or the name of a view of
+	// the client's own, such as variorum.
+	Kind string `json:"kind"`
+	// A web pane's page, and the one origin it may load from: Address's
+	// scheme, host and port.
+	Address string `json:"address,omitempty"`
+	Origin  string `json:"origin,omitempty"`
+	// Remote is set when Origin is off this computer, as the manifest's
+	// remote = true allows.
+	Remote bool `json:"remote,omitempty"`
+	// Start says what starts the app behind a web pane, for when nothing
+	// answers: words to show, never run.
+	Start string `json:"start,omitempty"`
+	// Store names the website data a web pane keeps, such as its logins:
+	// its plugin's, which no other plugin's panes share.
+	Store string `json:"store,omitempty"`
+}
+
+// PaneWeb is a pane that shows a web page.
+const PaneWeb = "web"
+
+// PluginBundle is a bundle: plugins, or parts of them, that go on and off
+// together under one switch, named one a line in a manifest of the
+// plugins folder.
+type PluginBundle struct {
+	Name     string `json:"name"`     // the manifest's name, such as small-business
+	Title    string `json:"title"`    // Small business
+	Summary  string `json:"summary"`  // what it is for, in a sentence
+	Manifest string `json:"manifest"` // its file
+	// State is on when each of its plugins is on, off when none is, and
+	// some in between.
+	State   string         `json:"state"`
+	Plugins []BundlePlugin `json:"plugins"`
+	// Problem says why the manifest doesn't read, when it doesn't.
+	Problem string `json:"problem,omitempty"`
+}
+
+// A bundle's states.
+const (
+	BundleOn   = "on"
+	BundleOff  = "off"
+	BundleSome = "some"
+)
+
+// BundlePlugin is a plugin or part a bundle names, and how it stands.
+type BundlePlugin struct {
+	Name   string `json:"name"`           // as the bundle names it: a plugin, such as invoices, or a part, such as writing.tab
+	Plugin string `json:"plugin"`         // the plugin's name
+	Part   string `json:"part,omitempty"` // the part's, for a part
+	Title  string `json:"title"`
+	On     bool   `json:"on"` // on, as far as the bundle's switch goes: its plugin, and the part's own switch
+	// State is a part's state, as PluginPart has it, or missing when
+	// there is no such plugin or part here.
+	State  string `json:"state"`
+	Detail string `json:"detail"` // how it stands, in a sentence
+}
+
+// PartMissing is a bundle's plugin or part that isn't here.
+const PartMissing = "missing"
+
+// A plugin part's states.
+const (
+	PartReady     = "ready"      // on, with what it needs
+	PartOff       = "off"        // its own switch is off
+	PartNeeds     = "needs"      // on, and it lacks something: the detail says what
+	PartPluginOff = "plugin_off" // its plugin is off, so it is too
+	PartHeld      = "held"       // not in this build: the detail says why
+)
+
+// MarketsArgs ask the markets op where the market map is (DESIGN §4.17).
+// With Task, it starts that task in the map's folder instead: the core sets
+// its Repo to markets.folder and InPlace, so each rebuild of the page shows
+// in the Markets window.
+type MarketsArgs struct {
+	Task *SpawnArgs `json:"task,omitempty"`
+}
+
+// MarketsResult is the markets op's answer.
+type MarketsResult struct {
+	// State is the map's: ready, needs (Text says what it lacks) or
+	// plugin_off.
+	State   string    `json:"state"`
+	Folder  string    `json:"folder,omitempty"`  // markets.folder, ~ expanded
+	Page    string    `json:"page,omitempty"`    // the map: index.html in Folder
+	Changed time.Time `json:"changed,omitzero"`  // when the page last changed, while it is there
+	Text    string    `json:"text"`              // the answer in words, as :markets says it
+	Session *Session  `json:"session,omitempty"` // the session a task started
+}
+
+// AnonArgs ask the anon op for the state of anonymous research (DESIGN
+// §4.16); with Up, it first starts Irie's own Tor and SearXNG as the
+// compartments need them.
+type AnonArgs struct {
+	Up bool `json:"up,omitempty"`
+}
+
+// AnonResult is the anon op's answer.
+type AnonResult struct {
+	Search   string   `json:"search,omitempty"`   // the address of Irie's SearXNG, while it runs
+	Tor      bool     `json:"tor,omitempty"`      // Irie's Tor runs
+	Problems []string `json:"problems,omitempty"` // what keeps a part from running, in words
+}
 
 // VPNArgs ask the vpn op for the VPN's state, or for a change.
 type VPNArgs struct {
-	Do   string   `json:"do,omitempty"`   // "" for the state; on, off, lockdown, place or time
-	Args []string `json:"args,omitempty"` // lockdown's on or off; place's country, city or server
+	Do   string   `json:"do,omitempty"`   // "" for the state; on, off, use, lockdown, place or time
+	Args []string `json:"args,omitempty"` // use's VPN; lockdown's on or off; place's country, city, server or exit node
 }
 
 // What the vpn op does.
 const (
 	VPNOn       = "on"
 	VPNOff      = "off"
+	VPNUse      = "use"
 	VPNLockdown = "lockdown"
 	VPNPlace    = "place"
 	VPNTime     = "time"
@@ -985,18 +1763,21 @@ type VPNResult struct {
 	VPN  *VPN   `json:"vpn,omitempty"`
 }
 
-// VPN is Mullvad VPN as the header carries it, while vpn.on: never an
-// address, a place on the map or the account's number.
+// VPN is the VPN as the header carries it, while vpn.on: never an
+// address, a place on the map or an account's number.
 type VPN struct {
+	Kind     string     `json:"kind,omitempty"`     // which VPN, as vpn.provider names it, such as mullvad
+	Title    string     `json:"title,omitempty"`    // its name, such as Mullvad VPN
+	Can      []string   `json:"can,omitempty"`      // what its words do beyond on and off: place, lockdown, time
 	State    string     `json:"state"`              // connected, connecting, disconnected, disconnecting or error; "" while unread
 	City     string     `json:"city,omitempty"`     // the relay's, while connected or connecting
 	Country  string     `json:"country,omitempty"`  // the relay's
-	Host     string     `json:"host,omitempty"`     // the relay, such as se-got-wg-001
+	Host     string     `json:"host,omitempty"`     // where it goes: a relay such as se-got-wg-001, a gateway, a portal or a network
 	Lockdown bool       `json:"lockdown,omitempty"` // lockdown mode is on: the network is blocked while the VPN is off
 	Blocked  bool       `json:"blocked,omitempty"`  // off, and lockdown blocks the network now
 	Expires  *time.Time `json:"expires,omitempty"`  // when the account's time runs out
 	Text     string     `json:"text"`               // the state in one line
-	Problem  string     `json:"problem,omitempty"`  // why Irie can't read the VPN, such as no mullvad
+	Problem  string     `json:"problem,omitempty"`  // why Irie can't read the VPN, such as its command missing
 }
 
 // StatusArgs carry one status line update of a Claude Code session: its
@@ -1011,6 +1792,8 @@ type StatusArgs struct {
 type StatusReply struct {
 	State     string     `json:"state"`
 	Subagents []Subagent `json:"subagents,omitempty"`
+	// Subs is what its turn that is over waits on, as on its row.
+	Subs *Subs `json:"subs,omitempty"`
 	// Color is the session's own colour while it works, as "#rrggbb": its
 	// card's mark in the Mac app's dark mode, which reads on its terminal.
 	Color string `json:"color,omitempty"`
@@ -1019,9 +1802,27 @@ type StatusReply struct {
 	Parked bool `json:"parked,omitempty"`
 }
 
-// ThemeArgs name the Mac app's palette, one of config.Themes.
+// ThemeArgs name the Mac app's palette: one of config.Themes, or a
+// palette of the user's own (Make a Theme), which brings its colours.
 type ThemeArgs struct {
 	Theme string `json:"theme"`
+	// Light and Dark are the sets of a palette of the user's own: each
+	// colour "#RRGGBB" by its name in a theme file (sidebar, ground, card,
+	// panel, field, edge, hover, selection, needs_tint, ink, muted, accent,
+	// accent_ink, accent_fill, on_accent, needs, done, paused, frozen, sun
+	// and waves). The status line is drawn on the app's dark terminal and
+	// needs only Dark; the other clients draw in both (Header.Theme). A
+	// set left out is rosewater's.
+	Light map[string]string `json:"light,omitempty"`
+	Dark  map[string]string `json:"dark,omitempty"`
+}
+
+// Theme is a palette: its name, and its light and dark colours, each
+// "#RRGGBB" by its role's name in a theme file.
+type Theme struct {
+	Name  string            `json:"name"`
+	Light map[string]string `json:"light"`
+	Dark  map[string]string `json:"dark"`
 }
 
 // ConfigArgs are changes to make to the config file, in order. With none,
@@ -1060,6 +1861,39 @@ type LearnArgs struct {
 type LearnResult struct {
 	Resources []learn.Resource `json:"resources"`
 	Glossary  []learn.Term     `json:"glossary"`
+	// Bar is what the strip under the terminal shows, ui.bar: cheer or
+	// tips; Tips are the tips it shows one at a time when it is tips
+	// (DESIGN §2.10). Both are empty from a core from before them.
+	Bar  string   `json:"bar,omitempty"`
+	Tips []string `json:"tips,omitempty"`
+	// Topics are what the session's project's own docs teach, in their
+	// order: the Teach tile lists them, and steps through them as a tour.
+	// None without a session, or from a core from before them.
+	Topics []LearnTopic `json:"topics,omitempty"`
+	// Saved are the explanations the Teach tile kept for the session's
+	// project, the newest first (learn.library).
+	Saved []SavedExplanation `json:"saved,omitempty"`
+}
+
+// SavedExplanation is an explanation the library keeps: its question, the
+// topic it explains, its Markdown file, its versions, whether the person
+// kept it, and when its newest was made.
+type SavedExplanation struct {
+	Question string    `json:"question"`
+	Topic    string    `json:"topic,omitempty"`
+	File     string    `json:"file"`
+	Versions int       `json:"versions"`
+	Kept     bool      `json:"kept,omitempty"`
+	Made     time.Time `json:"made"`
+}
+
+// LearnTopic is one thing a project's docs teach: an item of a list in
+// them that leads with its name in bold, the file it is in, and the
+// heading it sits under.
+type LearnTopic struct {
+	Title   string `json:"title"`
+	File    string `json:"file"`
+	Heading string `json:"heading,omitempty"`
 }
 
 type ShowArgs struct {
@@ -1100,6 +1934,14 @@ type HookResult struct {
 	// Unfinished answers a Stop: what is left of the jot, which its agent
 	// goes on to finish (DESIGN §4.8).
 	Unfinished string `json:"unfinished,omitempty"`
+	// Allow answers a PreModelSwitch: the switch is Irie's own, at a usage
+	// limit, and needs no confirmation (DESIGN §6.4).
+	Allow bool `json:"allow,omitempty"`
+	// Ask answers a PreToolUse with a reason to ask the user before the call
+	// runs, which the harness shows them in its permission prompt, as
+	// Mikael does before a change to what their own git runs (DESIGN §4.11).
+	// Deny wins over it.
+	Ask string `json:"ask,omitempty"`
 }
 
 // Frame types streamed after subscribe.
@@ -1125,6 +1967,10 @@ const (
 	// frame a ViewWatch subscription gets. The window answers it with a
 	// Pong.
 	FramePing = "ping"
+	// FrameCard asks the Mac app to show a card of Kind beside the session
+	// ID (OpCard), a code card with the file Path open at Line and Col when
+	// it has them. Only the app's subscriptions get it.
+	FrameCard = "card"
 )
 
 // Frame is one streamed message. Which fields are set depends on T.
@@ -1141,13 +1987,20 @@ type Frame struct {
 	Undo     string           `json:"undo,omitempty"`     // history
 	Redo     string           `json:"redo,omitempty"`     // history
 	Ping     uint64           `json:"ping,omitempty"`     // ping
+	Kind     string           `json:"kind,omitempty"`     // card
+	Path     string           `json:"path,omitempty"`     // card: a code card's file
+	Line     int              `json:"line,omitempty"`     // card: a code card's cursor line, from 1
+	Col      int              `json:"col,omitempty"`      // card: a code card's cursor column, from 1
 
 	Conversation *Conversation `json:"conversation,omitempty"` // conversation
+	Screen       *Screen       `json:"screen,omitempty"`       // screen
+	Notepad      *Notepad      `json:"notepad,omitempty"`      // notepad
 }
 
 // MarshalJSON writes only the fields of the frame's type, and always lists
 // the sessions of a snapshot, an outside frame and a closed frame, even when
-// there are none, and both labels of a history frame.
+// there are none, both labels of a history frame, and both lists of a
+// notepad frame.
 func (f Frame) MarshalJSON() ([]byte, error) {
 	switch f.T {
 	case FrameSnapshot:
@@ -1198,6 +2051,21 @@ func (f Frame) MarshalJSON() ([]byte, error) {
 			T      string          `json:"t"`
 			Closed []ClosedSession `json:"closed"`
 		}{f.T, c})
+	case FrameNotepad:
+		n := Notepad{}
+		if f.Notepad != nil {
+			n = *f.Notepad
+		}
+		if n.Notes == nil {
+			n.Notes = []Note{}
+		}
+		if n.Deleted == nil {
+			n.Deleted = []Note{}
+		}
+		return json.Marshal(struct {
+			T       string   `json:"t"`
+			Notepad *Notepad `json:"notepad"`
+		}{f.T, &n})
 	case FrameHistory:
 		return json.Marshal(struct {
 			T    string `json:"t"`
@@ -1232,6 +2100,29 @@ func (f Frame) MarshalJSON() ([]byte, error) {
 			T            string        `json:"t"`
 			Conversation *Conversation `json:"conversation"`
 		}{f.T, c})
+	case FrameScreen:
+		sc := f.Screen
+		if sc == nil {
+			sc = &Screen{}
+		}
+		if sc.Options == nil {
+			cp := *sc
+			cp.Options = []ScreenOption{}
+			sc = &cp
+		}
+		return json.Marshal(struct {
+			T      string  `json:"t"`
+			Screen *Screen `json:"screen"`
+		}{f.T, sc})
+	case FrameCard:
+		return json.Marshal(struct {
+			T    string `json:"t"`
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+			Path string `json:"path,omitempty"`
+			Line int    `json:"line,omitempty"`
+			Col  int    `json:"col,omitempty"`
+		}{f.T, f.ID, f.Kind, f.Path, f.Line, f.Col})
 	}
 	return nil, fmt.Errorf("ipc: unknown frame type %q", f.T)
 }

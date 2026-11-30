@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/filetx"
 	"github.com/irie-people/irie/internal/harness/claude"
@@ -38,7 +39,7 @@ import (
 const localPrefix = "ollama:"
 
 // runtimeWindow names the window of Irie's own Ollama server.
-const runtimeWindow = "irie-ollama"
+const runtimeWindow = brand.Slug + "-ollama"
 
 // runtimeWait is how long a new server has to answer.
 var runtimeWait = 15 * time.Second
@@ -50,7 +51,7 @@ const loadTimeout = 3 * time.Minute
 const modelsTTL = 10 * time.Second
 
 // errLocalDown means Irie's own server is not running and was not started.
-var errLocalDown = errors.New("Irie's Ollama server is not running")
+var errLocalDown = errors.New(brand.Name + "'s Ollama server is not running")
 
 // localState is local.json: what Irie keeps about local models.
 type localState struct {
@@ -146,9 +147,13 @@ func (c *Core) runtimePane() *tmux.Pane {
 // running. The caller holds neither c.mu nor c.localMu.
 func (c *Core) ollama(start bool) (localmodel.Ollama, bool, error) {
 	if c.cfg().Local.URL != "" {
-		return localmodel.Ollama{URL: c.cfg().Local.URL, HTTP: c.http}, false, nil
+		o := localmodel.Ollama{URL: c.cfg().Local.URL, HTTP: c.http}
+		return o, false, c.modelsOff(o.URL)
 	}
 	o := localmodel.Ollama{URL: c.ownURL(), HTTP: c.http}
+	if err := c.modelsOff(""); err != nil {
+		return o, true, err // never started (localhere.go)
+	}
 	c.mu.Lock()
 	p := c.runtimePane()
 	c.mu.Unlock()
@@ -161,9 +166,33 @@ func (c *Core) ollama(start bool) (localmodel.Ollama, bool, error) {
 	return o, true, c.startRuntime(o)
 }
 
+// runnerCaps bound what llama.cpp's llama-server keeps beside a model and
+// its context cache. It runs every model of Irie's own servers: Ollama 0.40
+// starts one for each model it loads. By default it keeps up to 8 GiB of
+// earlier prompts in memory (--cache-ram) and 32 checkpoints of a hybrid
+// model's state per slot (--ctx-checkpoints), so on an 18 GiB Mac a Qwen3.5
+// 4B's runner grew from 4.2 to 10.8 GB over ten Claude Code tasks in a row;
+// with these caps it stayed at 5.2 GB (DESIGN §6.3). They go in the
+// environment, which a build without them ignores, and a flag of the same
+// setting in local.llama_args wins over them.
+var runnerCaps = map[string]string{
+	"LLAMA_ARG_CACHE_RAM":       "512",
+	"LLAMA_ARG_CTX_CHECKPOINTS": "8",
+}
+
+// ownKeepAlive is how long Irie's own server keeps a model loaded after
+// a request that names no keep_alive of its own, as Claude Code's do:
+// Ollama's default is 5m. Of 14,240 tool calls agents made on 21 and 22
+// Nov 2026, 0.86% ran past 3 minutes and 1.49% past 2, so a session at
+// work rarely finds its model gone, and an idle one gives its memory back
+// two minutes sooner (DESIGN §6.3).
+const ownKeepAlive = "3m"
+
 // runtimeEnv is the environment of Irie's own server: its address,
-// context, cache type and slots, then local.env. One slot and one model at
-// a time keep its memory to one model and one context cache.
+// context, cache type and slots, its keep-alive, its runners' caps, then
+// local.env. One slot and one model at a time keep its memory to one
+// model and one context cache; the keep-alive, set here, is never one the
+// user set for their own Ollama, which the core's environment may carry.
 func (c *Core) runtimeEnv() []string {
 	l := c.cfg().Local
 	env := map[string]string{
@@ -172,11 +201,13 @@ func (c *Core) runtimeEnv() []string {
 		"OLLAMA_KV_CACHE_TYPE":     l.KVCache,
 		"OLLAMA_NUM_PARALLEL":      "1",
 		"OLLAMA_MAX_LOADED_MODELS": "1",
+		"OLLAMA_KEEP_ALIVE":        ownKeepAlive,
 	}
 	if l.KVCache != "f16" {
 		// A quantised cache needs flash attention.
 		env["OLLAMA_FLASH_ATTENTION"] = "1"
 	}
+	maps.Copy(env, runnerCaps)
 	maps.Copy(env, l.Env)
 	out := make([]string, 0, len(env))
 	for _, k := range slices.Sorted(maps.Keys(env)) {
@@ -199,11 +230,14 @@ func (c *Core) parallel() int {
 // until it answers. A server that dies first is an error with the last
 // lines it printed.
 func (c *Core) startRuntime(o localmodel.Ollama) error {
+	if err := c.modelsOff(""); err != nil {
+		return err
+	}
 	c.localMu.Lock()
 	defer c.localMu.Unlock()
 	bin, err := localmodel.FindOllama(c.cfg().Local.Ollama)
 	if errors.Is(err, localmodel.ErrNoOllama) {
-		return errors.New("ollama is not installed; `irie setup local` installs it")
+		return errors.New("ollama is not installed; `" + brand.Slug + " setup local` installs it")
 	}
 	if err != nil {
 		return err
@@ -226,7 +260,7 @@ func (c *Core) startRuntime(o localmodel.Ollama) error {
 		cancel()
 		if err == nil {
 			c.mu.Unlock()
-			return fmt.Errorf("%s already runs a server Irie did not start; stop it, or set local.port", o.URL)
+			return fmt.Errorf("%s already runs a server "+brand.Name+" did not start; stop it, or set local.port", o.URL)
 		}
 	}
 	args := []string{"new-window", "-d", "-t", tmux.AgentsSession + ":", "-n", runtimeWindow, "-P", "-F", "#{pane_id}"}
@@ -270,23 +304,23 @@ func (c *Core) startRuntime(o localmodel.Ollama) error {
 		}
 		c.mu.Unlock()
 		if p == nil || p.Dead {
-			return fmt.Errorf("Irie's Ollama server exited:%s", strings.Join(append([]string{""}, tail...), "\n  "))
+			return fmt.Errorf(brand.Name+"'s Ollama server exited:%s", strings.Join(append([]string{""}, tail...), "\n  "))
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("Irie's Ollama server did not answer at %s within %v: %v", o.URL, runtimeWait, err)
+			return fmt.Errorf(brand.Name+"'s Ollama server did not answer at %s within %v: %v", o.URL, runtimeWait, err)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
 // machine reads the machine's memory, keeping the last reading when it
-// cannot.
+// cannot. A test core reads FakeMemoryEnv instead (internal/testutil), so
+// that what the user's other programs take never passes or fails its local
+// spawns.
 func (c *Core) readMachine() localmodel.Machine {
 	m, err := localmodel.ReadMachine()
-	// A test core takes the memory free from IRIE_MEMORY_FREE, in bytes
-	// (internal/testutil).
-	if n, perr := strconv.ParseInt(os.Getenv("IRIE_MEMORY_FREE"), 10, 64); err == nil && perr == nil && n > 0 {
-		m.Available = n
+	if f, ok := fakeMemory(os.Getenv(FakeMemoryEnv)); ok {
+		m, err = f, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -294,6 +328,21 @@ func (c *Core) readMachine() localmodel.Machine {
 		c.machine = m
 	}
 	return c.machine
+}
+
+// FakeMemoryEnv names the machine's memory for a test core, as
+// "TOTAL/AVAILABLE" in GiB, such as "64/48".
+const FakeMemoryEnv = "IRIE_FAKE_MEMORY"
+
+// fakeMemory reads FakeMemoryEnv's value.
+func fakeMemory(v string) (localmodel.Machine, bool) {
+	total, avail, ok := strings.Cut(v, "/")
+	t, err1 := strconv.ParseInt(total, 10, 64)
+	a, err2 := strconv.ParseInt(avail, 10, 64)
+	if !ok || err1 != nil || err2 != nil || t <= 0 || a < 0 || a > t {
+		return localmodel.Machine{}, false
+	}
+	return localmodel.Machine{Total: t * localmodel.GiB, Available: a * localmodel.GiB}, true
 }
 
 // serverContext is the context the server gives a model, as far as Irie
@@ -375,6 +424,11 @@ func (c *Core) localModels(ctx context.Context, o localmodel.Ollama, own bool) (
 			lm.Why = "cannot call tools"
 		case info.Context > 0 && info.Context < config.DefaultMinContext:
 			lm.Why = "takes at most " + localmodel.Tokens(info.Context) + " tokens of context"
+		case info.Runner == localmodel.RunnerMLX:
+			// Ollama's MLX engine keeps none of Irie's caps (runnerCaps):
+			// on an 18 GiB Mac a Qwen3.5 4B there grew to 16 GB in two
+			// Claude Code tasks (DESIGN §6.3).
+			lm.Why = "runs on Ollama's MLX engine, whose memory " + brand.Name + " cannot cap; use a GGUF build of it"
 		}
 		out = append(out, lm)
 	}
@@ -433,12 +487,12 @@ func (c *Core) localModel(ctx context.Context, o localmodel.Ollama, own bool, na
 	}
 	switch len(ok) {
 	case 0:
-		return "", ipc.Errorf(ipc.CodeNotFound, "+%s: no local model that fits this machine yet; `irie setup local` picks one and pulls it", name)
+		return "", ipc.Errorf(ipc.CodeNotFound, "+%s: no local model that fits this machine yet; `"+brand.Slug+" setup local` picks one and pulls it", name)
 	case 1:
 		model, _, _ := strings.Cut(strings.TrimPrefix(ok[0], "+"+localPrefix), " (")
 		return model, nil
 	}
-	return "", ipc.Errorf(ipc.CodeAmbiguous, "+%s has no model yet; pick one of %s, or run `irie setup local` to choose one for it", name, strings.Join(ok, ", "))
+	return "", ipc.Errorf(ipc.CodeAmbiguous, "+%s has no model yet; pick one of %s, or run `"+brand.Slug+" setup local` to choose one for it", name, strings.Join(ok, ", "))
 }
 
 // bestBy is the model of ms that an agent can run on and the machine can
@@ -460,6 +514,7 @@ func (c *Core) check(ctx context.Context, o localmodel.Ollama, own bool, model s
 	w := localmodel.Want{
 		MinContext: p.Local.MinContext, KVCache: c.serverKV(own), Parallel: c.parallel(), Own: own,
 		Budget: localmodel.Budget(c.cfg().Local.MemoryGiB, m), Machine: m, Force: force,
+		Waits: c.loadWaits(),
 	}
 	if own {
 		w.Context = c.cfg().Local.Context

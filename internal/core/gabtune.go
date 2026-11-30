@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/filetx"
 	"github.com/irie-people/irie/internal/ipc"
@@ -121,7 +122,7 @@ type gabSample struct {
 	RQ    float64 `json:"rq"`           // the work waiting to run, over the last minute
 	P     int     `json:"p,omitempty"`  // the kernel's memory pressure
 	Hold  bool    `json:"h,omitempty"`  // he held back
-	Boost bool    `json:"b,omitempty"`  // a boost was on, which holds back busy or not
+	Boost bool    `json:"b,omitempty"`  // a boost was on, or always boost, which holds back busy or not
 	Work  int     `json:"w,omitempty"`  // sessions out of the focus at work, which holding back slows
 	Pings int     `json:"a,omitempty"`  // Irie's window's answers to the freeze dog while in front
 	Slow  int     `json:"s,omitempty"`  // of them, those later than gabSlow
@@ -168,7 +169,7 @@ func (c *Core) gabNight(now time.Time, st gabState, g config.Gabriel, load syslo
 	if st.present && load.CPUs > 0 {
 		c.gabRecord(gabSample{
 			T: now.Unix(), CPUs: load.CPUs, RQ: math.Round(load.RunQueue*100) / 100, P: load.Pressure,
-			Hold: st.holding, Boost: now.Before(st.boostUntil), Work: work,
+			Hold: st.holding, Boost: now.Before(st.boostUntil) || g.Always, Work: work,
 			Pings: a.n, Slow: a.slow, Worst: int(a.worst.Milliseconds()),
 		}, now)
 	}
@@ -277,9 +278,10 @@ func (r *gabRates) rate(b int, hold bool) float64 {
 // gabScore is how a pair of lines would have done over the day, in the
 // time Irie's window was in front.
 type gabScore struct {
-	pings int     // the window's answers
-	slow  float64 // of them, those that would have come late
-	held  float64 // seconds of sessions at work held back
+	pings   int     // the window's answers
+	slow    float64 // of them, those that would have come late
+	held    float64 // seconds of sessions at work held back
+	boosted int     // of the answers, those while a boost held back whatever the lines
 }
 
 func (s gabScore) share() float64 {
@@ -316,6 +318,9 @@ func replay(day []gabSample, l gabLines, r *gabRates) gabScore {
 			continue
 		}
 		sc.pings += s.Pings
+		if s.Boost {
+			sc.boosted += s.Pings
+		}
 		if hold == s.Hold {
 			sc.slow += float64(s.Slow)
 		} else {
@@ -362,12 +367,17 @@ func grid(lo, hi, hand float64) []float64 {
 // tunePick replays the day against every pair of lines within the bounds,
 // with the bands read from the week, and moves each of the lines he has a
 // step at most toward the best pair. enough is false when the day was too
-// short to tune on, and nothing moves.
+// short to tune on, and nothing moves. Nor does anything move after a day
+// a boost held back from start to end, such as always boost: the lines
+// decided nothing then, and it teaches nothing about them.
 func tunePick(day, week []gabSample, has gabLines, g config.Gabriel) (next gabLines, before, after gabScore, enough bool) {
 	r := ratesOf(week)
 	before = replay(day, has, r)
-	if before.pings < gabEnough || g.Busy > 0 && g.Calm > 0 {
+	switch {
+	case before.pings < gabEnough || g.Busy > 0 && g.Calm > 0:
 		return has, before, before, false
+	case before.boosted == before.pings:
+		return has, before, before, true
 	}
 	best, bestScore := has, before
 	for _, busy := range grid(gabBusyMin, gabBusyMax, g.Busy) {
@@ -397,12 +407,21 @@ func percent(f float64) string {
 }
 
 // tuneNote is the night's line for his arch row: what moved and why.
-func tuneNote(at time.Time, has, next gabLines, before, after gabScore, enough bool) string {
+// always says always boost is on, which names the boost of a day a boost
+// held back all along.
+func tuneNote(at time.Time, has, next gabLines, before, after gabScore, enough, always bool) string {
 	day := at.Local().Format("2 Jan")
 	if !enough {
-		return fmt.Sprintf("%s: kept his lines (%s): the day had too little of Irie in front to go on.", day, has)
+		return fmt.Sprintf("%s: kept his lines (%s): the day had too little of %s in front to go on.", day, has, brand.Name)
 	}
-	late := fmt.Sprintf("Irie's window answered late %s of its time in front", percent(before.share()))
+	late := fmt.Sprintf("%s's window answered late %s of its time in front", brand.Name, percent(before.share()))
+	if before.boosted == before.pings {
+		boost := "a boost"
+		if always {
+			boost = "always boost"
+		}
+		return fmt.Sprintf("%s: kept his lines (%s): %s held the rest back whenever you were here, so they decided nothing. %s, against the %s he allows.", day, has, boost, late, percent(gabTarget))
+	}
 	if next == has {
 		return fmt.Sprintf("%s: kept his lines (%s). %s, against the %s he allows.", day, has, late, percent(gabTarget))
 	}
@@ -471,7 +490,7 @@ func (c *Core) tuneNight(night, now time.Time) {
 	from := now.Add(-24 * time.Hour).Unix()
 	day := week[slices.IndexFunc(append(week, gabSample{T: from}), func(s gabSample) bool { return s.T >= from }):]
 	next, before, after, enough := tunePick(day, week, has, g)
-	note := tuneNote(now, has, next, before, after, enough)
+	note := tuneNote(now, has, next, before, after, enough, g.Always)
 	// What moves is his own lines; one set by hand stays the user's.
 	moved := own
 	if g.Busy <= 0 {
@@ -548,9 +567,9 @@ func init() {
 				l, ok := linesIn(a, k)
 				switch {
 				case !ok:
-					return []problem{{code: "gone", question: "This step no longer says which lines Gabriel had.", recommend: ipc.ChoiceSkip}}
+					return []problem{{code: "gone", question: "This step no longer says which lines " + brand.Gabriel + " had.", recommend: ipc.ChoiceSkip}}
 				case c.tune.own() == l:
-					return []problem{alreadyDone("Gabriel's lines are that way already.")}
+					return []problem{alreadyDone(brand.Gabriel + "'s lines are that way already.")}
 				}
 				return nil
 			},
@@ -569,6 +588,7 @@ func init() {
 			},
 		}
 	}
-	registerAction(actTune, actionKind{verb: "tune", label: func(action) string { return `tune "Gabriel"` },
+	// It reads nothing tmux holds, so undo need not ask tmux first.
+	registerAction(actTune, actionKind{verb: "tune", label: func(action) string { return label("tune", brand.Gabriel) }, noPoll: true,
 		undo: eff("before", "you took back his night's tuning"), redo: eff("after", "you put his night's tuning back")})
 }

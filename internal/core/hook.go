@@ -10,26 +10,40 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/host"
 	"github.com/irie-people/irie/internal/ipc"
 )
 
-// toolInputKeys are the data a hook event takes from a tool's input, which
-// journal.tool_input = "none" leaves out.
-var toolInputKeys = []string{"summary", "question"}
+// toolInputKeys are the data a hook event takes from a tool's input, or
+// quotes from its output, which journal.tool_input = "none" leaves out.
+var toolInputKeys = []string{"summary", "question", "test_line", "ab_line"}
 
 // hook takes one hook event from the shim (DESIGN §3.3) and records it.
 // Nothing holds a call yet. A session that starts may be told it can
 // delegate (DESIGN §6.4); a turn's last message is kept whole for
-// delegation; a turn stopped at a usage limit may fail over; a jot whose
-// turn ends before its work has landed may be sent back to finish it
-// (DESIGN §4.8); while you are away at night, an agent that asks you
-// something is told to decide itself (DESIGN §4.10); and a session or
-// subagent that starts hears the word of the arch agents with it (DESIGN
-// §4.11).
+// delegation; a turn stopped at its model's own usage limit may switch
+// models, and one at the plan's may fail over, and a model switch Irie
+// makes goes ahead without asking (DESIGN §6.4); a jot whose turn ends
+// before its work has landed may be sent back to finish it (DESIGN §4.8);
+// while you are away at night, an agent that asks you something is told to
+// decide itself (DESIGN §4.10); and a session or subagent that starts
+// hears the word of the arch agents with it (DESIGN §4.11). Two turns in a
+// row that fail on an API error boost the session (boost.go).
 func (c *Core) hook(a ipc.HookArgs) (ipc.HookResult, error) {
+	return c.takeHook(a, time.Time{})
+}
+
+// takeHook is hook for an event that came at at, or now when at is zero.
+// One that came earlier is an event the shim kept while no core listened
+// (missed.go). It is recorded at the time it came, marked late, and since
+// its reply reaches no agent, nothing that only a reply carries is done
+// for it: the jot dog's nudge, the trod bot's answer, the arch agents'
+// word, Gabriel's guard and a note.
+func (c *Core) takeHook(a ipc.HookArgs, at time.Time) (ipc.HookResult, error) {
+	late := !at.IsZero()
 	h, err := harnessFor(a.Harness)
 	if err != nil {
 		return ipc.HookResult{}, ipc.Errorf(ipc.CodeBadArgs, "%v", err)
@@ -41,23 +55,32 @@ func (c *Core) hook(a ipc.HookArgs) (ipc.HookResult, error) {
 	var call struct {
 		Tool  string          `json:"tool_name"`
 		Input json.RawMessage `json:"tool_input"`
+		Cwd   string          `json:"cwd"`
 	}
 	json.Unmarshal(a.Payload, &call)
-	// The jot dog reads what a finished turn left before the turn is
-	// recorded, outside c.mu (dog.go).
-	unfinished, loose := c.dogAtStop(a.Session, evs)
-	// So may the trod bot, which may read the machine's idle time
-	// (trod.go).
-	var trod trodReply
-	if unfinished == "" {
-		trod = c.trodAtHook(a.Session, evs)
-	}
-	// And the arch agents' word to a session or subagent that starts
-	// (arch.go), and Gabriel's guard of the user's focus (gabriel.go).
-	word := c.archWord(a.Session, evs)
-	focusDeny := ""
-	if trod.how != trodAtAsk {
-		focusDeny = c.focusGuard(a.Session, call.Tool, call.Input, evs)
+	var (
+		stop                    dogStop
+		word, focusDeny, gitAsk string
+		trod                    trodReply
+	)
+	if !late {
+		// The jot dog reads what a finished turn left, and holds its last
+		// message to its tests, before the turn is recorded, outside c.mu
+		// (dog.go).
+		stop = c.dogAtStop(a.Session, evs)
+		// So may the trod bot, which may read the machine's idle time
+		// (trod.go).
+		if stop.note == "" {
+			trod = c.trodAtHook(a.Session, evs)
+		}
+		// And the arch agents' word to a session or subagent that starts
+		// (arch.go), Gabriel's guard of the user's focus (gabriel.go) and
+		// Mikael's of what the user's own git runs (gitguard.go).
+		word = c.archWord(a.Session, evs)
+		if trod.how != trodAtAsk {
+			focusDeny = c.focusGuard(a.Session, call.Tool, call.Input, evs)
+			gitAsk = c.gitGuard(call.Tool, call.Input, call.Cwd, evs)
+		}
 	}
 	c.mu.Lock()
 	x := c.sessions[a.Session]
@@ -65,10 +88,24 @@ func (c *Core) hook(a ipc.HookArgs) (ipc.HookResult, error) {
 		c.mu.Unlock()
 		return ipc.HookResult{}, ipc.Errorf(ipc.CodeNotFound, "no session %q", a.Session)
 	}
+	if late && !lateFits(x, at) {
+		c.mu.Unlock()
+		return ipc.HookResult{}, errStale
+	}
 	var reply ipc.HookResult
-	failover, turnEnded := false, false
+	failover, turnEnded, boosts := false, false, false
+	var fall *modelSwitch
 	x.quiet++
+	// A model switch that Irie is making goes ahead without asking
+	// (fallback.go).
+	reply.Allow = modelSwitchAsk(x, a.Payload)
 	for _, e := range evs {
+		if late {
+			if e.Data == nil {
+				e.Data = map[string]any{}
+			}
+			e.TS, e.Data["late"] = event.Stamp(at), true
+		}
 		ends := e.Kind == event.TurnEnded && e.Agent == event.Main
 		if ends && asksUser(e.Str("message")) {
 			// Whether it asks is read from the whole message, which the
@@ -76,11 +113,17 @@ func (c *Core) hook(a ipc.HookArgs) (ipc.HookResult, error) {
 			e.Data["asks"] = true
 		}
 		switch {
-		case unfinished != "" && ends:
+		case e.Kind == event.ToolStarted && x.stopped[e.Agent]:
+			// A helper you stopped: its call is turned away, with word to
+			// end at once (sub.go).
+			reply.Deny = stoppedNote
+			continue
+		case stop.note != "" && ends:
 			// The turn goes on, so it has not ended: the dog sent the
-			// agent back to finish what it left.
-			e = nudgeEvent(e, loose)
-			reply.Unfinished = unfinished
+			// agent back to finish what it left, or to put its report
+			// right.
+			e = nudgeEvent(e, stop)
+			reply.Unfinished = stop.note
 		case trod.how == trodAtStop && ends:
 			// Likewise the trod bot, to decide what it asked.
 			e = trodEvent(e, trodAtStop)
@@ -92,9 +135,19 @@ func (c *Core) hook(a ipc.HookArgs) (ipc.HookResult, error) {
 			// Gabriel turns the call away, so it never runs.
 			reply.Deny = focusDeny
 			continue
+		case gitAsk != "" && e.Kind == event.ToolStarted:
+			// Mikael asks the user first, in the harness's permission
+			// prompt, about a change to what their own git runs. The call
+			// runs if they say yes, so it is recorded as it starts.
+			reply.Ask = gitAsk
 		case trod.how == trodAtAsk && e.Kind == event.InputNeeded && e.Str("reason") == event.ReasonQuestion:
 			e = trodEvent(e, trodAtAsk)
 			reply.Deny = trod.note
+		}
+		if ends && e.Kind == event.TurnEnded && stop.unproven != "" {
+			// The turn ends with its word on its tests standing against
+			// its last test run: the row says so (dog.go).
+			e.Data["unproven"] = stop.unproven
 		}
 		input := call.Input
 		if c.cfg().Journal.ToolInput == "none" {
@@ -112,6 +165,18 @@ func (c *Core) hook(a ipc.HookArgs) (ipc.HookResult, error) {
 			c.saveResult(x, msg)
 		}
 		c.record(x, e)
+		boosts = c.boostTurn(x, e) || boosts
+		switch e.Kind {
+		case event.SubagentFinished:
+			delete(x.stopped, e.Agent)
+		case event.ModelSwitched:
+			modelSwitched(x, e)
+		}
+		// The note a call to Variorum's door names is the session's, for
+		// the Variorum tab (variorum.go).
+		if e.Kind == event.ToolStarted {
+			c.noteVariorum(x, call.Tool, call.Input)
+		}
 		// A teach-mode turn that asks the user to write a part is theirs:
 		// the agent waits at its prompt (docs/proposals/learning.md §4.4).
 		if e.Kind == event.TurnEnded && e.Agent == event.Main && x.tutor == config.TutorTeach {
@@ -123,15 +188,33 @@ func (c *Core) hook(a ipc.HookArgs) (ipc.HookResult, error) {
 		turnEnded = turnEnded || e.Kind == event.TurnEnded && e.Agent == event.Main
 		switch {
 		case e.Kind == event.SessionStarted:
-			reply.Context = joinNotes(word, c.startNote(x))
+			reply.Context = c.withLessons(joinNotes(word, c.startNote(x)))
 		case e.Kind == event.SubagentStarted:
 			reply.Context = joinNotes(reply.Context, word)
-		case e.Kind == event.TurnFailed && e.Str("error") == "rate_limit" && c.cfg().Route.Failover:
-			failover = true
+		case e.Kind == event.TurnFailed:
+			// A model's own usage limit switches the session to its
+			// profile's fallback model, in place (fallback.go); the plan's
+			// may carry its task on elsewhere.
+			if sw := c.fallbackFor(x, e); sw != nil {
+				fall = sw
+			} else if e.Str("error") == "rate_limit" && c.cfg().Route.Failover {
+				failover = true
+			}
 		}
 	}
-	if n := c.takeNote(x, evs); n != "" {
-		reply.Context = joinNotes(reply.Context, n)
+	if boosts {
+		// A boost takes the tree out of the background at once, and its
+		// end puts it back.
+		c.background()
+	}
+	if !late {
+		if n := c.takeNote(x, evs); n != "" {
+			reply.Context = joinNotes(reply.Context, n)
+		}
+		// An edit of what a plugin of yours runs holds it (ownhelpers.go).
+		if n := c.pinnedNote(call.Tool, call.Input, evs); n != "" {
+			reply.Context = joinNotes(reply.Context, n)
+		}
 	}
 	c.followConversation(x)
 	if turnEnded && c.cfg().Spawn.CloseWhenDone {
@@ -140,7 +223,10 @@ func (c *Core) hook(a ipc.HookArgs) (ipc.HookResult, error) {
 	frames := c.changes()
 	c.mu.Unlock()
 	c.publish(frames)
-	if failover {
+	switch {
+	case fall != nil:
+		go c.fallBack(a.Session, fall)
+	case failover:
 		go c.failover(a.Session)
 	}
 	return reply, nil
@@ -206,7 +292,8 @@ func (c *Core) observe(now time.Time) {
 		}
 		switch {
 		case x.dead && t.exited == nil:
-			waiting := t.awaiting()
+			// A session brought back resting ran no agent (rest.go).
+			waiting := t.awaiting() && t.rest == nil
 			exit := event.Event{Source: event.SourceTmux, Kind: event.PaneExited, Data: map[string]any{"code": x.exitCode}}
 			if ex, err := host.ReadExit(c.paths.ExitFile(x.id)); err == nil {
 				exit.Source, exit.Data["code"] = event.SourceHost, ex.Code
@@ -248,7 +335,7 @@ func (c *Core) deliver(x *session) {
 		return
 	}
 	if x.paste {
-		buf := "irie-task-" + x.id
+		buf := brand.Slug + "-task-" + x.id
 		if _, err := c.tmux.RunList([][]string{
 			{"load-buffer", "-b", buf, file},
 			{"paste-buffer", "-p", "-d", "-b", buf, "-t", x.pane},
@@ -263,14 +350,28 @@ func (c *Core) deliver(x *session) {
 
 // tail returns the last lines a pane shows, up to tailLines, leaving out
 // blank lines and tmux's note that the pane is dead. A dead pane's note
-// scrolls its screen, so some history is read too.
+// scrolls its screen, so some history is read too. In a pane that went on
+// as the user's shell, the agent's screen ends at the host's line above
+// the shell (host.ShellNoteEnd).
 func (c *Core) tail(pane string) []string {
 	out, err := c.tmux.Run("capture-pane", "-p", "-J", "-S", "-50", "-t", pane)
 	if err != nil {
 		return nil
 	}
+	return screenTail(out)
+}
+
+// screenTail is tail's reading of a captured screen.
+func screenTail(screen string) []string {
+	all := strings.Split(screen, "\n")
+	for i := len(all) - 1; i >= 0; i-- {
+		if strings.HasSuffix(strings.TrimRight(all[i], " \t"), host.ShellNoteEnd) {
+			all = all[:i]
+			break
+		}
+	}
 	var lines []string
-	for _, l := range strings.Split(out, "\n") {
+	for _, l := range all {
 		if l = strings.TrimRight(l, " \t"); l != "" && !strings.HasPrefix(l, "Pane is dead") {
 			lines = append(lines, l)
 		}

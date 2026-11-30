@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/ipc"
@@ -79,6 +80,73 @@ func TestHistoryUndoesAndRedoesInOrder(t *testing.T) {
 	}
 	if _, ok := (&history{}).top(dirRedo); ok {
 		t.Error("an empty history has a step to redo")
+	}
+}
+
+// Freezing or thawing them all is one step, a batch, whose label names its
+// sessions in the order they were taken, whether undo or redo takes it
+// next; past four it names three and counts the rest. A batch of a kind
+// that names none, as a close of several, counts them.
+func TestABatchNamesItsSessions(t *testing.T) {
+	for n, want := range map[int]string{
+		1: `freeze "s0"`,
+		2: `freeze "s0" and "s1"`,
+		3: `freeze "s0", "s1" and "s2"`,
+		4: `freeze "s0", "s1", "s2" and "s3"`,
+		7: `freeze "s0", "s1", "s2" and 4 more`,
+	} {
+		var h history
+		h.push(action{ID: "before", Kind: actFreeze, Session: "x", Name: "x", Label: label("freeze", "x")})
+		batch := ""
+		if n > 1 {
+			batch = "b1"
+		}
+		for i := range n {
+			name := fmt.Sprintf("s%d", i)
+			h.push(action{ID: name, Kind: actFreeze, Session: name, Name: name, Label: label("freeze", name), Batch: batch})
+		}
+		if got := h.label(dirUndo); got != want {
+			t.Errorf("%d sessions: undo says %q, want %q", n, got, want)
+		}
+		for range n {
+			a, _ := h.top(dirUndo)
+			h.finish(dirUndo, a.ID, a)
+		}
+		if got := h.label(dirRedo); got != want {
+			t.Errorf("%d sessions: redo says %q, want %q", n, got, want)
+		}
+		if got := h.label(dirUndo); got != `freeze "x"` {
+			t.Errorf("%d sessions: after the batch, undo says %q", n, got)
+		}
+	}
+	var h history
+	for _, id := range []string{"a", "b"} {
+		h.push(action{ID: id, Kind: actClose, Session: id, Name: id, Label: label("close", id), Batch: "b2"})
+	}
+	if got := h.label(dirUndo); got != "close 2 sessions" {
+		t.Errorf("a close of two says %q", got)
+	}
+}
+
+// A thaw in turn under way is kept in state.json, so that a restarted core
+// goes on with it at the same pace; with none under way the file says
+// nothing of it.
+func TestStateFileKeepsAThawInTurn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	at := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
+	want := thawQueue{IDs: []string{"s1", "s2"}, Since: at, Last: at.Add(30 * time.Second)}
+	if err := writeState(path, stateFile{thaws: want}); err != nil {
+		t.Fatal(err)
+	}
+	back, err := readState(path)
+	if got := back.thaws; err != nil || !reflect.DeepEqual(got.IDs, want.IDs) || !got.Since.Equal(want.Since) || !got.Last.Equal(want.Last) || len(back.extra) != 0 {
+		t.Errorf("read back %+v, %v; wrote %+v", back, err, want)
+	}
+	if err := writeState(path, stateFile{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), stateThawing) {
+		t.Errorf("with no thaw under way the file has one:\n%s", b)
 	}
 }
 
@@ -431,7 +499,7 @@ func TestAStepOfAnUnknownKindCanOnlyBeSkipped(t *testing.T) {
 	c := historyCore(t)
 	c.steps.hist.push(action{ID: "a1", Kind: "teleport", Session: "s1", Name: "x", Label: `teleport "x"`})
 	r, err := c.undo(dirUndo, ipc.UndoArgs{})
-	if err != nil || r.Choice == nil || r.Choice.Question != `This version of Irie cannot undo teleport "x".` {
+	if err != nil || r.Choice == nil || r.Choice.Question != `This version of `+brand.Name+` cannot undo teleport "x".` {
 		t.Fatalf("undo = %+v, %v", r, err)
 	}
 	if len(r.Choice.Options) != 2 || r.Choice.Options[0].Key != ipc.ChoiceSkip || r.Choice.Options[1].Key != ipc.ChoiceCancel {
@@ -495,7 +563,7 @@ func TestHistoryFrames(t *testing.T) {
 	c := historyCore(t)
 	next := frames(t, c)
 	var got []string
-	for range 4 {
+	for range 5 {
 		f, ok := next(time.Second)
 		if !ok {
 			t.Fatal("no frame")
@@ -505,7 +573,7 @@ func TestHistoryFrames(t *testing.T) {
 			t.Errorf("first history frame %+v", f)
 		}
 	}
-	if want := []string{ipc.FrameSnapshot, ipc.FrameOutside, ipc.FrameClosed, ipc.FrameHistory}; !reflect.DeepEqual(got, want) {
+	if want := []string{ipc.FrameSnapshot, ipc.FrameOutside, ipc.FrameClosed, ipc.FrameHistory, ipc.FrameNotepad}; !reflect.DeepEqual(got, want) {
 		t.Errorf("first frames %v, want %v", got, want)
 	}
 	c.recordAction("test", "s1", nil)
@@ -519,5 +587,174 @@ func TestHistoryFrames(t *testing.T) {
 	b, _ := json.Marshal(ipc.Frame{T: ipc.FrameHistory})
 	if string(b) != `{"t":"history","undo":"","redo":""}` {
 		t.Errorf("an empty history frame is %s", b)
+	}
+}
+
+// Confirm asks first even of a certain step, as the Mac app's ⌘Z does: a
+// question tied to the step, that names it as the header does and says
+// when it was taken, and that changes nothing until it is answered. Going
+// ahead takes it, and an answer after another step came in is stale, so
+// only the step the person saw is taken.
+func TestConfirmAsksBeforeACertainStep(t *testing.T) {
+	resetFake(nil, nil)
+	c := historyCore(t)
+	c.recordAction("test", "s0000000000s1", nil)
+	c.recordAction("test", "s0000000000s2", nil)
+	before, _ := c.stacks()
+	c.mu.Lock()
+	c.steps.hist.Undo[1].At = time.Now().Add(-12*time.Minute - 5*time.Second)
+	c.mu.Unlock()
+
+	r, err := c.undo(dirUndo, ipc.UndoArgs{Confirm: true})
+	if err != nil || r.Did != ipc.DidAsk || r.Choice == nil || !r.Choice.Confirm || r.Label != `test "s0000000000s2"` {
+		t.Fatalf("undo = %+v, %v", r, err)
+	}
+	ch := *r.Choice
+	if ch.Question != `Undo test "s0000000000s2"?` || !reflect.DeepEqual(keysOf(ch), []string{ipc.ChoiceApply, ipc.ChoiceCancel}) ||
+		!ch.Options[0].Recommended || ch.Options[1].Recommended || ch.Options[0].Label != "Undo" || ch.Options[1].Label != "Cancel" {
+		t.Errorf("choice %+v", ch)
+	}
+	if want := "Done 12 minutes ago. Redo does it again."; ch.Options[0].Detail != want {
+		t.Errorf("going ahead says %q, want %q", ch.Options[0].Detail, want)
+	}
+	if u, rd := c.stacks(); !reflect.DeepEqual(u, before) || len(rd) != 0 || len(fakeKind.done) != 0 {
+		t.Errorf("asking changed things: %v %v %v", u, rd, fakeKind.done)
+	}
+	// Cancel changes nothing.
+	if r, err := c.undo(dirUndo, ipc.UndoArgs{ChoiceID: ch.ID, Choice: ipc.ChoiceCancel}); err != nil || r.Did != ipc.DidCancel || len(fakeKind.done) != 0 {
+		t.Errorf("cancel = %+v, %v, effects %v", r, err, fakeKind.done)
+	}
+
+	// A step taken meanwhile: the answer confirmed the step it named, so
+	// it is refused rather than taking the new one.
+	c.recordAction("test", "s0000000000s3", nil)
+	if _, err := c.undo(dirUndo, ipc.UndoArgs{ChoiceID: ch.ID, Choice: ipc.ChoiceApply}); code(err) != ipc.CodeStale || len(fakeKind.done) != 0 {
+		t.Errorf("an answer after a new step: %v, effects %v", err, fakeKind.done)
+	}
+	u, _ := c.stacks()
+	r, _ = c.undo(dirUndo, ipc.UndoArgs{Confirm: true})
+	if r.Choice == nil || r.Choice.Options[0].Detail != "Done just now. Redo does it again." {
+		t.Fatalf("the new step's question %+v", r.Choice)
+	}
+	r, err = c.undo(dirUndo, ipc.UndoArgs{ChoiceID: r.Choice.ID, Choice: ipc.ChoiceApply, Confirm: true})
+	if err != nil || r.Did != ipc.DidUndo || !reflect.DeepEqual(fakeKind.done, []string{"undo:" + u[2]}) {
+		t.Fatalf("apply = %+v, %v; effects %v", r, err, fakeKind.done)
+	}
+
+	// Redo asks the same, saying when the step was undone, which state.json
+	// keeps for a restarted core.
+	c.mu.Lock()
+	c.loadState()
+	moved := c.steps.hist.Redo[0].Moved
+	c.steps.hist.Redo[0].Moved = moved.Add(-3 * time.Hour)
+	c.mu.Unlock()
+	if moved.IsZero() || time.Since(moved) > time.Minute {
+		t.Errorf("state.json says the undone step moved at %v", moved)
+	}
+	r, err = c.undo(dirRedo, ipc.UndoArgs{Confirm: true})
+	if err != nil || r.Choice == nil || r.Choice.Question != `Redo test "s0000000000s3"?` || r.Choice.Options[0].Label != "Redo" ||
+		r.Choice.Options[0].Detail != "Undone 3 hours ago. Undo takes it back again." {
+		t.Fatalf("redo = %+v, %v", r.Choice, err)
+	}
+	if r, err = c.undo(dirRedo, ipc.UndoArgs{ChoiceID: r.Choice.ID, Choice: ipc.ChoiceApply}); err != nil || r.Did != ipc.DidRedo {
+		t.Fatalf("redo apply = %+v, %v", r, err)
+	}
+	if r, _ = c.undo(dirUndo, ipc.UndoArgs{Confirm: true}); r.Choice == nil || r.Choice.Options[0].Detail != "Redone just now. Redo does it again." {
+		t.Errorf("undo after a redo %+v", r.Choice)
+	}
+}
+
+// An uncertain step asks its own question, as without Confirm, and not the
+// confirmation as well; a problem that comes up while the confirmation
+// waits for its answer is asked then.
+func TestConfirmGivesWayToAnUncertainStepsQuestion(t *testing.T) {
+	resetFake([]problem{busyProblem()}, nil)
+	c := historyCore(t)
+	c.recordAction("test", "s1", nil)
+	r, err := c.undo(dirUndo, ipc.UndoArgs{Confirm: true})
+	if err != nil || r.Did != ipc.DidAsk || r.Choice == nil || r.Choice.Confirm || !strings.HasSuffix(r.Choice.ID, ":busy") {
+		t.Fatalf("an uncertain step with Confirm = %+v, %v", r.Choice, err)
+	}
+	r, err = c.undo(dirUndo, ipc.UndoArgs{ChoiceID: r.Choice.ID, Choice: ipc.ChoiceApply, Confirm: true})
+	if err != nil || r.Did != ipc.DidUndo || len(fakeKind.done) != 1 {
+		t.Fatalf("its answer = %+v, %v, effects %v", r, err, fakeKind.done)
+	}
+
+	resetFake(nil, nil)
+	c.recordAction("test", "s2", nil)
+	r, _ = c.undo(dirUndo, ipc.UndoArgs{Confirm: true})
+	if r.Choice == nil || !r.Choice.Confirm {
+		t.Fatalf("a certain step %+v", r.Choice)
+	}
+	resetFake([]problem{busyProblem()}, nil)
+	r, err = c.undo(dirUndo, ipc.UndoArgs{ChoiceID: r.Choice.ID, Choice: ipc.ChoiceApply})
+	if err != nil || r.Did != ipc.DidAsk || r.Choice == nil || r.Choice.Confirm || !strings.HasSuffix(r.Choice.ID, ":busy") || len(fakeKind.done) != 0 {
+		t.Errorf("a problem after the confirmation = %+v, %v, effects %v", r, err, fakeKind.done)
+	}
+	// Nor does a forged confirmation skip a problem that offers no going
+	// ahead.
+	gone := problem{code: "gone", question: "gone", recommend: ipc.ChoiceSkip}
+	resetFake([]problem{gone}, nil)
+	u, _ := c.stacks()
+	if r, err := c.undo(dirUndo, ipc.UndoArgs{ChoiceID: u[len(u)-1] + ":undo:gone+" + confirmCode, Choice: ipc.ChoiceApply}); err != nil || r.Did != ipc.DidAsk || len(fakeKind.done) != 0 {
+		t.Errorf("forged id = %+v, %v, effects %v", r, err, fakeKind.done)
+	}
+}
+
+// A batch's confirmation names the batch, as the header does, and going
+// ahead takes all of it.
+func TestConfirmOfABatchNamesItAndTakesItAll(t *testing.T) {
+	resetFake(nil, nil)
+	c := historyCore(t)
+	c.recordAction("test", "s0", nil)
+	c.recordSteps("test", []string{"s1", "s2", "s3"}, nil)
+	r, err := c.undo(dirUndo, ipc.UndoArgs{Confirm: true})
+	if err != nil || r.Label != "test 3 sessions" || r.Choice == nil || r.Choice.Question != "Undo test 3 sessions?" {
+		t.Fatalf("a batch's question = %+v, %v", r, err)
+	}
+	r, err = c.undo(dirUndo, ipc.UndoArgs{ChoiceID: r.Choice.ID, Choice: ipc.ChoiceApply})
+	if err != nil || r.Did != ipc.DidUndo || r.Label != "test 3 sessions" || len(fakeKind.done) != 3 {
+		t.Errorf("apply = %+v, %v, effects %v", r, err, fakeKind.done)
+	}
+	if u, rd := c.stacks(); len(u) != 1 || len(rd) != 3 {
+		t.Errorf("after the batch: %v %v", u, rd)
+	}
+}
+
+// What an effect's note says ends its confirmation, as what waking a cold
+// conversation costs ends a reopen's.
+func TestConfirmSaysWhatTheEffectsNoteAdds(t *testing.T) {
+	c := historyCore(t)
+	now := time.Now()
+	a := action{ID: "a1", Kind: actClose, Session: "s1", Name: "x", Label: `close "x"`, At: now.Add(-2 * time.Hour)}
+	eff := effect{note: func(*Core, action) string { return "Its prompt cache has run out." }}
+	c.mu.Lock()
+	ch := c.confirmChoice(a, dirUndo, a.Label, eff, now)
+	c.mu.Unlock()
+	if want := "Done 2 hours ago. Redo does it again. Its prompt cache has run out."; ch.Options[0].Detail != want {
+		t.Errorf("detail %q, want %q", ch.Options[0].Detail, want)
+	}
+	// A step from before undo kept when it moved says only what redo does.
+	c.mu.Lock()
+	ch = c.confirmChoice(a, dirRedo, a.Label, effect{}, now)
+	c.mu.Unlock()
+	if ch.Options[0].Detail != "Undo takes it back again." || ch.ID != "a1:redo:"+confirmCode {
+		t.Errorf("redo with no time: %+v", ch)
+	}
+}
+
+func TestAgo(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-time.Second:                   "just now",
+		59 * time.Second:               "just now",
+		time.Minute:                    "1 minute ago",
+		12*time.Minute + 5*time.Second: "12 minutes ago",
+		time.Hour:                      "1 hour ago",
+		47 * time.Hour:                 "47 hours ago",
+		48 * time.Hour:                 "2 days ago",
+	} {
+		if got := ago(d); got != want {
+			t.Errorf("ago(%v) = %q, want %q", d, got, want)
+		}
 	}
 }

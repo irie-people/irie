@@ -300,6 +300,11 @@ func (c *Core) peerRows(from int) []ipc.Session {
 			}
 			s.Pane = ""
 			s.Shown = drawn && c.selected == s.ID
+			// Its lock's versions, marked by what this core's checks
+			// found too (locks.go).
+			if s.Lock != nil {
+				s.Lock = c.lockRow(s.Lock.Packages)
+			}
 			s.Order = from + len(out)
 			out = append(out, s)
 		}
@@ -382,7 +387,7 @@ func (c *Core) isPeerRow(id string) bool {
 // when it is one of the peers'. Reorder does not: a peer's rows keep its
 // own order.
 var peerOps = map[string]bool{
-	ipc.OpShow: true, ipc.OpSend: true, ipc.OpClose: true, ipc.OpRename: true, ipc.OpPark: true,
+	ipc.OpShow: true, ipc.OpSend: true, ipc.OpContinue: true, ipc.OpClose: true, ipc.OpRename: true, ipc.OpPark: true,
 	ipc.OpUnpark: true, ipc.OpPriority: true, ipc.OpFreeze: true, ipc.OpThaw: true, ipc.OpRate: true,
 	ipc.OpResult: true, ipc.OpScreen: true, ipc.OpKeys: true, ipc.OpConversation: true, ipc.OpReorder: true,
 }
@@ -489,6 +494,9 @@ func hostIDs(name string, raw json.RawMessage) json.RawMessage {
 func (c *Core) showPeerRow(id string) error {
 	c.mu.Lock()
 	c.selected, c.split = id, ""
+	// The tab on top was this core's session on show, no longer on show
+	// (gabriel.go).
+	c.refocus()
 	var cmds [][]string
 	if slot := c.snap.SlotPane(); slot != nil && slot.Role != tmux.RolePlaceholder {
 		out, err := tmux.SwapOut(c.snap, slot.ID)
@@ -527,7 +535,7 @@ func (c *Core) subscribePeer(a ipc.SubscribeArgs) (<-chan ipc.Frame, func(), err
 		return nil, nil, ipc.Errorf(ipc.CodePeerDown, "%s isn't answering just now; its sessions run on there", p.name)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	in, _, err := cl.Subscribe(ctx, ipc.SubscribeArgs{Session: rest, Agent: a.Agent, Conversation: a.Conversation})
+	in, _, err := cl.Subscribe(ctx, ipc.SubscribeArgs{Session: rest, Agent: a.Agent, Conversation: a.Conversation, Screen: a.Screen})
 	if err != nil {
 		cancel()
 		var e *ipc.Error
@@ -604,6 +612,11 @@ func hostFrame(name string, f *ipc.Frame) {
 		cv.Session = name + "/" + cv.Session
 		f.Conversation = &cv
 	}
+	if f.Screen != nil && f.Screen.Session != "" {
+		sc := *f.Screen
+		sc.Session = name + "/" + sc.Session
+		f.Screen = &sc
+	}
 }
 
 // placeOn reads a ^name among the first line's words: the machine to start
@@ -657,7 +670,8 @@ func (c *Core) inputOn(p *peerState, a ipc.InputArgs) (ipc.InputResult, error) {
 	if cl == nil || !up {
 		return ipc.InputResult{}, ipc.Errorf(ipc.CodePeerDown, "%s isn't answering just now, so the task didn't start anywhere", name)
 	}
-	a.Session, a.Outside = "", ""
+	// Its notes are this machine's, which ticks the note off (notepad.go).
+	a.Session, a.Outside, a.Note = "", "", ""
 	ctx, cancel := context.WithTimeout(context.Background(), peerCallTimeout)
 	defer cancel()
 	var raw json.RawMessage

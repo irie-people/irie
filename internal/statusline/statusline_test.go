@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/testutil"
 )
@@ -88,6 +89,10 @@ func TestLineLeadsWithTheState(t *testing.T) {
 		{ipc.StatusReply{State: ipc.StateDone, Subagents: []ipc.Subagent{{Agent: "sub:c3"}}}, "◐ waiting on 1 helper"},
 		{ipc.StatusReply{State: ipc.StateDone, Subagents: []ipc.Subagent{explore, dev, {Type: "Plan"}, {Type: "scout"}, {Type: "deep"}}},
 			"◐ waiting on 5 helpers: Explore, dev, Plan and 2 more"},
+		// Nor is one whose teammates still work, as the core counts them.
+		{ipc.StatusReply{State: ipc.StateIdle, Subs: &ipc.Subs{Teammates: 3}}, "◐ waiting on 3 teammates"},
+		{ipc.StatusReply{State: ipc.StateDone, Subagents: []ipc.Subagent{explore}, Subs: &ipc.Subs{Helpers: 1, Teammates: 1}},
+			"◐ waiting on 1 helper and 1 teammate: Explore"},
 		{ipc.StatusReply{State: ipc.StateNeedsYou, Subagents: []ipc.Subagent{explore, {Type: "dev", NeedsYou: true}}}, "● dev needs you"},
 		{ipc.StatusReply{State: ipc.StateNeedsYou}, "● needs you"},
 		{ipc.StatusReply{State: ipc.StateStalled}, "● stalled"},
@@ -159,6 +164,13 @@ func TestLineTakesTheSessionsColourWhileItWorks(t *testing.T) {
 	if got := Line(Usage{FiveHour: &Window{Used: hot}}, working, 0); !strings.Contains(got, own+"5h \x1b[0m\x1b[33m72%\x1b[0m") {
 		t.Errorf("hot line = %q", got)
 	}
+	// A turn that is over while its teammates work waits on them in the
+	// line's own ink, the rest faint: the core gives the colour only while
+	// the session works itself.
+	waiting := &ipc.StatusReply{State: ipc.StateIdle, Subs: &ipc.Subs{Teammates: 2}}
+	if got := Line(u, waiting, 0); !strings.HasPrefix(got, "◐ waiting on 2 teammates\x1b[2m · \x1b[0m\x1b[2m$1.23") {
+		t.Errorf("waiting line = %q", got)
+	}
 	// Without a colour it can read, the line is as before.
 	for _, c := range []string{"", "c2954a", "#c2954", "#c2954g"} {
 		if got := Line(u, &ipc.StatusReply{State: ipc.StateWorking, Color: c}, 0); !strings.HasPrefix(got, "◐ working\x1b[2m · \x1b[0m\x1b[2m$1.23") {
@@ -211,7 +223,7 @@ func TestRunForwardsAndPrintsItsOwnLine(t *testing.T) {
 	defer l.Close()
 	core := &fakeCore{}
 	go ipc.Serve(l, core)
-	env := map[string]string{"IRIE_SESSION": "s0k3j9x2m4a7q", "IRIE_SOCKET": sock, "COLUMNS": "40"}
+	env := map[string]string{brand.Env("SESSION"): "s0k3j9x2m4a7q", brand.Env("SOCKET"): sock, "COLUMNS": "40"}
 
 	// The line leads with the core's answer and fits the terminal.
 	var out, errOut bytes.Buffer
@@ -230,7 +242,7 @@ func TestRunForwardsAndPrintsItsOwnLine(t *testing.T) {
 
 func TestRunWithoutIrieStillPrints(t *testing.T) {
 	var out, errOut bytes.Buffer
-	env := map[string]string{"IRIE_SESSION": "s0k3j9x2m4a7q", "IRIE_SOCKET": "/nonexistent/core.sock"}
+	env := map[string]string{brand.Env("SESSION"): "s0k3j9x2m4a7q", brand.Env("SOCKET"): "/nonexistent/core.sock"}
 	start := time.Now()
 	if code := Run(nil, strings.NewReader(sample), &out, &errOut, func(k string) string { return env[k] }); code != 0 || out.String() == "" {
 		t.Errorf("exit %d, printed %q", code, out.String())

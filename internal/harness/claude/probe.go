@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/harness"
 	"github.com/irie-people/irie/internal/host"
@@ -34,8 +35,10 @@ var optional = []string{"--name", "--plugin-dir", "--agents", "--agent"}
 
 // quietly are optional flags whose lack needs no warning on every spawn, as
 // they serve only some sessions: --append-system-prompt carries tutor mode's
-// ask for diagrams (learn.visual).
-var quietly = []string{"--append-system-prompt"}
+// ask for diagrams (learn.visual), --mcp-config Irie's browser
+// (browser.connector, DESIGN §4.15), and --strict-mcp-config an anonymous
+// research session's servers alone (DESIGN §4.16).
+var quietly = []string{"--append-system-prompt", "--mcp-config", "--strict-mcp-config"}
 
 // probeTimeout bounds each run of the CLI, and pluginTimeout the run that
 // lists its plugins, which reads every plugin's manifest.
@@ -108,7 +111,7 @@ func (Harness) Probe(p config.Profile, env []string) harness.Probe {
 	if pr.Flags["--plugin-dir"] {
 		if why, retry := plugins(path, p.Args, env); why != "" {
 			delete(pr.Flags, "--plugin-dir")
-			pr.Warnings = append(pr.Warnings, "Irie's skills left out: "+why)
+			pr.Warnings = append(pr.Warnings, brand.Name+"'s skills left out: "+why)
 			again = retry
 		}
 	}
@@ -128,7 +131,7 @@ func (Harness) Probe(p config.Profile, env []string) harness.Probe {
 // returns why Irie's skills are left out, "" when they can go in, and whether
 // to look again at the next launch.
 func plugins(path string, args, env []string) (why string, retry bool) {
-	dir, err := os.MkdirTemp("", "irie-plugin-probe-")
+	dir, err := os.MkdirTemp("", brand.Slug+"-plugin-probe-")
 	if err != nil {
 		return "no folder for the plugin probe: " + err.Error(), true
 	}
@@ -137,7 +140,7 @@ func plugins(path string, args, env []string) (why string, retry bool) {
 	if err := os.MkdirAll(filepath.Dir(manifest), 0o700); err != nil {
 		return "no folder for the plugin probe: " + err.Error(), true
 	}
-	if err := os.WriteFile(manifest, []byte(`{"name": "irie", "description": "Irie's probe", "version": "0"}`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(manifest, []byte(`{"name": "`+brand.Slug+`", "description": "`+brand.Name+`'s probe", "version": "0"}`+"\n"), 0o600); err != nil {
 		return "no folder for the plugin probe: " + err.Error(), true
 	}
 	out, err := probeFor(pluginTimeout, path, append(slices.Clone(args), "--plugin-dir", dir, "plugin", "list", "--json"), env)
@@ -168,11 +171,11 @@ func pluginList(out string) string {
 	for _, p := range list {
 		name, from, _ := strings.Cut(p.ID, "@")
 		switch {
-		case name != "irie":
+		case name != brand.Slug:
 		case from == "inline":
 			loaded = loaded || p.Enabled
 		default:
-			return "a plugin of your own is named irie (" + p.ID + ")"
+			return "a plugin of your own is named " + brand.Slug + " (" + p.ID + ")"
 		}
 	}
 	if !loaded {

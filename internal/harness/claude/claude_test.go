@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/harness"
 	"github.com/irie-people/irie/internal/learn"
@@ -159,6 +161,8 @@ func TestSettingsHooksFollowTheDesign(t *testing.T) {
 		"SubagentStart":      {"", "", 10, ""},
 		"SubagentStop":       {"", "", 10, ""},
 		"SessionEnd":         {"", "", 1, ""},
+		"PreModelSwitch":     {"", "", 10, ""},
+		"PostModelSwitch":    {"", "", 10, ""},
 	}
 	if len(got) != len(want) {
 		t.Errorf("events %v, want the %d of the design", slices.Sorted(maps.Keys(got)), len(want))
@@ -400,7 +404,8 @@ func TestTutorModeSetsTheStyleAndTipsGoUnderTheSpinner(t *testing.T) {
 	s.Tutor = config.TutorTeach
 	s.Tips = []learn.Tip{{ID: "irie.park", Text: "Park a session you have checked"}, {ID: "irie.red", Text: "A red card needs you"}}
 	_, _, files := launchSpawn(t, defaultProfile(), s)
-	golden(t, "settings-tutor.golden", files[SettingsFile])
+	// The golden is Irie's; a copy's tip label carries its own name.
+	golden(t, "settings-tutor.golden", bytes.ReplaceAll(files[SettingsFile], []byte(`"label": "`+brand.Name+` tip"`), []byte(`"label": "Irie tip"`)))
 
 	var got struct {
 		Style string `json:"outputStyle"`
@@ -419,7 +424,7 @@ func TestTutorModeSetsTheStyleAndTipsGoUnderTheSpinner(t *testing.T) {
 	if got.Style != "Learning" {
 		t.Errorf("outputStyle = %q, want Learning", got.Style)
 	}
-	if got.Tips == nil || got.Tips.Label != "Irie tip" || len(got.Tips.Tips) != 2 || got.Tips.Tips[0].ID != "irie.park" || got.Tips.Tips[0].Cooldown < 1 {
+	if got.Tips == nil || got.Tips.Label != brand.Name+" tip" || len(got.Tips.Tips) != 2 || got.Tips.Tips[0].ID != "irie.park" || got.Tips.Tips[0].Cooldown < 1 {
 		t.Errorf("spinnerTipsOverride = %+v", got.Tips)
 	}
 
@@ -540,6 +545,13 @@ func TestVisualAsksForDiagramsInTutorModeOnly(t *testing.T) {
 	if appends(s) {
 		t.Error("a CLI without the flag gets it")
 	}
+	// With the Teach tile drawing them, it is told to draw none instead.
+	s.Probe.Flags["--append-system-prompt"] = true
+	s.Tile = true
+	argv, _, _ := launchSpawn(t, defaultProfile(), s)
+	if i := slices.Index(argv, "--append-system-prompt"); i < 0 || i+1 >= len(argv) || argv[i+1] != harness.TileNote {
+		t.Errorf("the tile draws the pictures, yet the note is not TileNote: %q", argv)
+	}
 }
 
 func TestWhatOfMikaelASessionTakes(t *testing.T) {
@@ -589,5 +601,194 @@ func TestResumeKeepsMikael(t *testing.T) {
 	}
 	if !slices.Contains(argv, "--agents") || argv[len(argv)-2] != "--resume" || files[harness.ArchFile] == nil || !bytes.Contains(files[SettingsFile], []byte(`"type": "prompt"`)) {
 		t.Errorf("resume argv = %q, files %v", argv, slices.Sorted(maps.Keys(files)))
+	}
+}
+
+// TestAnonymousResearchShutsThePathsRoundIt: an anonymous research
+// session loads Irie's servers and no other, and is refused WebFetch and
+// WebSearch, or doesn't start (DESIGN §4.16).
+func TestAnonymousResearchShutsThePathsRoundIt(t *testing.T) {
+	s := spawnOf("x")
+	s.MCP = map[string]harness.MCPServer{"irie-anon": {Command: irieBin, Args: []string{"anon", "mcp"}}}
+	s.StrictMCP, s.Deny = true, []string{"WebFetch", "WebSearch"}
+	s.Probe = harness.Probe{Version: "2.1.316", Flags: map[string]bool{"--mcp-config": true, "--strict-mcp-config": true}}
+	argv, _, files := launchSpawn(t, defaultProfile(), s)
+	i := slices.Index(argv, "--mcp-config")
+	if i < 0 || argv[i+2] != "--strict-mcp-config" {
+		t.Fatalf("argv = %q, want --strict-mcp-config after --mcp-config's file", argv)
+	}
+	var settings struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(files[SettingsFile], &settings); err != nil || !slices.Equal(settings.Permissions.Deny, []string{"WebFetch", "WebSearch"}) || settings.Permissions.Allow != nil {
+		t.Fatalf("settings = %s, %v", files[SettingsFile], err)
+	}
+	if resumed, _, _, err := (Harness{}).Resume(defaultProfile(), s); err != nil || !slices.Contains(resumed, "--strict-mcp-config") {
+		t.Errorf("resume argv = %q, %v: a resumed session keeps its shut paths", resumed, err)
+	}
+	for name, change := range map[string]func(*config.Profile, *harness.Spawn){
+		"no --strict-mcp-config": func(p *config.Profile, s *harness.Spawn) {
+			s.Probe = harness.Probe{Version: "2.1.316", Flags: map[string]bool{"--mcp-config": true}}
+		},
+		"a profile's own servers": func(p *config.Profile, s *harness.Spawn) { p.Args = []string{"--mcp-config", "/home/alice/mine.json"} },
+		"no servers":              func(p *config.Profile, s *harness.Spawn) { s.MCP = nil },
+	} {
+		p, s2 := defaultProfile(), s
+		change(&p, &s2)
+		if _, _, _, err := (Harness{}).Launch(p, s2); err == nil || !strings.Contains(err.Error(), "anonymous research") {
+			t.Errorf("%s: %v, want the launch refused", name, err)
+		}
+	}
+}
+
+func TestMCPServersGoInAFileOfTheSessions(t *testing.T) {
+	s := spawnOf("x")
+	s.MCP = map[string]harness.MCPServer{"irie-browser": {Command: irieBin, Args: []string{"browser", "--headless=true"}}}
+	s.Probe = harness.Probe{Version: "2.1.316", Flags: map[string]bool{"--name": true, "--mcp-config": true}}
+	argv, _, files := launchSpawn(t, defaultProfile(), s)
+	i := slices.Index(argv, "--mcp-config")
+	if i < 0 || argv[i+1] != sessionDir+"/"+harness.MCPFile {
+		t.Fatalf("argv = %q, want --mcp-config with the session's file", argv)
+	}
+	// The flag takes several files: a flag must follow it, never the task.
+	if !strings.HasPrefix(argv[i+2], "--") {
+		t.Errorf("argv = %q: %q follows --mcp-config's file", argv, argv[i+2])
+	}
+	var f struct {
+		MCPServers map[string]harness.MCPServer `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(files[harness.MCPFile], &f); err != nil || f.MCPServers["irie-browser"].Command != irieBin {
+		t.Fatalf("%s = %s, %v", harness.MCPFile, files[harness.MCPFile], err)
+	}
+	resumed, _, rfiles, err := Harness{}.Resume(defaultProfile(), s)
+	if err != nil || !slices.Contains(resumed, "--mcp-config") || rfiles[harness.MCPFile] == nil {
+		t.Errorf("resume argv = %q, %v: want the same servers", resumed, err)
+	}
+
+	s.Probe = current // a CLI whose --help does not list it
+	if argv, _, files := launchSpawn(t, defaultProfile(), s); slices.Contains(argv, "--mcp-config") || files[harness.MCPFile] != nil {
+		t.Errorf("argv = %q: --mcp-config to a CLI without it", argv)
+	}
+	s.Probe = harness.Probe{Version: "2.1.316", Flags: map[string]bool{"--mcp-config": true}}
+	p := defaultProfile()
+	p.Args = []string{"--mcp-config", "/home/alice/mine.json", "--strict-mcp-config"}
+	if argv, _, _ := launchSpawn(t, p, s); strings.Count(strings.Join(argv, "\x00"), "--mcp-config\x00") != 1 {
+		t.Errorf("argv = %q: a profile with its own --mcp-config keeps to it", argv)
+	}
+	s.MCP = nil
+	if argv, _, _ := launchSpawn(t, defaultProfile(), s); slices.Contains(argv, "--mcp-config") {
+		t.Errorf("argv = %q: --mcp-config with no servers", argv)
+	}
+}
+
+// TestAnonymousResearchRunsInASandbox: an anonymous session's shell runs
+// in Claude Code's sandbox, out only through its forwarder, with no retry
+// outside it, or the session doesn't start (DESIGN §4.16).
+// TestAServerOverHTTPGoesInTheFileAsClaudeCodeReadsIt: Irie's shared
+// browser server is an entry of type http, with its address, its token's
+// header and a time limit on each call, beside a stdio server written as
+// before.
+func TestAServerOverHTTPGoesInTheFileAsClaudeCodeReadsIt(t *testing.T) {
+	s := spawnOf("x")
+	s.MCP = map[string]harness.MCPServer{
+		"irie-browser": {Type: harness.MCPHTTP, URL: "http://127.0.0.1:7440/mcp", Headers: map[string]string{"Authorization": "Bearer s1alice.0a1b"}, Timeout: 600000},
+		"grants":       {Command: "/home/alice/bin/grants", Args: []string{"mcp"}},
+	}
+	s.Probe = harness.Probe{Version: "2.1.316", Flags: map[string]bool{"--mcp-config": true}}
+	_, _, files := launchSpawn(t, defaultProfile(), s)
+	var f struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(files[harness.MCPFile], &f); err != nil {
+		t.Fatal(err)
+	}
+	b := f.MCPServers["irie-browser"]
+	h, _ := b["headers"].(map[string]any)
+	if b["type"] != "http" || b["url"] != "http://127.0.0.1:7440/mcp" || h["Authorization"] != "Bearer s1alice.0a1b" || b["timeout"] != float64(600000) || b["command"] != nil || b["args"] != nil {
+		t.Errorf("the HTTP server's entry: %v", b)
+	}
+	if g := f.MCPServers["grants"]; len(g) != 2 || g["command"] != "/home/alice/bin/grants" || g["type"] != nil {
+		t.Errorf("a stdio server's entry: %v", g)
+	}
+}
+
+func TestAnonymousResearchRunsInASandbox(t *testing.T) {
+	home := t.TempDir()
+	managed := filepath.Join(t.TempDir(), "managed-settings.json")
+	old := ManagedSettings[runtime.GOOS]
+	ManagedSettings[runtime.GOOS] = managed
+	t.Cleanup(func() { ManagedSettings[runtime.GOOS] = old })
+	s := spawnOf("x")
+	s.Home = home
+	s.MCP = map[string]harness.MCPServer{"irie-anon": {Command: irieBin, Args: []string{"anon", "mcp"}}}
+	s.StrictMCP, s.Deny = true, []string{"WebFetch", "WebSearch"}
+	s.Sandbox = &harness.Sandbox{SOCKSPort: 9250, HTTPPort: 9251, DenyRead: []string{"/home/alice/.local/share/irie/anon", "~/.ssh"}, DenyEnv: []string{"GH_TOKEN"}}
+	s.Probe = harness.Probe{Version: "2.1.316", Flags: map[string]bool{"--mcp-config": true, "--strict-mcp-config": true}}
+	_, _, files := launchSpawn(t, defaultProfile(), s)
+	var got struct {
+		Sandbox map[string]any `json:"sandbox"`
+	}
+	if err := json.Unmarshal(files[SettingsFile], &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false, "allowAppleEvents": false,
+		"enableWeakerNetworkIsolation": false, "network.httpProxyPort": 9251.0, "network.socksProxyPort": 9250.0,
+		"network.allowLocalBinding": false, "network.allowAllUnixSockets": false,
+	}
+	for key, v := range want {
+		if g := dig(got.Sandbox, key); g != v {
+			t.Errorf("sandbox.%s = %v, want %v", key, g, v)
+		}
+	}
+	if b := files[SettingsFile]; !bytes.Contains(b, []byte(`"~/.ssh"`)) || !bytes.Contains(b, []byte(`"name": "GH_TOKEN",`)) {
+		t.Errorf("settings = %s", b)
+	}
+	if _, _, rfiles, err := (Harness{}).Resume(defaultProfile(), s); err != nil || !bytes.Contains(rfiles[SettingsFile], []byte(`"socksProxyPort": 9250`)) {
+		t.Errorf("a resumed session keeps its sandbox: %v", err)
+	}
+	refused := func(why string) {
+		t.Helper()
+		if _, _, _, err := (Harness{}).Launch(defaultProfile(), s); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v, want the launch refused", why, err)
+		}
+	}
+	// Settings that rank beside or above --settings and would let the
+	// shell out.
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o700)
+	os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(`{"sandbox": {"excludedCommands": ["docker *"]}}`), 0o600)
+	refused("excludedCommands")
+	os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(`{"sandbox": {"network": {"allowLocalBinding": true}}}`), 0o600)
+	if _, _, _, err := (Harness{}).Launch(defaultProfile(), s); err != nil {
+		t.Errorf("a switch in the user's own settings, which --settings outranks: %v", err)
+	}
+	os.WriteFile(managed, []byte(`{"sandbox": {"network": {"allowLocalBinding": true}}}`), 0o600)
+	refused("allowLocalBinding")
+	os.WriteFile(managed, []byte(`{"sandbox": {"network": {"socksProxyPort": 1080}}}`), 0o600)
+	refused("socksProxyPort")
+	os.Remove(managed)
+	os.Remove(filepath.Join(home, ".claude", "settings.json"))
+	s.Probe.Version = "2.1.200"
+	refused("2.1.295")
+}
+
+// A Claude Code older than MinVersion gets no hooks for events it may not
+// have, such as a model switch's.
+func TestSettingsForAnOlderClaudeCodeLeaveTheRecentHooksOut(t *testing.T) {
+	b, err := Settings("/home/alice/.local/bin/irie", time.Hour, false, Extra{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := settingsHooks(t, b)
+	for _, ev := range []string{"PreModelSwitch", "PostModelSwitch"} {
+		if _, ok := got[ev]; ok {
+			t.Errorf("an older Claude Code has a %s hook", ev)
+		}
+	}
+	if _, ok := got["StopFailure"]; !ok {
+		t.Error("an older Claude Code has no StopFailure hook")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/ctxgit"
 	"github.com/irie-people/irie/internal/event"
@@ -96,14 +97,58 @@ func (c *Core) ctxOnEvent(x *session, e event.Event) {
 	}
 	snap := c.ctxSnapOf(x)
 	snap.ended = snap.ended || ended
+	go c.ctxSettled(snap)
+}
+
+// After an event, a sync waits for the session's transcript to settle:
+// Claude Code writes a turn's last reply, and its bookkeeping, once the
+// turn's Stop hooks have run, so a sync at the hook would store the turn
+// without its reply, and store it again once the reply came. It waits
+// until the newest transcript has gone ctxSettle without growing, and
+// ctxSettleMost at most.
+const (
+	ctxSettle     = time.Second
+	ctxSettleMost = 30 * time.Second
+)
+
+// ctxSettled queues a sync of snap once its newest transcript has settled.
+// A session that has closed meanwhile is synced as ended.
+func (c *Core) ctxSettled(snap ctxSnap) {
+	if ts := snap.s.Transcripts; len(ts) > 0 {
+		settleFile(ts[len(ts)-1], ctxSettle, ctxSettleMost)
+	}
+	c.mu.Lock()
+	if c.sessions[snap.s.ID] == nil {
+		snap.ended = true
+	}
+	c.mu.Unlock()
 	c.ctxSoon(snap)
+}
+
+// settleFile returns once the file at path has gone quiet without changing
+// size, or after most.
+func settleFile(path string, quiet, most time.Duration) {
+	end := time.Now().Add(most)
+	size, since := int64(-1), time.Now()
+	for time.Now().Before(end) {
+		n := int64(-1)
+		if fi, err := os.Stat(path); err == nil {
+			n = fi.Size()
+		}
+		if n != size {
+			size, since = n, time.Now()
+		} else if time.Since(since) >= quiet {
+			return
+		}
+		time.Sleep(quiet / 4)
+	}
 }
 
 // ctxSnapOf is what the store needs of x now. The caller holds c.mu.
 func (c *Core) ctxSnapOf(x *session) ctxSnap {
 	return ctxSnap{
 		s: ctxgit.Session{
-			ID: x.id, Name: x.name, Conversation: x.vendorID, Model: x.model, Profile: x.profile,
+			ID: x.id, Name: x.name, Conversation: x.vendorID, Model: x.runs(), Profile: x.profile,
 			Working: x.track.live() == ipc.StateWorking, Transcripts: c.transcriptsOf(x),
 		},
 		code:  codeDir(x),
@@ -262,7 +307,21 @@ func (c *Core) context(a ipc.ContextArgs) (ipc.ContextResult, error) {
 		return ipc.ContextResult{}, ipc.Errorf(ipc.CodeInternal, "the context store: %v", err)
 	}
 	r := ipc.ContextResult{Repo: st.Dir()}
-	if a.Action == ipc.ContextWhere {
+	switch a.Action {
+	case ipc.ContextWhere:
+		return r, nil
+	case ipc.ContextClean:
+		r.KeepDays = c.cfg().Context.KeepDays
+		gone, err := c.ctxExpire()
+		r.Removed = gone
+		if err != nil {
+			return r, ipc.Errorf(ipc.CodeInternal, "%v", err)
+		}
+		if len(gone) > 0 {
+			// Deleting their objects can take a minute, so it is left to go
+			// on after the answer.
+			go c.ctxPack()
+		}
 		return r, nil
 	}
 	if a.Session == "" {
@@ -332,7 +391,71 @@ func (c *Core) context(a ipc.ContextArgs) (ipc.ContextResult, error) {
 		}
 		return r, nil
 	}
-	return r, ipc.Errorf(ipc.CodeBadArgs, "no context action %q: log, sync, resolve, tag or where", a.Action)
+	return r, ipc.Errorf(ipc.CodeBadArgs, "no context action %q: log, sync, resolve, tag, clean or where", a.Action)
+}
+
+// How often the core looks after the store: a little after it starts,
+// then every hour.
+const (
+	ctxSweepFirst = 2 * time.Minute
+	ctxSweepEvery = time.Hour
+)
+
+// ctxSweep lets go of the contexts kept past context.keep_days and packs
+// what syncs wrote, over and over for as long as the core runs.
+func (c *Core) ctxSweep() {
+	time.Sleep(ctxSweepFirst)
+	for {
+		if _, err := c.ctxExpire(); err != nil {
+			c.log.Warn("contexts", "expire", err)
+		}
+		c.ctxPack()
+		time.Sleep(ctxSweepEvery)
+	}
+}
+
+// ctxPack packs the store's loose objects, and deletes from the disk what
+// the contexts let go of held (ctxgit.Store.Pack). With no store yet there
+// is nothing to pack.
+func (c *Core) ctxPack() {
+	if _, err := os.Stat(c.paths.ContextStore()); err != nil {
+		return
+	}
+	st, err := c.ctxStore()
+	if err == nil {
+		err = st.Pack()
+	}
+	if err != nil {
+		c.log.Warn("contexts", "pack", err)
+	}
+}
+
+// ctxExpire lets go of the contexts kept past context.keep_days: a closed
+// session's once its newest turn is that old (DESIGN §4.13). With 0 every
+// context is kept, and with no store yet there is nothing to do.
+func (c *Core) ctxExpire() ([]string, error) {
+	days := c.cfg().Context.KeepDays
+	if days <= 0 {
+		return nil, nil
+	}
+	if _, err := os.Stat(c.paths.ContextStore()); err != nil {
+		return nil, nil
+	}
+	st, err := c.ctxStore()
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	open := make(map[string]bool, len(c.sessions))
+	for id := range c.sessions {
+		open[id] = true
+	}
+	c.mu.Unlock()
+	gone, err := st.Expire(time.Duration(days)*24*time.Hour, func(id string) bool { return open[id] }, time.Now())
+	if len(gone) > 0 {
+		c.log.Info("contexts let go", "sessions", len(gone), "keep_days", days)
+	}
+	return gone, err
 }
 
 func wireTurn(t ctxgit.Turn) ipc.ContextTurn {
@@ -398,13 +521,17 @@ func (c *Core) fork(a ipc.ForkArgs) (ipc.ForkResult, error) {
 	if err != nil {
 		return ipc.ForkResult{}, err
 	}
+	asked := false
 	switch {
 	case a.Model != "" && profile.Local != nil:
 		return ipc.ForkResult{}, ipc.Errorf(ipc.CodeBadArgs, "+%s takes no model for one fork", profileName)
 	case a.Model != "":
 		profile.Model = a.Model
-	case a.Profile == "" && src.model != "" && profile.Local == nil:
-		profile.Model = src.model
+		asked = true
+	case a.Profile == "" && src.runs() != "" && profile.Local == nil:
+		// The model it runs now, which a switch at a usage limit may
+		// have changed (fallback.go).
+		profile.Model = src.runs()
 	}
 	h, err := harnessFor(profile.Harness)
 	if err != nil {
@@ -421,6 +548,16 @@ func (c *Core) fork(a ipc.ForkArgs) (ipc.ForkResult, error) {
 		probe = p.Probe(profile, c.agentEnv(profile))
 	}
 	probe.Warnings = append(warnings, probe.Warnings...)
+	// A fork of an anonymous session stays in its compartment (DESIGN
+	// §4.16).
+	var comp *compartment
+	if src.anon != "" {
+		got, notes, err := c.prepareAnon(src.anon, "")
+		if err != nil {
+			return ipc.ForkResult{}, err
+		}
+		comp, probe.Warnings = &got, append(probe.Warnings, notes...)
+	}
 
 	name := cleanText(a.Name, maxName)
 	if name == "" {
@@ -453,7 +590,7 @@ func (c *Core) fork(a ipc.ForkArgs) (ipc.ForkResult, error) {
 	c.mu.Lock()
 	pl.name, pl.named = unique(name, c.names(nil)), true
 	nx, err := c.launch(job{
-		place: pl, profile: profileName, run: profile, h: h, probe: probe, next: task, resume: vendor,
+		place: pl, profile: profileName, run: profile, h: h, probe: probe, next: task, resume: vendor, anon: comp, asked: asked,
 		data: map[string]any{"resume": vendor, "kind": "fork", "fork_of": src.id, "fork_at": commit, "fork_turn": at.Turn},
 	})
 	if err == nil {
@@ -497,6 +634,13 @@ func (c *Core) forkPlace(src *session, turns []ctxgit.Turn, name string, here, t
 	if here || src.repo == "" {
 		p := place{cwd: src.cwd, repo: src.repo, worktree: src.worktree, branch: src.branch}
 		p.warnings = append(p.warnings, "works in "+src.name+"'s own folder, sharing its files")
+		// A source that closed meanwhile may have had its worktree dropped,
+		// or have it going now (drop.go): it comes back for the fork.
+		_, warnings, _, err := c.restoreFolder(src.id, src.name, src.harness, src.cwd, src.worktree)
+		if err != nil {
+			return place{}, err
+		}
+		p.warnings = append(p.warnings, warnings...)
 		return p, nil
 	}
 	base := ""
@@ -518,7 +662,7 @@ func (c *Core) forkPlace(src *session, turns []ctxgit.Turn, name string, here, t
 	}
 	opts := c.worktreeOptions()
 	opts.Base = base
-	res, err := worktree.Create(worktree.Request{Repo: src.repo, Name: filepath.Base(src.repo), Slug: slug(name)}, opts)
+	res, err := worktree.Create(worktree.Request{Repo: src.repo, Name: filepath.Base(src.repo), Slug: slug(name), Taken: c.dropTaken(opts.Root, filepath.Base(src.repo))}, opts)
 	if err != nil {
 		return place{}, err
 	}
@@ -623,7 +767,7 @@ func claudeProjects(p config.Profile, cwd string) string {
 // from, and where it works now.
 func forkNote(src *session, at ctxgit.Turn, pl place) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Irie] This conversation is a fork of %q, from its turn %d.", src.name, at.Turn)
+	fmt.Fprintf(&b, "["+brand.Name+"] This conversation is a fork of %q, from its turn %d.", src.name, at.Turn)
 	if pl.worktree != "" && pl.worktree != src.worktree {
 		fmt.Fprintf(&b, " You now work in %s, a worktree of your own on branch %s", pl.cwd, pl.branch)
 		if at.Code != "" {

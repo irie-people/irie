@@ -1,14 +1,17 @@
 // Package ollamafake is a stand-in for an Ollama server in Irie's tests: the
 // parts of Ollama's API Irie uses (version, tags, show, ps, the Anthropic
-// messages endpoint and pull), as Ollama's API reference describes them, for
-// a few synthetic models. A model it loads gets the server's context, cut to
-// the model's own.
+// messages endpoint, embed and pull), as Ollama's API reference describes
+// them, for a few synthetic models. A model it loads gets the server's
+// context, cut to the model's own.
 package ollamafake
 
 import (
 	"encoding/json"
+	"hash/fnv"
 	"net/http"
+	"strings"
 	"sync"
+	"unicode"
 )
 
 // Model is one model of the server.
@@ -17,6 +20,8 @@ type Model struct {
 	Size    int64  `json:"size"`    // its weights, in bytes
 	Tools   bool   `json:"tools"`   // it can call tools
 	Context int    `json:"context"` // the longest context it takes; 0 = 262144
+	Runner  string `json:"runner"`  // the engine /api/show names; "" = llamacpp
+	Embeds  bool   `json:"embeds"`  // an embedding model, which /api/embed serves
 }
 
 // Server answers Ollama's API.
@@ -27,6 +32,23 @@ type Server struct {
 	models []Model
 	loaded map[string]bool
 	Loads  int // POST /v1/messages calls
+	Embeds int // texts embedded by POST /api/embed
+}
+
+// embedDims is the length of the fake's embeddings.
+const embedDims = 64
+
+// Embedding is the fake's embedding of a text: each of its words, lower
+// case, hashed into one of embedDims counts, so texts that share words
+// are near.
+func Embedding(text string) []float64 {
+	v := make([]float64, embedDims)
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		h := fnv.New32a()
+		h.Write([]byte(w))
+		v[h.Sum32()%embedDims]++
+	}
+	return v
 }
 
 // New returns a server with models.
@@ -96,7 +118,11 @@ func (s *Server) Handler() http.Handler {
 		if max == 0 {
 			max = 262144
 		}
-		reply(w, map[string]any{"capabilities": caps, "model_info": map[string]any{
+		runner := m.Runner
+		if runner == "" {
+			runner = "llamacpp"
+		}
+		reply(w, map[string]any{"capabilities": caps, "details": map[string]any{"runner": runner}, "model_info": map[string]any{
 			"general.architecture": "fake", "fake.block_count": 8, "fake.context_length": max,
 			"fake.attention.head_count": 8, "fake.attention.head_count_kv": 2, "fake.embedding_length": 1024,
 		}})
@@ -118,6 +144,40 @@ func (s *Server) Handler() http.Handler {
 		s.loaded = map[string]bool{req.Model: true}
 		reply(w, map[string]any{"id": "msg_fake", "type": "message", "role": "assistant", "model": req.Model,
 			"content": []map[string]string{{"type": "text", "text": "OK"}}, "stop_reason": "max_tokens"})
+	})
+	mux.HandleFunc("POST /api/embed", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+			Input any    `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		m := s.find(req.Model)
+		if m == nil || !m.Embeds {
+			w.WriteHeader(http.StatusNotFound)
+			reply(w, map[string]string{"error": "model '" + req.Model + "' not found"})
+			return
+		}
+		var in []string
+		switch v := req.Input.(type) {
+		case string:
+			in = []string{v}
+		case []any:
+			for _, x := range v {
+				text, _ := x.(string)
+				in = append(in, text)
+			}
+		}
+		out := make([][]float64, len(in))
+		words := 0
+		for i, t := range in {
+			out[i] = Embedding(t)
+			words += len(strings.Fields(t))
+		}
+		s.Embeds += len(in)
+		// Its tokens read are its words, as prompt_eval_count counts them.
+		reply(w, map[string]any{"model": req.Model, "embeddings": out, "prompt_eval_count": words})
 	})
 	mux.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()

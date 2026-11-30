@@ -25,7 +25,7 @@ The last line of the definition, in quotes there. Used in: `README.md`, `site/in
 
 ## The tagline
 
-> If you could do anything, what would you do first?
+> You are your own best tool.
 
 Used in: `README.md`, in bold under the definition. `site/index.html`, under the definition and above the headline.
 
@@ -37,7 +37,7 @@ The README's. Used in: `README.md`, under the tagline.
 
 > Irie runs your AI coding agents side by side, in one calm view.
 
-The site's hero. Used in: `site/index.html`, as the headline and as the page's description for search engines.
+The site's hero. Used in: `site/index.html`, as the headline and as the page's description for search engines and link previews. The preview picture, `site/preview.png`, drawn from `docs/preview.html`, and its alt text in the preview tags of every page in `site/`.
 
 ## Why
 

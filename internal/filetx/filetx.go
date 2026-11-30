@@ -76,6 +76,14 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	return replace(target(path), data, perm)
 }
 
+// Replace is WriteFile without the write lock: for a file whose own program
+// takes no lock of Irie's, such as Claude Code's settings, so that no lock
+// file is left beside it. The file is still replaced at once, and a link
+// to it stays.
+func Replace(path string, data []byte, perm fs.FileMode) error {
+	return replace(target(path), data, perm)
+}
+
 // Update reads the file at path, nil when there is none, and puts what
 // change makes of it in its place, holding the file's write lock all the
 // while. When change fails, its error comes back as it is and the file is
@@ -158,4 +166,35 @@ func replace(path string, data []byte, perm fs.FileMode) error {
 		os.Remove(f.Name())
 	}
 	return err
+}
+
+// Create makes the file at path with data and perm, and refuses, with an
+// error that is fs.ErrExist, a file that is there already, so what it
+// writes is never replaced: a key, which the data it locks needs as it
+// was. The data goes whole to a temporary file beside it, synced, which is
+// then linked into place, so a reader finds the whole file or none. A
+// missing directory is made, with mode 0700.
+func Create(path string, data []byte, perm fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(perm)
+	}
+	if err == nil {
+		err = syscall.Fsync(int(f.Fd()))
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Link(f.Name(), path)
 }

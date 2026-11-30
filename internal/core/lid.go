@@ -13,8 +13,12 @@ package core
 
 import (
 	"os"
+	"os/exec"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/lid"
 )
@@ -29,6 +33,11 @@ const lidRetry = 5 * time.Minute
 // lidVerify is how often the core checks with pmset that sleep is still
 // off while it keeps it so.
 const lidVerify = time.Minute
+
+// lidLook is how often the core reads the lid while it keeps sleep off,
+// to put the display to sleep when the lid closes; tests make it 0. Each
+// read runs ioreg, about 50 ms, so not at every look.
+var lidLook = 15 * time.Second
 
 // lidRule is the sudoers rule the core needs before it tries sudo, so that
 // a Mac without it is not asked for a password at every look; tests point
@@ -45,12 +54,14 @@ type lidHold struct {
 	verified time.Time // when it last checked with pmset that sleep is off
 	warned   string    // what it last logged it could not do, logged once
 	stopped  bool      // the core let go as it stops: no look holds again
+	lidRead  time.Time // when it last read the lid while sleep is off
+	closed   bool      // the lid was closed at that read
 }
 
 // lidOff reports whether this core leaves the Mac's sleep alone: a test
 // core (IRIE_LID=off, internal/testutil) would turn the user's own Mac's
 // sleep off and on.
-func lidOff() bool { return os.Getenv("IRIE_LID") == "off" }
+func lidOff() bool { return os.Getenv(brand.Env("LID")) == "off" }
 
 // lidAdopt takes on the hold a core that stopped without letting go left
 // behind, as one that crashed does, so that this core turns sleep back on
@@ -73,10 +84,47 @@ func (c *Core) lidAdopt() {
 	}
 }
 
+// lidRefreshAgent moves the launchd agent an older `irie setup lid` wrote
+// onto its launcher (lid.Refresh), and has launchd load it again, so that
+// an install, which replaces the binary the agent ran, no longer raises
+// macOS's "Background Items Added" alert. macOS announces the move once.
+func (c *Core) lidRefreshAgent() {
+	if !lid.Supported() || lidOff() {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	changed, err := lid.Refresh(home, c.paths.Data, c.paths.LidFile())
+	if err != nil {
+		c.log.Warn("lid: the launchd agent", "err", err)
+		return
+	}
+	if !changed {
+		return
+	}
+	target := "gui/" + strconv.Itoa(os.Getuid())
+	exec.Command("/bin/launchctl", "bootout", target+"/"+lid.Label).Run()
+	// launchd may still be letting the old job go: the agent is the lid's
+	// safety net, so it is loaded again until it takes.
+	var out []byte
+	for try := 0; try < 5; try++ {
+		if out, err = exec.Command("/bin/launchctl", "bootstrap", target, lid.AgentPath(home)).CombinedOutput(); err == nil {
+			c.log.Info("lid: the launchd agent runs its launcher now", "launcher", lid.LauncherPath(c.paths.Data))
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	c.log.Warn("lid: load the launchd agent again; it loads at the next login", "err", err, "out", strings.TrimSpace(string(out)))
+}
+
 // lidWork reports whether a session has work under way that a closed lid
 // would stop: one that works, starts or is stalled at work, or one whose
-// own background work, or a wakeup, will wake it. A session whose harness
-// reports no turns cannot say, and does not count. The caller holds c.mu.
+// own background work, or a wakeup, will wake it, or whose helpers or
+// teammates still work once its turn is over (DESIGN §5.3). A session
+// whose harness reports no turns cannot say, and does not count. The
+// caller holds c.mu.
 func (c *Core) lidWork() bool {
 	for _, x := range c.sessions {
 		t := &x.track
@@ -87,7 +135,7 @@ func (c *Core) lidWork() bool {
 		case ipc.StateWorking, ipc.StateStarting, ipc.StateStalled:
 			return true
 		case ipc.StateDone, ipc.StateIdle:
-			if t.waiting > 0 {
+			if t.waiting > 0 || x.waitsOnSubs() {
 				return true
 			}
 		}
@@ -166,7 +214,7 @@ func (c *Core) lidHoldLocked(m lid.Mac, now time.Time, why string) {
 	off, err := m.IsOff()
 	if err == nil && off {
 		h.retry = now.Add(lidRetry)
-		c.lidWarnLocked("sleep is already off, and not by Irie: Irie leaves it so")
+		c.lidWarnLocked("sleep is already off, and not by " + brand.Name + ": " + brand.Name + " leaves it so")
 		return
 	}
 	if err == nil {
@@ -178,6 +226,8 @@ func (c *Core) lidHoldLocked(m lid.Mac, now time.Time, why string) {
 		return
 	}
 	h.off, h.since, h.why, h.verified, h.warned = true, now, why, now, ""
+	// A lid already closed as the hold starts is dark at the next look.
+	h.lidRead, h.closed = time.Time{}, false
 	c.lidWriteLocked()
 	c.log.Info("lid: the Mac stays awake with its lid closed", "why", why)
 }
@@ -220,9 +270,42 @@ func (c *Core) lidKeepLocked(m lid.Mac, now time.Time) {
 			return
 		}
 	}
+	c.lidDarkLocked(m, now)
 	if err := lid.Touch(c.paths.LidFile(), now); err != nil {
 		c.lidWriteLocked()
 	}
+}
+
+// lidDarkLocked puts the display to sleep when the lid has closed since
+// the last read. With sleep off, macOS no longer turns the built-in display
+// off as the lid closes, and it would stay lit under the lid, spending the
+// battery and adding heat. A display beside it means the Mac is in use at
+// a desk, so the core then leaves the displays alone. It acts once a close:
+// a display woken while the lid stays shut is left awake. The caller holds
+// c.lidMu.
+func (c *Core) lidDarkLocked(m lid.Mac, now time.Time) {
+	h := &c.lid
+	if now.Sub(h.lidRead) < lidLook {
+		return
+	}
+	h.lidRead = now
+	closed, err := m.Closed()
+	if err != nil {
+		return
+	}
+	was := h.closed
+	h.closed = closed
+	if !closed || was {
+		return
+	}
+	if ext, err := m.External(); err != nil || ext {
+		return
+	}
+	if err := m.DisplaySleepNow(); err != nil {
+		c.lidWarnLocked("the display stays on under the closed lid: " + err.Error())
+		return
+	}
+	c.log.Info("lid: its lid closed, so the display sleeps")
 }
 
 // lidLetGo turns the Mac's sleep back on as the core stops, without

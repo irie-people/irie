@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
 )
 
@@ -190,7 +191,7 @@ func (f *fakeCore) Call(op string, args json.RawMessage) (any, error) {
 	f.calls = append(f.calls, op+" "+string(args))
 	switch op {
 	case ipc.OpHello:
-		return ipc.HelloResult{Version: "test", API: ipc.API, Features: []string{ipc.OpHello, ipc.OpSend, ipc.OpConfig, ipc.OpShow}}, nil
+		return ipc.HelloResult{Version: "test", API: ipc.API, Features: []string{ipc.OpHello, ipc.OpSend, ipc.OpConfig, ipc.OpShow, ipc.FeatureScreenLive, ipc.FeatureWatch}}, nil
 	case ipc.OpSend:
 		return nil, ipc.Errorf(ipc.CodeBusy, "parser is waiting for you in its terminal: answer it there")
 	}
@@ -273,7 +274,7 @@ func TestThePhoneCallsOnlyItsOps(t *testing.T) {
 	}
 	_, out = post(t, ts.URL+"/api/call", token, `{"op":"hello","args":{"client":"phone","api":1}}`)
 	features := out["result"].(map[string]any)["features"].([]any)
-	if len(features) != 2 || features[0] != "hello" || features[1] != "send" {
+	if len(features) != 3 || features[0] != "hello" || features[1] != "send" || features[2] != ipc.FeatureScreenLive {
 		t.Errorf("hello offers %v", features)
 	}
 	for _, c := range f.calls {
@@ -323,7 +324,7 @@ func TestASubscriptionStreamsTheCoresFrames(t *testing.T) {
 	token := out["token"].(string)
 
 	f.frames <- ipc.Frame{T: ipc.FrameSnapshot, Sessions: []ipc.Session{{ID: "s1", Name: "parser", State: ipc.StateWorking}}}
-	req, _ := http.NewRequest("POST", ts.URL+"/api/subscribe", strings.NewReader(`{"session":"s1","conversation":true,"view":"app","events":true}`))
+	req, _ := http.NewRequest("POST", ts.URL+"/api/subscribe", strings.NewReader(`{"session":"s1","conversation":true,"screen":true,"view":"app","events":true}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
@@ -366,7 +367,7 @@ func TestASubscriptionStreamsTheCoresFrames(t *testing.T) {
 	}
 	// Only what a phone may ask for reaches the core: not the Mac app's
 	// view, nor every event.
-	if c := f.calls[len(f.calls)-1]; strings.Contains(c, "view") || strings.Contains(c, "events") || !strings.Contains(c, `"conversation":true`) {
+	if c := f.calls[len(f.calls)-1]; strings.Contains(c, "view") || strings.Contains(c, "events") || !strings.Contains(c, `"conversation":true`) || !strings.Contains(c, `"screen":true`) {
 		t.Errorf("the core was asked %s", c)
 	}
 }
@@ -401,7 +402,7 @@ func TestTheAppsFilesAreServed(t *testing.T) {
 	_, srv, _ := gateway(t)
 	setup := httptest.NewServer(srv.Setup())
 	defer setup.Close()
-	for path, want := range map[string]int{"/": 200, "/setup.js": 200, "/icon-180.png": 200, "/irie.mobileconfig": 200, "/setup.json": 200,
+	for path, want := range map[string]int{"/": 200, "/setup.js": 200, "/icon-180.png": 200, "/" + brand.Slug + ".mobileconfig": 200, "/setup.json": 200,
 		"/index.html": 404, "/app.js": 404, "/js/net.js": 404, "/api/info": 404} {
 		res, err := http.Get(setup.URL + path)
 		if err != nil {
@@ -524,7 +525,7 @@ func TestPairLinkCarriesWhatTheAppPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := u.Query()
-	if u.Scheme != "irie" || u.Host != "pair" || q.Get("u") != "https://studio.local:7387" || q.Get("c") != "482913" || len(q.Get("f")) != 64 || q.Get("n") != "Alice's Mac" {
+	if u.Scheme != brand.Slug || u.Host != "pair" || q.Get("u") != "https://studio.local:7387" || q.Get("c") != "482913" || len(q.Get("f")) != 64 || q.Get("n") != "Alice's Mac" {
 		t.Errorf("link %q parses as %v %v", link, u, q)
 	}
 	if _, err := QR(link); err != nil {

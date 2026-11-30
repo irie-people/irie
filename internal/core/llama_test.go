@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/host"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/localmodel"
@@ -133,13 +134,22 @@ func TestBigRunsAModelOnIriesOwnLlamaServer(t *testing.T) {
 	if args[len(args)-1] != "--flash-attn-extra" {
 		t.Errorf("local.llama_args are not last: %q", args)
 	}
+	// Its prompt cache and checkpoints are capped in its environment, so
+	// it holds little more than its model and context cache.
+	var env map[string]string
+	if b, err := os.ReadFile(log + ".env"); err != nil || json.Unmarshal(b, &env) != nil {
+		t.Fatalf("llama-server environment: %v", err)
+	}
+	if env["LLAMA_ARG_CACHE_RAM"] != "512" || env["LLAMA_ARG_CTX_CHECKPOINTS"] != "8" {
+		t.Errorf("llama-server environment = %v", env)
+	}
 	var server map[string]string
 	for _, p := range c.panes() {
 		if p["@irie_role"] == "llama" {
 			server = p
 		}
 	}
-	if server == nil || server["session_name"] != "irie-agents" || server["pane_current_command"] != "irie" || server["@irie_name"] != "bonsai-2:9b" {
+	if server == nil || server["session_name"] != brand.Slug+"-agents" || server["pane_current_command"] != "irie" || server["@irie_name"] != "bonsai-2:9b" {
 		t.Fatalf("server pane = %v", server)
 	}
 	spec, err := host.ReadSpec(c.paths.SpecFile(r.Session.ID))
@@ -265,4 +275,158 @@ func mapsEqual(a, b map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// A change to the llama-server's settings, such as local.llama_args,
+// starts it again on them at the next spawn or preflight, once no live
+// session runs on it. While one does, it keeps running, with a warning,
+// unless a preflight is forced; the same settings start nothing.
+func TestTheLlamaServerStartsAgainOnNewSettings(t *testing.T) {
+	dir := t.TempDir()
+	models := filepath.Join(dir, "models")
+	if err := os.MkdirAll(models, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteGGUF(t, filepath.Join(models, "coder.gguf"), qwenGGUF(true, nil), layerTensors(8, 2<<20, 12))
+	log := filepath.Join(dir, "llama-args.json")
+	t.Setenv("IRIE_FAKE_LLAMA_LOG", log)
+	port := testutil.FreePort(t)
+	fake := testutil.BuildFakeAgent(t)
+	c := setupWith(t, agentConfig{
+		extra: fmt.Sprintf("[profiles.coder]\ncommand = %q\nmodel = \"coder\"\nlocal = { runtime = \"llama-server\" }\n", fake),
+		local: fmt.Sprintf("ollama = \"/nonexistent/ollama\"\nllama_server = %q\nllama_port = %d\nllama_slots = 2\nllama_args = [\"--one\"]\nmodels = %q\n",
+			testutil.BuildFakeLlama(t), port, models),
+	})
+	server := func() string {
+		for _, p := range c.panes() {
+			if p["@irie_role"] == "llama" {
+				return p["pane_id"]
+			}
+		}
+		return ""
+	}
+	args := func(v string) {
+		set := ipc.ConfigArgs{Set: []ipc.ConfigSet{{Key: "local.llama_args", Value: json.RawMessage(v)}}}
+		if err := c.call(ipc.OpConfig, set, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := func() string {
+		a := readArgs(t, log)
+		return a[len(a)-1]
+	}
+	preflight := func(force bool) ipc.PreflightResult {
+		var pr ipc.PreflightResult
+		if err := c.call("preflight", ipc.PreflightArgs{Profile: "coder", Force: force}, &pr); err != nil || !pr.OK {
+			t.Fatalf("preflight (force %v) = %+v, %v", force, pr, err)
+		}
+		return pr
+	}
+
+	var r ipc.SpawnResult
+	if err := c.call("spawn", ipc.SpawnArgs{Task: "prompt", Profile: "coder"}, &r); err != nil {
+		t.Fatal(err)
+	}
+	c.waitState(r.Session.ID, ipc.StateWorking)
+	first := server()
+	if first == "" || last() != "--one" {
+		t.Fatalf("the server is %q on %q", first, readArgs(t, log))
+	}
+
+	// A session runs on it, so a spawn after the settings changed leaves it
+	// running, and says why.
+	args(`["--two"]`)
+	var r2 ipc.SpawnResult
+	if err := c.call("spawn", ipc.SpawnArgs{Task: "prompt", Profile: "coder"}, &r2); err != nil {
+		t.Fatal(err)
+	}
+	row := c.waitState(r2.Session.ID, ipc.StateWorking)
+	if !strings.Contains(strings.Join(row.Warnings, " "), "settings from before") {
+		t.Errorf("the second session's warnings = %q", row.Warnings)
+	}
+	if server() != first || last() != "--one" {
+		t.Errorf("a spawn beside a live session started the server again, on %q", readArgs(t, log))
+	}
+
+	// A forced preflight starts it again at once, and says whose replies
+	// start over.
+	if pr := preflight(true); !strings.Contains(strings.Join(pr.Warnings, " "), "start over") {
+		t.Errorf("forced preflight warnings = %q", pr.Warnings)
+	}
+	second := server()
+	if second == first || last() != "--two" {
+		t.Errorf("after a forced preflight the server is %q on %q", second, readArgs(t, log))
+	}
+
+	// With no session on it, the next preflight starts it again by itself;
+	// the same settings again start nothing.
+	args(`["--three"]`)
+	for _, id := range []string{r.Session.ID, r2.Session.ID} {
+		if err := c.call("close", ipc.CloseArgs{Session: id}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	preflight(false)
+	third := server()
+	if third == second || last() != "--three" {
+		t.Errorf("with no session on it the server is %q on %q", third, readArgs(t, log))
+	}
+	preflight(false)
+	if server() != third {
+		t.Error("a preflight on the same settings started the server again")
+	}
+}
+
+func TestLlamaSlotsServeSessionsAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	models := filepath.Join(dir, "models")
+	if err := os.MkdirAll(models, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteGGUF(t, filepath.Join(models, "coder.gguf"), qwenGGUF(true, nil), layerTensors(8, 2<<20, 12))
+	log := filepath.Join(dir, "llama-args.json")
+	t.Setenv("IRIE_FAKE_LLAMA_LOG", log)
+	port := testutil.FreePort(t)
+	fake := testutil.BuildFakeAgent(t)
+	c := setupWith(t, agentConfig{
+		extra: fmt.Sprintf("[profiles.coder]\ncommand = %q\nmodel = \"coder\"\nlocal = { runtime = \"llama-server\" }\n", fake),
+		local: fmt.Sprintf("ollama = \"/nonexistent/ollama\"\nllama_server = %q\nllama_port = %d\nllama_slots = 3\nmodels = %q\n",
+			testutil.BuildFakeLlama(t), port, models),
+	})
+
+	// Three slots of local.context each: the server's context is three
+	// times it, split evenly, and two sessions share the one model.
+	var ids []string
+	for range 2 {
+		var r ipc.SpawnResult
+		if err := c.call("spawn", ipc.SpawnArgs{Task: "prompt", Profile: "coder"}, &r); err != nil {
+			t.Fatal(err)
+		}
+		c.waitState(r.Session.ID, ipc.StateWorking)
+		ids = append(ids, r.Session.ID)
+	}
+	args := readArgs(t, log)
+	for _, want := range [][]string{{"-c", "196608"}, {"-np", "3"}} {
+		if i := slices.Index(args, want[0]); i < 0 || i+1 >= len(args) || args[i+1] != want[1] {
+			t.Errorf("llama-server %s = ?, want %s, in %q", want[0], want[1], args)
+		}
+	}
+	for _, id := range ids {
+		spec, err := host.ReadSpec(c.paths.SpecFile(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := spec.Env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]; got != "65536" {
+			t.Errorf("%s's context = %q, want one slot's, 65536", id, got)
+		}
+	}
+	servers := 0
+	for _, p := range c.panes() {
+		if p["@irie_role"] == "llama" {
+			servers++
+		}
+	}
+	if servers != 1 {
+		t.Errorf("%d llama-servers, want 1", servers)
+	}
 }

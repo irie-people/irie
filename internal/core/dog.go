@@ -10,9 +10,18 @@ package core
 // something, or the dog has sent it back dog.nudges times since the user's
 // last prompt. A jot whose turn ends with work left says so in its row, and
 // the dog looks again every dogEvery seconds, so the row clears once the
-// work lands, however it lands. A jot you close is done: the dog never sends
-// it back, lists it or brings it back, whatever it left. The dog only reads:
-// it never commits, merges or removes anything.
+// work lands, however it lands. It also holds the agent to its word on its
+// tests: a last message that says the tests pass, while the latest test run
+// of the jot's agents failed as the hooks read it, sends the agent back
+// likewise, and stands on its row if the turn ends with it. So does one
+// that says it made something faster while its latest `irie ab` run said
+// slower, or that the output is the same while that run said it differs
+// (DESIGN §4.24). A jot you close
+// is done: the dog never sends it back or brings it back, whatever it left,
+// and lists it only when commits of its work had not landed as it closed,
+// for a week after, so a close in a hurry still leaves a trail
+// (notlive.go). The dog only reads: it never commits, merges or removes
+// anything.
 
 import (
 	"fmt"
@@ -22,12 +31,16 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/irie-people/irie/internal/ab"
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/host"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/repo"
+	"github.com/irie-people/irie/internal/testrun"
 	"github.com/irie-people/irie/internal/worktree"
 )
 
@@ -64,9 +77,34 @@ type dogState struct {
 	placesAt time.Time
 }
 
-// jotTree is a worktree that holds a jot's own work, and its repo.
+// testRun is the latest test run of a session's agents, as the hooks read
+// it (testrun.Read): its outcome, the line of its output that shows a
+// failure, and its command.
+type testRun struct {
+	outcome, line, cmd string
+}
+
+// abRun is the latest `irie ab` run of a session's agents, as the hooks
+// read it (ab.Read): its verdict, the line of its output that says it, and
+// its command.
+type abRun struct {
+	verdict, line, cmd string
+}
+
+// dogStop is the dog's word at the end of a jot's turn.
+type dogStop struct {
+	note     string    // what to tell its agent, which goes on; "" lets the turn end
+	loose    []looseIn // what the jot left that has not landed
+	unproven string    // what its last message says that its record contradicts (ipc.UnprovenTests), or ""
+}
+
+// jotTree is a worktree that holds a jot's own work, and its repo. A
+// worktree Irie dropped once its work had landed (drop.go) is read from
+// its branch.
 type jotTree struct {
 	path, repo string
+	branch     string
+	dropped    bool
 }
 
 // looseIn is what one worktree of a jot holds that has not landed.
@@ -80,6 +118,8 @@ type looseIn struct {
 // git runs without c.mu.
 type jotLook struct {
 	id, cwd, repo, worktree string
+	branch                  string // its worktree's branch
+	dropped                 bool   // Irie dropped its worktree (drop.go)
 	created                 time.Time
 	copied                  []string
 	vendors                 []string  // the conversations its agent ran as
@@ -99,7 +139,7 @@ func (c *Core) isJot(x *session) bool {
 
 // lookAt is what a look at jot x needs. The caller holds c.mu.
 func (c *Core) lookAt(x *session, fresh bool) jotLook {
-	l := jotLook{id: x.id, cwd: x.cwd, repo: x.repo, worktree: x.worktree, created: x.created, copied: x.copied, places: x.dog.places}
+	l := jotLook{id: x.id, cwd: x.cwd, repo: x.repo, worktree: x.worktree, branch: x.branch, created: x.created, copied: x.copied, places: x.dog.places}
 	for _, v := range []string{x.vendorID, x.track.vendorID} {
 		if v != "" && !slices.Contains(l.vendors, v) {
 			l.vendors = append(l.vendors, v)
@@ -141,7 +181,7 @@ func (c *Core) knownRepos() []string {
 func (c *Core) placesOf(l jotLook, repos []string, timeout time.Duration) []jotTree {
 	switch {
 	case l.worktree != "":
-		return []jotTree{{path: l.worktree, repo: l.repo}}
+		return []jotTree{{path: l.worktree, repo: l.repo, branch: l.branch, dropped: l.dropped}}
 	case l.repo != "":
 		return nil
 	case !l.fresh:
@@ -198,6 +238,11 @@ func (c *Core) readJot(l jotLook, repos []string, timeout time.Duration) ([]jotT
 	for _, p := range places {
 		land := c.landOf(p.repo)
 		got, err := worktree.ReadLoose(p.path, land, l.created, l.copied, timeout)
+		if err != nil && p.dropped && !exists(p.path) {
+			// What has not landed since, as when the land branch moved
+			// back, is on its branch.
+			got, err = worktree.ReadBranch(p.repo, p.branch, land, l.created, timeout)
+		}
 		switch {
 		case err != nil && !exists(p.path):
 			// The agent removed it once its work was done.
@@ -227,21 +272,23 @@ func (c *Core) noteLoose(id string, l jotLook, places []jotTree, loose []looseIn
 }
 
 // dogAtStop is the jot dog at the end of a turn (DESIGN §4.8). It reads what
-// the jot left and keeps it for the jot's row. When the agent should go on to
-// finish, it returns what to tell it, and what was left. The agent waits for
+// the jot left and keeps it for the jot's row, and holds its last message to
+// the latest test run of its agents. When the agent should go on, to finish
+// or to put its report right, it says what to tell it. The agent waits for
 // the answer, so git runs without c.mu and within dogGit a command.
-func (c *Core) dogAtStop(id string, evs []event.Event) (string, []looseIn) {
+func (c *Core) dogAtStop(id string, evs []event.Event) dogStop {
 	end := slices.IndexFunc(evs, func(e event.Event) bool { return e.Kind == event.TurnEnded && e.Agent == event.Main })
 	if end < 0 {
-		return "", nil
+		return dogStop{}
 	}
 	c.mu.Lock()
 	x := c.sessions[id]
 	if x == nil || !c.isJot(x) {
 		c.mu.Unlock()
-		return "", nil
+		return dogStop{}
 	}
-	l, repos, nudged, teach := c.lookAt(x, true), c.knownRepos(), x.track.nudged, x.tutor == config.TutorTeach
+	l, repos, nudged, teach, run, abr := c.lookAt(x, true), c.knownRepos(), x.track.nudged, x.tutor == config.TutorTeach, x.track.test, x.track.ab
+	dear := c.dogDear(x, time.Now())
 	c.mu.Unlock()
 
 	start := time.Now()
@@ -251,32 +298,70 @@ func (c *Core) dogAtStop(id string, evs []event.Event) (string, []looseIn) {
 	c.mu.Unlock()
 
 	e := evs[end]
+	st := dogStop{loose: loose}
+	msg := e.Str("message")
+	switch {
+	case run.outcome == testrun.Failed && testrun.SaysPassed(msg):
+		st.unproven = ipc.UnprovenTests
+	case abr.verdict == ab.Slower && ab.SaysFaster(msg):
+		st.unproven = ipc.UnprovenFaster
+	case abr.verdict == ab.Differs && ab.SaysSame(msg):
+		st.unproven = ipc.UnprovenSame
+	}
 	waiting, _ := e.Int("waiting")
 	switch {
-	case len(loose) == 0, nudged >= c.cfg().Dog.Nudges, time.Since(start) > dogStopBudget:
-		return "", nil
+	case len(loose) == 0 && st.unproven == "", nudged >= c.cfg().Dog.Nudges, time.Since(start) > dogStopBudget:
+		return st
 	case e.Data["stop_hook_active"] == true, waiting > 0, asksUser(e.Str("message")):
 		// A stop hook sent it on already, so it has had its say; work of
 		// its own in the background will wake it; or it waits for you.
-		return "", nil
+		return st
 	case teach && turnAsked(e.Str("message")):
 		// In teach mode it left a part for you to write, which is the
 		// TODO(human) the dog would count (docs/proposals/learning.md §4.4).
-		return "", nil
+		return st
+	case dear:
+		// Its row says what is left, and you decide (usage.wake_most).
+		return st
 	}
-	return unfinished(loose), loose
+	st.note = unfinished(loose, st.unproven, run, abr)
+	return st
 }
 
-// nudgeEvent stands in for a turn's end when the dog sends the agent back to
-// finish: what was left, and what the agent had said.
-func nudgeEvent(end event.Event, loose []looseIn) event.Event {
-	l := wireLoose(loose, 0)
+// dogDear reports whether sending x's turn on at its end would cost more
+// than a nudge is worth (usage.wake_most). A turn ends just after its last
+// request, while its cache is warm, so this holds only for a turn whose
+// end comes late, as one frozen at its end and thawed hours later: its
+// cache has run out since its last request, a thaw came after that, and
+// its agent called no tool since the thaw. Claude Code writes a turn's
+// last reply only after its Stop hooks, so the last request read may be
+// the one before: without a thaw since, the turn only ran a long tool
+// call, and a tool call after the thaw means the turn went on and made
+// its last request after it, which warmed the cache again. The caller
+// holds c.mu.
+func (c *Core) dogDear(x *session, now time.Time) bool {
+	x.tally.update(x.track.transcripts)
+	w, cold := c.wakePrice(x, now)
+	if _, dear := c.tooDear(x, now); !cold || !dear {
+		return false
+	}
+	thawed := x.track.lastThaw()
+	return thawed.After(w.Last) && !x.track.lastTool.After(thawed)
+}
+
+// nudgeEvent stands in for a turn's end when the dog sends the agent back:
+// what was left, what its record contradicts, and what the agent had said.
+func nudgeEvent(end event.Event, st dogStop) event.Event {
+	l := wireLoose(st.loose, 0, "")
 	if l == nil {
 		l = &ipc.Loose{}
 	}
 	data := map[string]any{"dirty": l.Dirty, "ahead": l.Ahead}
 	if l.Land != "" {
 		data["land"] = l.Land
+	}
+	if st.unproven != "" {
+		data["unproven"] = st.unproven
 	}
 	if msg := end.Str("message"); msg != "" {
 		data["message"] = msg
@@ -290,17 +375,82 @@ func asksUser(msg string) bool {
 	return strings.HasSuffix(strings.TrimRight(msg, " \t\r\n*_`)\"'"), "?")
 }
 
-// unfinished is what the dog tells an agent whose jot is not through.
-func unfinished(loose []looseIn) string {
+// unfinished is what the dog tells an agent whose jot is not through, or
+// whose last message says what its record contradicts.
+func unfinished(loose []looseIn, unproven string, run testRun, abr abRun) string {
 	var b strings.Builder
-	b.WriteString("[Irie] The jot dog: this task is not through yet.")
+	if len(loose) > 0 {
+		b.WriteString("[" + brand.Name + "] The jot dog: this task is not through yet.")
+	} else {
+		b.WriteString("[" + brand.Name + "] The jot dog: your report says more than your work shows.")
+	}
 	for _, l := range looseLines(loose) {
 		b.WriteString("\n- " + l)
 	}
-	b.WriteString("\nFinish it now: commit your work, then land it the way this repo's AGENTS.md or CLAUDE.md says. " +
-		"If an install or another session holds you up, wait for it and try again. " +
-		"If you stopped on purpose, because your task says not to land it or only the user can decide what comes next, say so in one line.")
+	switch unproven {
+	case ipc.UnprovenTests:
+		b.WriteString("\n- " + failedRun(run))
+	case ipc.UnprovenFaster, ipc.UnprovenSame:
+		b.WriteString("\n- " + abSaid(unproven, abr))
+	}
+	if len(loose) > 0 {
+		b.WriteString("\nFinish it now: commit your work, then land it the way this repo's AGENTS.md or CLAUDE.md says. " +
+			"If an install or another session holds you up, wait for it and try again. " +
+			"If you stopped on purpose, because your task says not to land it or only the user can decide what comes next, say so in one line.")
+	}
+	switch unproven {
+	case ipc.UnprovenTests:
+		b.WriteString("\nRun the tests again before you say they pass, and report what they show: if some still fail, say which and why.")
+	case ipc.UnprovenFaster:
+		b.WriteString("\nMeasure it again with `" + brand.Slug + " ab` before you say it is faster, and report what it shows.")
+	case ipc.UnprovenSame:
+		b.WriteString("\nCompare it again with `" + brand.Slug + " ab` before you say the output is the same: say what differs, and whether it should.")
+	}
 	return b.String()
+}
+
+// abSaid says what the latest `irie ab` run said, against the agent's word.
+func abSaid(unproven string, abr abRun) string {
+	s := "You said it is faster"
+	if unproven == ipc.UnprovenSame {
+		s = "You said the output is the same"
+	}
+	s += ", but your last `" + brand.Slug + " ab` run"
+	if cmd := quoted(abr.cmd); cmd != "" {
+		s += ", `" + cmd + "`,"
+	}
+	if abr.line == "" {
+		return s + " said otherwise."
+	}
+	return s + " said: " + strings.TrimSuffix(abr.line, ".") + "."
+}
+
+// quoted is a command as the dog quotes it: its first cmdMax bytes.
+func quoted(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if len(cmd) > cmdMax {
+		n := cmdMax
+		for n > 0 && !utf8.RuneStart(cmd[n]) {
+			n--
+		}
+		cmd = cmd[:n] + "…"
+	}
+	return cmd
+}
+
+// cmdMax is how much of a test run's command the dog quotes, in bytes.
+const cmdMax = 100
+
+// failedRun says that the latest test run failed, against the agent's word.
+func failedRun(run testRun) string {
+	s := "You said the tests pass, but the last test run failed"
+	if cmd := quoted(run.cmd); cmd != "" {
+		s = "You said the tests pass, but the last test run, `" + cmd + "`, failed"
+	}
+	if run.line != "" {
+		s += ": " + run.line
+	}
+	return s + "."
 }
 
 // looseLines says what a jot left, a sentence for each worktree's files
@@ -329,12 +479,13 @@ func andMore(all, named int) string {
 	return ""
 }
 
-// wireLoose is what a jot's row says is left; nil when nothing is.
-func wireLoose(loose []looseIn, nudged int) *ipc.Loose {
-	if len(loose) == 0 {
+// wireLoose is what a jot's row says is left, and what its record
+// contradicts; nil when neither is.
+func wireLoose(loose []looseIn, nudged int, unproven string) *ipc.Loose {
+	if len(loose) == 0 && unproven == "" {
 		return nil
 	}
-	l := &ipc.Loose{Where: []ipc.LoosePlace{}, Nudged: nudged}
+	l := &ipc.Loose{Where: []ipc.LoosePlace{}, Nudged: nudged, Unproven: unproven}
 	for _, in := range loose {
 		l.Dirty += in.Dirty
 		l.Ahead += in.Ahead
@@ -382,9 +533,12 @@ func (c *Core) dogSweep() {
 }
 
 // dogList is the dog's report (irie ctl dog): the jots that are not through,
-// looked at afresh. The open ones come in the list's order, then those that
-// closed on their own (spawn.close_when_done) in the last day, the last
-// closed first. A jot you closed is done, so it is never on the report.
+// looked at afresh. The open ones come in the list's order, then the closed
+// ones, the last closed first: those that closed on their own
+// (spawn.close_when_done) in the last day, and the cards you closed in the
+// last notLiveFor whose commits had not landed as they closed and still
+// have not. A card you closed is done, so it is on the report for nothing
+// else.
 func (c *Core) dogList() (ipc.DogResult, error) {
 	type closedLook struct {
 		jotLook
@@ -403,6 +557,12 @@ func (c *Core) dogList() (ipc.DogResult, error) {
 			if l, ok := c.closedJot(r); ok {
 				closed = append(closed, closedLook{l, r})
 			}
+		}
+	}
+	var kept []cardLook
+	for _, l := range c.closedNotLive(time.Now()) {
+		if !slices.ContainsFunc(closed, func(cl closedLook) bool { return cl.r.ID == l.id }) {
+			kept = append(kept, l)
 		}
 	}
 	repos := c.knownRepos()
@@ -424,12 +584,23 @@ func (c *Core) dogList() (ipc.DogResult, error) {
 	frames := c.changes()
 	c.mu.Unlock()
 	c.publish(frames)
+	var gone []ipc.Jot
 	for _, cl := range closed {
 		if _, loose := c.readJot(cl.jotLook, repos, dogSweepGit); len(loose) > 0 {
 			at := cl.r.Closed
-			out.Jots = append(out.Jots, ipc.Jot{ID: cl.r.ID, Name: cl.r.Name, State: "closed", Closed: &at, Loose: *wireLoose(loose, 0)})
+			gone = append(gone, ipc.Jot{ID: cl.r.ID, Name: cl.r.Name, State: "closed", Closed: &at, Loose: *wireLoose(loose, 0, "")})
 		}
 	}
+	byID := c.notLive(kept, dogSweepGit)
+	for _, l := range kept {
+		if n, ok := byID[l.id]; ok {
+			at := l.closed
+			gone = append(gone, ipc.Jot{ID: l.id, Name: l.name, State: "closed", Closed: &at, NotLive: true,
+				Loose: ipc.Loose{Ahead: n.Ahead, Land: n.Land, Where: []ipc.LoosePlace{{Path: n.Path, Branch: n.Branch, Ahead: n.Ahead}}}})
+		}
+	}
+	slices.SortStableFunc(gone, func(a, b ipc.Jot) int { return b.Closed.Compare(*a.Closed) })
+	out.Jots = append(out.Jots, gone...)
 	return out, nil
 }
 
@@ -446,7 +617,7 @@ func (c *Core) closedJot(r closedRecord) (jotLook, bool) {
 	if _, err := os.Stat(c.paths.TaskFile(r.ID)); err != nil {
 		return jotLook{}, false
 	}
-	l := jotLook{id: r.ID, cwd: spec.Cwd, repo: spec.Repo, worktree: spec.Worktree, created: r.Created, copied: spec.Copied, fresh: true}
+	l := jotLook{id: r.ID, cwd: spec.Cwd, repo: spec.Repo, worktree: spec.Worktree, branch: spec.Branch, dropped: c.wasDropped(spec.Worktree), created: r.Created, copied: spec.Copied, fresh: true}
 	if r.VendorID != "" {
 		l.vendors = []string{r.VendorID}
 	}

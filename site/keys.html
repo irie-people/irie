@@ -6,6 +6,20 @@
 <meta name="color-scheme" content="light dark">
 <title>Keys and commands · Irie</title>
 <meta name="description" content="Every key in Irie, every command, and irie ctl for scripts: list, spawn, show and watch, with examples.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Irie">
+<meta property="og:title" content="Keys and commands · Irie">
+<meta property="og:description" content="Every key in Irie, every command, and irie ctl for scripts: list, spawn, show and watch, with examples.">
+<meta property="og:url" content="https://irie-people.github.io/irie/keys.html">
+<meta property="og:image" content="https://irie-people.github.io/irie/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Irie's mark, a sun rising over two waves, and the words: Irie runs your AI coding agents side by side, in one calm view.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Keys and commands · Irie">
+<meta name="twitter:description" content="Every key in Irie, every command, and irie ctl for scripts: list, spawn, show and watch, with examples.">
+<meta name="twitter:image" content="https://irie-people.github.io/irie/preview.png">
+<meta name="twitter:image:alt" content="Irie's mark, a sun rising over two waves, and the words: Irie runs your AI coding agents side by side, in one calm view.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -14,7 +28,7 @@
 
 <header class="site-header">
   <a class="brand" href="index.html">
-    <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="14" fill="#1E5A42"/><path d="M32 14v5M18.5 20.5l3.5 3.5M45.5 20.5l-3.5 3.5M12.5 35h5M46.5 35h5" stroke="#F2B544" stroke-width="3" stroke-linecap="round"/><path d="M20 38a12 12 0 0 1 24 0z" fill="#F2B544"/><path d="M11 43q5.25-4 10.5 0t10.5 0t10.5 0t10.5 0" fill="none" stroke="#2E9E77" stroke-width="3.2" stroke-linecap="round"/><path d="M16 51q4-3.2 8 0t8 0t8 0t8 0" fill="none" stroke="#EAF6EF" stroke-width="3.2" stroke-linecap="round"/></svg>
+    <svg viewBox="8 8 48 48" aria-hidden="true" focusable="false"><path d="M32 14v5M18.5 20.5l3.5 3.5M45.5 20.5l-3.5 3.5M12.5 35h5M46.5 35h5" fill="none" class="s-stroke-sun" stroke-width="3.4" stroke-linecap="round"/><path d="M20 38a12 12 0 0 1 24 0z" class="s-sun"/><path d="M11 43q5.25-4 10.5 0t10.5 0t10.5 0t10.5 0" fill="none" class="s-stroke-waves" stroke-width="3.4" stroke-linecap="round"/><path d="M16 51q4-3.2 8 0t8 0t8 0t8 0" fill="none" class="s-stroke-wave-2" stroke-width="3.4" stroke-linecap="round"/></svg>
     <span>Irie</span>
   </a>
   <nav aria-label="Site">
@@ -29,6 +43,23 @@
     </ul>
   </nav>
 </header>
+
+<div class="docs-layout">
+<nav class="docs-side" aria-label="Docs pages">
+  <p class="docs-side-title"><a href="docs.html">Docs</a></p>
+  <ol>
+    <li><a href="install.html">Install</a></li>
+    <li><a href="first-session.html">Your first session</a></li>
+    <li><a href="tasks.html">Tasks, repos and worktrees</a></li>
+    <li><a href="profiles.html">Profiles and models</a></li>
+    <li><a href="agents.html">Other agents</a></li>
+    <li><a href="themes.html">Themes</a></li>
+    <li><a href="keys.html" aria-current="page">Keys and commands</a></li>
+    <li><a href="recipes.html">Recipes</a></li>
+    <li><a href="work.html">Irie at work</a></li>
+    <li><a href="troubleshooting.html">Troubleshooting</a></li>
+  </ol>
+</nav>
 
 <main id="main" class="doc">
   <h1>Keys and commands</h1>
@@ -79,7 +110,7 @@
         <tr><td><kbd>Enter</kbd></td><td>Show the picked agent on the right, and move there.</td></tr>
         <tr><td><kbd>Space</kbd></td><td>Show it, but stay in the list.</td></tr>
         <tr><td><kbd>x</kbd> <kbd>x</kbd></td><td>Close the picked session. The first <kbd>x</kbd> says what it closes, and any other key keeps it. Its folder stays, and <code>:reopen</code> brings it back.</td></tr>
-        <tr><td><kbd>z</kbd>, <kbd>Z</kbd></td><td>Park the picked session out of the way, in Parked at the end of the list, or bring it back to its place; fold or open Parked. Parked starts folded, so what you park goes out of sight, and it leaves the to verify count. A parked session keeps running and still turns red when it needs you. A state change never moves a row: only you do.</td></tr>
+        <tr><td><kbd>z</kbd>, <kbd>Z</kbd></td><td>Park the picked session out of the way, last in Parked at the end of the list, or bring it back, last in the list, just above Parked; fold or open Parked. Parked starts folded, so what you park goes out of sight, and it leaves the to verify count. A parked session keeps running and still turns red when it needs you. A state change never moves a row: only you do.</td></tr>
         <tr><td><kbd>u</kbd>, <kbd>U</kbd></td><td>Undo or redo the last start, close or reopen; the header says which. When Irie is not sure, it asks first: pick a numbered answer, or <kbd>Esc</kbd> to change nothing.</td></tr>
         <tr><td><kbd>Tab</kbd></td><td>Go to the task box.</td></tr>
         <tr><td><kbd>:</kbd></td><td>Go to the task box with a <code>:</code> typed, for a command such as <code>:rename</code>. More commands are planned; see <a href="#planned">Keys to come</a>.</td></tr>
@@ -213,6 +244,18 @@ SESSION        STATE      NAME            SENT ON                       LEFT FOR
 s38bvad9qgve0  working    fix-cart-total  01:12 question, 03:40 loose
 s38bvaf2kq7m1  needs_you  migrate-db      02:05 error                   Asks: may it run psql …?</code></pre>
 
+  <h3 id="ctl-rebuilds">irie ctl rebuilds [--json]</h3>
+  <p>The prompt-cache meter. A session whose cache has run out, after an hour or five minutes without a request, writes its whole conversation into the cache again on its next turn: on Opus 5.5 that costs as much as 40 turns that read it. This lists those rebuilds today and in the last seven days, what woke each session (your message after a long idle, a thaw, a reopen, the trod bot) and what they cost at list price, the costliest first. A card says it too once a day’s rebuilds cost a dollar, such as “$4.10 today: woke cold 3 times”, and the trod bot leaves a cold session be when waking it would cost more than <code>usage.wake_most</code>, $4.</p>
+<pre><code><span class="prompt">$ </span>irie ctl rebuilds
+Prompt-cache rebuilds at list price: today 3, $7.20; this week 4, $12.00.
+
+TODAY, WHAT WOKE THEM           REBUILDS  TOKENS  COST
+your message after a long idle  2         600k    $4.80
+the trod bot's thaw             1         300k    $2.40
+TODAY, BY SESSION
+fix-cart-total                  1         500k    $4.00
+migrate-db (closed)             2         400k    $3.20</code></pre>
+
   <p>More <code>irie ctl</code> commands arrive with the actions they control, such as pausing. Milestone 10 adds <code>irie ctl preflight</code> and <code>spawn --force</code> for local models. <a class="tag" href="roadmap.html#m5" data-m="5">Planned</a></p>
 
   <nav class="docs-nav" aria-label="Docs">
@@ -231,17 +274,20 @@ s38bvaf2kq7m1  needs_you  migrate-db      02:05 error                   Asks: ma
     </ol>
   </nav>
 </main>
+</div>
 
 <footer class="site-footer">
   <nav class="family" aria-label="Irie People">
     <a href="https://irie-people.github.io/"><strong>Irie People</strong></a>
-    <a href="https://irie-people.github.io/irie/"><span class="dot irie" aria-hidden="true"></span>Irie</a>
+    <a href="https://irie-people.github.io/irie/" aria-current="page"><span class="dot irie" aria-hidden="true"></span>Irie</a>
     <a href="https://irie-people.github.io/riddim/"><span class="dot riddim" aria-hidden="true"></span>Riddim</a>
     <a href="https://irie-people.github.io/steak/"><span class="dot steak" aria-hidden="true"></span>Steak</a>
+    <a href="https://irie-people.github.io/roots/"><span class="dot roots" aria-hidden="true"></span>Roots</a>
   </nav>
   <p>Irie is free, and anyone may read, change and share its code under the <a href="https://github.com/irie-people/irie/blob/main/LICENSE">Apache 2.0 license</a>.</p>
   <p>If Irie ever makes money, it all goes back to the people who build it, after running costs. <a href="contribute.html">See how</a>.</p>
   <p>Built from public documentation. Every source is listed in <a href="https://github.com/irie-people/irie/blob/main/PROVENANCE.md">PROVENANCE.md</a>.</p>
+  <p><a href="https://discord.gg/XrP63ujbPH">Chat on Discord</a> · <a href="https://www.instagram.com/irie_people/">Instagram</a> · <a href="https://www.threads.com/@irie_people">Threads</a></p>
 </footer>
 </body>
 </html>

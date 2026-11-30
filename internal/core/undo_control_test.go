@@ -2,13 +2,14 @@ package core
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/tmux"
 )
 
-// Rename, freeze, thaw, promote, putting back and reorder are steps of the
+// Rename, freeze, thaw, boost, putting back and reorder are steps of the
 // history (DESIGN §4.5), and each round-trips: undo leaves the session as
 // it was before the action, and redo as the action left it.
 
@@ -144,24 +145,105 @@ func TestUndoAndRedoOfAFreezeAndAThaw(t *testing.T) {
 		t.Errorf("journal %v, want %v", got, want)
 	}
 
-	// Thawed by some other hand, redoing the thaw only moves on.
+	// Thawing them all, when that thaws only alpha, is a step that names it.
 	redo := c.history().Redo
 	var r ipc.FreezeResult
 	if err := c.call(ipc.OpThaw, ipc.FreezeArgs{All: true}, &r); err != nil || !slices.Equal(r.Sessions, []string{a.ID}) {
 		t.Fatalf("thaw all: %v, %v", r.Sessions, err)
 	}
-	if h := c.history(); !slices.Equal(labels(h.Redo), labels(redo)) || len(h.Undo) != 2 {
-		t.Errorf("thawing them all made a step: %v / %v", labels(h.Undo), labels(h.Redo))
+	if h := c.history(); !slices.Equal(labels(h.Undo), []string{`start "alpha"`, `freeze "alpha"`, `thaw "alpha"`}) || len(h.Redo) != 0 {
+		t.Errorf("after thawing them all: %v / %v", labels(h.Undo), labels(h.Redo))
 	}
+	// Thawed by some other hand, redoing the thaw only moves on.
+	c.dropLast(redo)
 	ch := c.ask(dirRedo)
 	if ch.Question != `"alpha" is not frozen any more.` || ch.Options[0].Key != ipc.ChoiceSettle {
 		t.Errorf("question %+v", ch)
 	}
 }
 
-// Undoing a promotion puts the session back where it was, parked if it
-// was, and undoing a putting back promotes it again where it is.
-func TestUndoOfAPromotionPutsTheSessionBack(t *testing.T) {
+// Freezing or thawing them all at once is one step, whose label names the
+// sessions it changed (DESIGN §4.5): one undo takes them all back, one
+// redo does it again, and a session that was that way already is not in
+// it. A step that thaws several asks first, once, since each agent signs
+// in again, and they thaw in turn (DESIGN §4.3).
+func TestUndoAndRedoOfFreezingAndThawingThemAll(t *testing.T) {
+	c := setup(t)
+	var all []ipc.Session
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		s := c.spawnArgs(ipc.SpawnArgs{Task: "prompt", Name: name})
+		c.waitState(s.ID, ipc.StateWorking)
+		all = append(all, s)
+	}
+	a, b, g := all[0], all[1], all[2]
+	c.freeze(g.ID, true)
+	c.waitState(g.ID, ipc.StateFrozen)
+	var r ipc.FreezeResult
+	if err := c.call(ipc.OpFreeze, ipc.FreezeArgs{All: true}, &r); err != nil {
+		t.Fatalf("freeze all: %v", err)
+	}
+	h := c.history()
+	if got := labels(h.Undo); len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{`freeze "gamma"`, `freeze "alpha"`, `freeze "beta"`}) {
+		t.Fatalf("history %v", got)
+	}
+	if u, _ := h.labels(); u != `freeze "alpha" and "beta"` {
+		t.Errorf("the header says %q", u)
+	}
+
+	// Undoing it thaws two, so it asks first, once for both.
+	ch := c.ask(dirUndo)
+	if ch.Question != `Thawing "alpha" and "beta" signs each agent in again, so they thaw one every 30 s.` ||
+		!slices.Equal(keysOf(ch), []string{ipc.ChoiceApply, ipc.ChoiceSkip, ipc.ChoiceCancel}) || ch.Options[0].Label != "Thaw these 2, one every 30 s" {
+		t.Errorf("question %+v", ch)
+	}
+	if r := c.answer(dirUndo, ch, ipc.ChoiceApply); r.Did != ipc.DidUndo || r.Label != `freeze "alpha" and "beta"` {
+		t.Fatalf("going ahead: %+v", r)
+	}
+	// Beta, taken first, thaws at once; alpha waits its turn, frozen.
+	c.waitState(b.ID, ipc.StateWorking)
+	if s, _ := c.row(a.ID); s.State != ipc.StateFrozen || !strings.Contains(s.Detail, thawsInTurn) {
+		t.Errorf("alpha is %s, %q; want frozen, waiting its turn", s.State, s.Detail)
+	}
+	if s, _ := c.row(g.ID); s.State != ipc.StateFrozen {
+		t.Errorf("gamma is %s after the undo, want frozen still", s.State)
+	}
+	if h := c.history(); h.label(dirUndo) != `freeze "gamma"` || h.label(dirRedo) != `freeze "alpha" and "beta"` {
+		u, rd := h.labels()
+		t.Errorf("after the undo the header says %q and %q", u, rd)
+	}
+	// Redoing it freezes beta again, and alpha waits for no thaw: freezing
+	// asks nothing.
+	c.step(dirRedo)
+	c.waitState(b.ID, ipc.StateFrozen)
+	if s, _ := c.row(a.ID); s.State != ipc.StateFrozen || strings.Contains(s.Detail, thawsInTurn) {
+		t.Errorf("after the redo alpha is %s, %q; want frozen, waiting for nothing", s.State, s.Detail)
+	}
+
+	// Thawing them all is one step too, and they go in turn after beta's
+	// thaw. Undoing it freezes again those that thawed and keeps the rest
+	// frozen.
+	if err := c.call(ipc.OpThaw, ipc.FreezeArgs{All: true}, &r); err != nil || len(r.Sessions)+len(r.Queued) != 3 || len(r.Queued) < 2 {
+		t.Fatalf("thaw all: %+v, %v", r, err)
+	}
+	if h := c.history(); h.label(dirUndo) != `thaw "alpha", "beta" and "gamma"` {
+		t.Errorf("after thawing them all the header says %q", h.label(dirUndo))
+	}
+	c.step(dirUndo)
+	for _, s := range all {
+		c.waitState(s.ID, ipc.StateFrozen)
+		if row, _ := c.row(s.ID); strings.Contains(row.Detail, thawsInTurn) {
+			t.Errorf("%s still waits its turn: %q", s.Name, row.Detail)
+		}
+	}
+	if got, want := c.uiSteps(b.ID), []string{"ui.undo freeze open>open", "ui.redo freeze open>open", "ui.undo thaw open>open"}; !slices.Equal(got, want) {
+		t.Errorf("beta's journal %v, want %v", got, want)
+	}
+}
+
+// A boost moves no card, so undoing it gives back the level and nothing
+// else: a parked session stays parked where it is throughout, and undoing
+// a putting back boosts it again where it is.
+func TestUndoOfABoostGivesBackOnlyTheLevel(t *testing.T) {
 	c := setup(t)
 	id := map[string]string{}
 	for _, n := range []string{"alpha", "beta", "gamma"} {
@@ -175,39 +257,35 @@ func TestUndoOfAPromotionPutsTheSessionBack(t *testing.T) {
 		}
 	}
 	promote("beta", 1)
-	// Promoting it again changes no level, so it is no step.
+	// Boosting it again changes no level, so it is no step.
 	promote("beta", 1)
-	if h := c.history(); !slices.Equal(labels(h.Undo)[3:], []string{`park "beta"`, `promote "beta"`}) {
+	if h := c.history(); !slices.Equal(labels(h.Undo)[3:], []string{`park "beta"`, `boost "beta"`}) {
 		t.Fatalf("history %v", labels(h.Undo))
 	}
-	rows := c.list()
-	if got := names(rows); !slices.Equal(got, []string{"beta", "alpha", "gamma"}) || len(parked(rows)) != 0 {
-		t.Fatalf("promoted: %v, parked %v", got, parked(rows))
+	// Last, as parking put it, and parked: where it was, and stays.
+	where := func(when string, level int) {
+		t.Helper()
+		rows := c.list()
+		if got := names(rows); !slices.Equal(got, []string{"alpha", "gamma", "beta"}) || !slices.Equal(parked(rows), []string{"beta"}) {
+			t.Errorf("%s: %v, parked %v", when, got, parked(rows))
+		}
+		if s, _ := c.row(id["beta"]); s.Priority != level {
+			t.Errorf("%s, priority %d", when, s.Priority)
+		}
 	}
-
+	where("boosted", 1)
 	c.step(dirUndo)
-	rows = c.list()
-	if got := names(rows); !slices.Equal(got, []string{"alpha", "beta", "gamma"}) || !slices.Equal(parked(rows), []string{"beta"}) {
-		t.Errorf("after undo: %v, parked %v", got, parked(rows))
-	}
-	if s, _ := c.row(id["beta"]); s.Priority != 0 {
-		t.Errorf("after undo, priority %d", s.Priority)
-	}
+	where("after undo", 0)
 	c.step(dirRedo)
-	rows = c.list()
-	if got := names(rows); !slices.Equal(got, []string{"beta", "alpha", "gamma"}) || len(parked(rows)) != 0 {
-		t.Errorf("after redo: %v, parked %v", got, parked(rows))
-	}
-	if s, _ := c.row(id["beta"]); s.Priority != 1 {
-		t.Errorf("after redo, priority %d", s.Priority)
-	}
+	where("after redo", 1)
 
 	// Putting it back moves nothing, and nor does undoing that.
+	c.park(id["beta"], false)
 	if err := c.call(ipc.OpReorder, ipc.ReorderArgs{Session: id["beta"], Before: id["gamma"]}, nil); err != nil {
 		t.Fatal(err)
 	}
 	promote("beta", 0)
-	if h := c.history(); !slices.Equal(labels(h.Undo)[5:], []string{`reorder "beta"`, `stop promoting "beta"`}) {
+	if h := c.history(); !slices.Equal(labels(h.Undo)[5:], []string{`unpark "beta"`, `reorder "beta"`, `stop boosting "beta"`}) {
 		t.Fatalf("history %v", labels(h.Undo))
 	}
 	c.step(dirUndo)

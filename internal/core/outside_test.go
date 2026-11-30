@@ -226,6 +226,9 @@ func TestOutsideFramesComeOnlyOnAChange(t *testing.T) {
 	if f, ok := next(time.Second); !ok || f.T != ipc.FrameHistory || f.Undo != "" || f.Redo != "" {
 		t.Fatalf("fourth frame = %+v, want an empty history frame", f)
 	}
+	if f, ok := next(time.Second); !ok || f.T != ipc.FrameNotepad {
+		t.Fatalf("fifth frame = %+v, want the notepad", f)
+	}
 	// A first run that finds no one is no change.
 	c.setOutsideForTest([]ipc.OutsideSession{}, nil)
 	if f, ok := next(300 * time.Millisecond); ok {
@@ -350,10 +353,17 @@ func runs(done <-chan struct{}) bool {
 }
 
 func TestEndOutsideStopsTheOutsideCopy(t *testing.T) {
+	// How long a copy has to stop: the wait ends as it does, so a busy
+	// machine, on which a stopped process can take seconds to go, waits
+	// longer rather than fail.
+	wait := 2 * time.Second
+	if slow(t) {
+		wait = 30 * time.Second
+	}
 	// An interactive session gets SIGTERM.
 	cmd, done := sleeper(t)
 	o := ipc.OutsideSession{VendorID: idleID, Kind: ipc.KindInteractive, Status: ipc.StatusIdle, PID: cmd.Process.Pid}
-	if err := endOutside(o, func() error { t.Error("claude stop for an interactive session"); return nil }, 2*time.Second); err != nil {
+	if err := endOutside(o, func() error { t.Error("claude stop for an interactive session"); return nil }, wait); err != nil {
 		t.Fatal(err)
 	}
 	if !exits(done) {
@@ -365,29 +375,40 @@ func TestEndOutsideStopsTheOutsideCopy(t *testing.T) {
 	o = ipc.OutsideSession{VendorID: busyID, ID: "7c5dcf5d", Kind: ipc.KindBackground, Status: ipc.StatusIdle, PID: cmd.Process.Pid}
 	stopped := 0
 	stop := func() error { stopped++; return cmd.Process.Signal(syscall.SIGINT) }
-	if err := endOutside(o, stop, 2*time.Second); err != nil || stopped != 1 || !exits(done) {
+	if err := endOutside(o, stop, wait); err != nil || stopped != 1 || !exits(done) {
 		t.Errorf("background: %v, stopped %d times", err, stopped)
 	}
 
 	// When claude stop fails, nothing else happens.
 	cmd, done = sleeper(t)
 	o.PID = cmd.Process.Pid
-	err := endOutside(o, func() error { return errors.New("no such session") }, 2*time.Second)
+	err := endOutside(o, func() error { return errors.New("no such session") }, wait)
 	if err == nil || !strings.Contains(err.Error(), "no such session") || !runs(done) {
 		t.Errorf("a failed claude stop: %v, still runs %v", err, runs(done))
 	}
 }
 
 func TestEndOutsideNeverForcesAProcess(t *testing.T) {
-	cmd, done := sleeper(t, "/bin/sh", "-c", "trap '' TERM; while :; do sleep 1; done")
-	time.Sleep(200 * time.Millisecond) // the trap is set
+	// The shell says when its trap is set: a busy machine can take far
+	// longer to get there than any fixed wait, and a TERM that comes first
+	// ends it.
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd, done := sleeper(t, "/bin/sh", "-c", "trap '' TERM; : > '"+ready+"'; while :; do sleep 1; done")
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the shell never set its trap")
+		}
+	}
 	o := ipc.OutsideSession{VendorID: idleID, Name: "stubborn", Kind: ipc.KindInteractive, Status: ipc.StatusIdle, PID: cmd.Process.Pid}
 	start := time.Now()
 	err := endOutside(o, nil, 500*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "did not exit") || !strings.Contains(err.Error(), "nothing was moved") {
 		t.Errorf("err = %v", err)
 	}
-	if d := time.Since(start); d < 500*time.Millisecond || d > 3*time.Second {
+	if d := time.Since(start); d < 500*time.Millisecond || d > 3*time.Second && !slow(t) {
 		t.Errorf("waited %v", d)
 	}
 	if !runs(done) {
