@@ -18,7 +18,7 @@ internal/browser 64 1
 internal/chain 85 0
 internal/chat 80 0
 internal/config 80 0
-internal/core 42 2
+internal/core 43 2
 internal/council 90 0
 internal/ctxgit 81 0
 internal/designcheck 74 0
@@ -67,7 +67,7 @@ internal/remote 73 0
 internal/repo 96 0
 internal/route 96 0
 internal/schools 91 0
-internal/sdk 77 0
+internal/sdk 78 0
 internal/search 97 0
 internal/skills 84 0
 internal/statusline 87 0
