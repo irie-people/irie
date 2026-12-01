@@ -10,7 +10,9 @@ import SwiftUI
 /// The window has to show to be filmed, so it opens on a desktop the user
 /// cannot see (Desktops.swift), takes no clicks, and the app never takes
 /// the focus; with every desktop in sight it does not film at all, rather
-/// than play the reel over the user's work. macOS lets an app read its own
+/// than play the reel over the user's work, unless they ask for it with
+/// --here: the window then stays far off every screen, at the back of the
+/// desktop they are on. macOS lets an app read its own
 /// windows back from the window server without the Screen Recording
 /// permission, a window on another desktop too, so nothing asks: each
 /// frame is the window as the screen would show it, its terminal
@@ -56,8 +58,13 @@ enum Recording {
         var dark = false
         var palette = Palette.standard.id
         var backdrop = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        /// --here: with every desktop in sight, film on the one the user is
+        /// on, the window far off every screen and behind their work. Only
+        /// on their own say-so.
+        var here = false
 
         init(_ args: [String]) throws {
+            here = args.contains("--here")
             func value(_ flag: String) -> String? {
                 guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
                 return args[i + 1]
@@ -115,9 +122,20 @@ enum Recording {
         window.toolbarStyle = IrieApp.toolbarStyle
         window.titleVisibility = IrieApp.showsTitle ? .visible : .hidden
         window.setFrame(NSRect(x: -40000, y: -40000, width: o.size.width, height: o.size.height), display: true)
-        guard Desktops.showUnseen(window) else {
-            say("the film needs a desktop the user is not looking at, so the reel never plays over their work: add one in Mission Control")
-            return 1
+        // With every desktop in sight the reel is not filmed, unless the
+        // user asked for it here (--here): then the window stays where it
+        // was made, far off every screen, at the back of the desktop they
+        // are on, and takes no clicks, so nothing plays over their work.
+        var behind = false
+        if !Desktops.showUnseen(window) {
+            guard o.here else {
+                say("the film needs a desktop the user is not looking at, so the reel never plays over their work: add one in Mission Control, or film with --here, which keeps the window far off the screen on the desktop they are on")
+                return 1
+            }
+            behind = true
+            window.stays = true
+            window.ignoresMouseEvents = true
+            window.setFrame(NSRect(x: -40000, y: -40000, width: o.size.width, height: o.size.height), display: true)
         }
 
         // The window with a store of its own, as the app has after a
@@ -128,7 +146,7 @@ enum Recording {
             let host = NSHostingView(rootView: ContentView().environment(store))
             host.sceneBridgingOptions = [.toolbars, .title]
             window.contentView = host
-            window.orderFrontRegardless()
+            if behind { window.order(.below, relativeTo: 0) } else { window.orderFrontRegardless() }
             store.start()
             let ready = Date().addingTimeInterval(30)
             while store.sessions.isEmpty || store.link == .connecting {
@@ -225,6 +243,13 @@ struct RecordError: LocalizedError {
 final class FilmWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
+    /// Filmed on the desktop the user is on (--here): AppKit would pull a
+    /// titled window back onto a screen, and this one must stay off all of
+    /// them.
+    var stays = false
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        stays ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
 }
 
 /// A reel: what to do on camera, one step a line, much as a vhs tape reads.
