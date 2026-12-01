@@ -21,6 +21,7 @@ type fakeModel struct {
 	caps   []string
 	info   map[string]any // model_info
 	remote bool
+	runner string // details.runner; "" says none
 }
 
 // fakeServer answers the parts of Ollama's API that Irie uses. A model it
@@ -94,7 +95,7 @@ func (f *fakeServer) handler() http.Handler {
 			reply(w, map[string]string{"error": "model '" + req.Model + "' not found"})
 			return
 		}
-		reply(w, map[string]any{"capabilities": m.caps, "model_info": m.info})
+		reply(w, map[string]any{"capabilities": m.caps, "model_info": m.info, "details": map[string]any{"runner": m.runner}})
 	})
 	mux.HandleFunc("POST /v1/messages", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -522,6 +523,31 @@ func TestPreflight(t *testing.T) {
 		c := Preflight(ctx, serve(t, newServer()), "chat:1b", want(65536))
 		if c.OK() || !has(c.Problems, "cannot call tools") {
 			t.Errorf("check = %+v", c)
+		}
+	})
+	t.Run("not a chat model", func(t *testing.T) {
+		// An embedding model, or one that only decides, answers no prompt.
+		f := newServer()
+		f.models = append(f.models, fakeModel{name: "judge:35b", size: gb, caps: []string{"decision", "vision"}, info: qwenInfo()})
+		c := Preflight(ctx, serve(t, f), "judge:35b", want(65536))
+		if c.OK() || !has(c.Problems, "judge:35b is not a chat model (its capabilities are decision, vision)") || has(c.Problems, "cannot call tools") || f.loads != 0 {
+			t.Errorf("check = %+v, %d loads", c, f.loads)
+		}
+	})
+	t.Run("on the MLX engine", func(t *testing.T) {
+		// Irie cannot cap that engine's memory: a model it would pick is
+		// refused, and one the user named runs, saying so.
+		f := newServer()
+		f.models = append(f.models, fakeModel{name: "flint:latest", size: gb, caps: []string{"completion", "tools"}, info: qwenInfo(), runner: RunnerMLX})
+		c := Preflight(ctx, serve(t, f), "flint:latest", want(65536))
+		if c.OK() || !has(c.Problems, "MLX engine") || f.loads != 0 {
+			t.Errorf("not named: check = %+v, %d loads", c, f.loads)
+		}
+		w := want(65536)
+		w.Named = true
+		c = Preflight(ctx, serve(t, f), "flint:latest", w)
+		if !c.OK() || !c.Loaded || !has(c.Warnings, "MLX engine, whose memory "+brand.Name+" cannot cap") {
+			t.Errorf("named: check = %+v", c)
 		}
 	})
 	t.Run("model context too short", func(t *testing.T) {

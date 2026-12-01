@@ -1326,6 +1326,17 @@ type CompleteArgs struct {
 type CompleteResult struct {
 	Items []string `json:"items"`
 	Notes []string `json:"notes,omitempty"` // one per item
+	// Unrunnable are the local models a + token names that no task can run
+	// on, each with why, so that a list can show every model: apart from
+	// Items, since Tab never completes to one and a task that names one is
+	// refused.
+	Unrunnable []Unrunnable `json:"unrunnable,omitempty"`
+}
+
+// Unrunnable is a local model no task can run on, and why.
+type Unrunnable struct {
+	Item string `json:"item"` // as a + word names it, such as +ollama:embed:latest
+	Note string `json:"note"` // why it cannot run, then what it takes in memory
 }
 
 // PreflightArgs check a local profile's model before a spawn (DESIGN §6.1).
@@ -1397,7 +1408,11 @@ type LocalModel struct {
 	Fits     bool   `json:"fits"`             // Need is within the budget
 	Why      string `json:"why,omitempty"`    // why a coding agent cannot run on it, such as no tools
 	Remote   bool   `json:"remote,omitempty"` // a cloud model
-	About    string `json:"about,omitempty"`  // what it is, for a model Irie suggests, such as "Qwen3.8-27B, ternary"
+	// Uncapped: it runs on Ollama's MLX engine, whose memory Irie cannot
+	// cap. Irie never picks it on its own, and a task that names it runs
+	// with a warning.
+	Uncapped bool   `json:"uncapped,omitempty"`
+	About    string `json:"about,omitempty"` // what it is, for a model Irie suggests, such as "Qwen3.8-27B, ternary"
 }
 
 // RateArgs rate a session's work, which teaches the router (DESIGN §6.4).

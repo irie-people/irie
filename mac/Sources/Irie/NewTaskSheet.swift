@@ -48,10 +48,19 @@ struct NewTaskSheet: View {
                 }
                 GridRow {
                     label("Agent")
-                    Picker("Agent", selection: $agent) {
+                    Picker("Agent", selection: agentChoice) {
                         Text("The default agent").tag("")
                         ForEach(store.agents) { a in
                             Text(a.note.isEmpty ? a.name : "\(a.name) · \(a.note)").tag(a.name)
+                        }
+                        // Every local model shows: those no task can run on
+                        // apart, with why, never to be picked (DESIGN §6.3).
+                        if !store.unrunnable.isEmpty {
+                            Section("Can’t run a task") {
+                                ForEach(store.unrunnable) { a in
+                                    Text("\(a.name) · \(a.note)").tag(a.name).disabled(true)
+                                }
+                            }
                         }
                     }
                     .labelsHidden()
@@ -134,6 +143,14 @@ struct NewTaskSheet: View {
         var out = store.repoNames
         if !repo.isEmpty, !out.contains(repo) { out.insert(repo, at: 0) }
         return out
+    }
+
+    /// The agent menu's selection, which never takes a model no task can run
+    /// on, should the menu let one be chosen.
+    private var agentChoice: Binding<String> {
+        Binding(get: { agent }, set: { name in
+            if !store.unrunnable.contains(where: { $0.name == name }) { agent = name }
+        })
     }
 
     /// A model applies to a Claude Code profile, and only when the core takes

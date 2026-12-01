@@ -140,13 +140,16 @@ func TestALocalSpawnRunsOnIriesOwnServer(t *testing.T) {
 	}
 
 	// The + list offers the model with what it costs; the one without tools
-	// is left out.
+	// is listed apart, with why, where Tab never completes it.
 	var cr ipc.CompleteResult
 	if err := c.call("complete", ipc.CompleteArgs{Text: "+oll"}, &cr); err != nil || !slices.Equal(cr.Items, []string{"+ollama:qwen3.5:9b"}) {
 		t.Fatalf("complete +oll = %+v, %v", cr, err)
 	}
 	if note := cr.Notes[0]; !strings.Contains(note, "local, $0") || !strings.Contains(note, "in memory") {
 		t.Errorf("note = %q", note)
+	}
+	if u := cr.Unrunnable; len(u) != 1 || u[0].Item != "+ollama:chat:1b" || !strings.HasPrefix(u[0].Note, "cannot call tools · ") {
+		t.Errorf("unrunnable = %+v", u)
 	}
 
 	// The models, weighed: the cheapest in memory first, the loaded one
@@ -199,7 +202,7 @@ func TestALocalSpawnRunsOnIriesOwnServer(t *testing.T) {
 	}
 }
 
-func TestALocalProfileSkipsAModelOnOllamasMLXEngine(t *testing.T) {
+func TestALocalProfileSkipsAModelOnOllamasMLXEngineThatATaskMayName(t *testing.T) {
 	a := agentConfig{extra: localProfile(t)}
 	// The better suggestion runs on Ollama's MLX engine, as the nvfp4 builds
 	// Ollama pulls on Apple silicon do; the other is a GGUF build.
@@ -213,21 +216,119 @@ func TestALocalProfileSkipsAModelOnOllamasMLXEngine(t *testing.T) {
 	if err := c.call("local", ipc.LocalArgs{Start: true}, &lr); err != nil {
 		t.Fatal(err)
 	}
-	why := map[string]string{}
+	uncapped := map[string]bool{}
 	for _, m := range lr.Models {
-		why[m.Name] = m.Why
+		if m.Why != "" {
+			t.Errorf("%s: why = %q, want none: an agent can run on it", m.Name, m.Why)
+		}
+		uncapped[m.Name] = m.Uncapped
 	}
-	if !strings.Contains(why["qwen3.5:9b"], "MLX engine") || why["bonsai-2:4b"] != "" {
-		t.Errorf("models = %v", why)
+	if !uncapped["qwen3.5:9b"] || uncapped["bonsai-2:4b"] {
+		t.Errorf("uncapped = %v", uncapped)
 	}
-	// +local runs the GGUF one, and the MLX one is refused by name.
+	// +local runs the GGUF one: Irie never picks the MLX one itself.
 	if lr.Pick != "bonsai-2:4b" {
 		t.Errorf("pick = %q, want bonsai-2:4b", lr.Pick)
 	}
+	// The + list offers both, the MLX one saying its memory is not capped.
+	var cr ipc.CompleteResult
+	if err := c.call("complete", ipc.CompleteArgs{Text: "+ollama:"}, &cr); err != nil {
+		t.Fatal(err)
+	}
+	notes := map[string]string{}
+	for i, item := range cr.Items {
+		notes[item] = cr.Notes[i]
+	}
+	if n, ok := notes["+ollama:qwen3.5:9b"]; !ok || !strings.Contains(n, "MLX: memory not capped") {
+		t.Errorf("+ollama:qwen3.5:9b: %q (listed: %v)", n, ok)
+	}
+	if n, ok := notes["+ollama:bonsai-2:4b"]; !ok || strings.Contains(n, "MLX") {
+		t.Errorf("+ollama:bonsai-2:4b: %q (listed: %v)", n, ok)
+	}
+	if len(cr.Unrunnable) != 0 {
+		t.Errorf("unrunnable = %+v", cr.Unrunnable)
+	}
+	// Nor can it become +local's: a remembered model runs unnamed.
+	var pr ipc.PreflightResult
+	if err := c.call("preflight", ipc.PreflightArgs{Profile: "local", Model: "qwen3.5:9b", Remember: true}, &pr); err != nil || pr.OK ||
+		!slices.ContainsFunc(pr.Problems, func(p string) bool { return strings.Contains(p, "MLX engine") }) {
+		t.Errorf("preflight --remember = %+v, %v", pr, err)
+	}
+	if b, _ := os.ReadFile(c.paths.LocalFile()); strings.Contains(string(b), `"model": "qwen3.5:9b"`) {
+		t.Errorf("local.json = %s", b)
+	}
+	// A task that names it runs on it, and its card says what to watch.
+	var r ipc.SpawnResult
+	if err := c.call("spawn", ipc.SpawnArgs{Task: "prompt", Profile: "ollama:qwen3.5:9b"}, &r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Session.Warnings, func(w string) bool { return strings.Contains(w, "MLX engine") }) {
+		t.Errorf("warnings = %q", r.Session.Warnings)
+	}
+	if row := c.waitState(r.Session.ID, ipc.StateWorking); row.Model != "qwen3.5:9b" {
+		t.Errorf("+ollama:qwen3.5:9b runs %q", row.Model)
+	}
+	// +local still runs the GGUF one.
+	if err := c.call("spawn", ipc.SpawnArgs{Task: "prompt", Profile: "local"}, &r); err != nil {
+		t.Fatal(err)
+	}
+	if row := c.waitState(r.Session.ID, ipc.StateWorking); row.Model != "bonsai-2:4b" {
+		t.Errorf("+local runs %q", row.Model)
+	}
+}
+
+// The + list shows every local model: those a task can run on, then apart,
+// each with why, those it cannot, which a task that names one is refused.
+func TestThePlusListShowsEveryLocalModel(t *testing.T) {
+	a := agentConfig{extra: localProfile(t)}
+	ownServerWith(t, &a, []ollamafake.Model{
+		{Name: "qwen3.5:9b", Size: 100 << 20, Tools: true},
+		{Name: "chat:1b", Size: 50 << 20},
+		{Name: "embed:latest", Size: 30 << 20, Embeds: true},
+		{Name: "huge:70b", Size: 2 << 30, Tools: true},
+	})
+	a.local += "memory_gib = 1\n"
+	c := setupWith(t, a)
+	// Tab starts Irie's own server without waiting for it; this waits.
+	var lr ipc.LocalResult
+	if err := c.call("local", ipc.LocalArgs{Start: true}, &lr); err != nil || !lr.Running {
+		t.Fatalf("local = %+v, %v", lr, err)
+	}
+
+	var cr ipc.CompleteResult
+	if err := c.call("complete", ipc.CompleteArgs{Text: "+"}, &cr); err != nil {
+		t.Fatal(err)
+	}
+	var local []string
+	for _, item := range cr.Items {
+		if strings.HasPrefix(item, "+ollama:") {
+			local = append(local, item)
+		}
+	}
+	if !slices.Equal(local, []string{"+ollama:qwen3.5:9b"}) {
+		t.Errorf("runnable = %q", local)
+	}
+	why := map[string]string{}
+	for _, u := range cr.Unrunnable {
+		why[u.Item] = u.Note
+	}
+	for item, want := range map[string]string{
+		"+ollama:chat:1b":      "cannot call tools · ",
+		"+ollama:embed:latest": "is not a chat model · ",
+		"+ollama:huge:70b":     ", too big: ",
+	} {
+		if !strings.Contains(why[item], want) {
+			t.Errorf("%s: %q, want %q in it", item, why[item], want)
+		}
+	}
+	if len(why) != 3 {
+		t.Errorf("unrunnable = %+v", cr.Unrunnable)
+	}
+
 	n := c.agentPanes()
-	err := c.call("spawn", ipc.SpawnArgs{Task: "prompt", Profile: "ollama:qwen3.5:9b"}, nil)
-	if err == nil || !strings.Contains(err.Error(), "MLX engine") {
-		t.Errorf("+ollama:qwen3.5:9b: %v", err)
+	err := c.call("spawn", ipc.SpawnArgs{Task: "prompt", Profile: "ollama:embed:latest"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "embed:latest is not a chat model") {
+		t.Errorf("+ollama:embed:latest: %v", err)
 	}
 	if c.agentPanes() != n {
 		t.Error("a refused spawn made a pane")

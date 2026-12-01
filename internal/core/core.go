@@ -1320,8 +1320,7 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 		if err := decode(raw, &a); err != nil {
 			return nil, err
 		}
-		items, notes := c.complete(a.Text)
-		return ipc.CompleteResult{Items: items, Notes: notes}, nil
+		return c.complete(a.Text), nil
 	case ipc.OpFlip:
 		return c.flip()
 	case ipc.OpSend:

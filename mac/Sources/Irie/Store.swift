@@ -71,6 +71,9 @@ final class Store {
     /// each runs: what the task bar's menu and the new-task sheet offer.
     private(set) var repoNames: [String] = []
     private(set) var agents: [Agent] = []
+    /// The local models no task can run on, each with why, which the
+    /// new-task sheet lists apart so that every model shows.
+    private(set) var unrunnable: [Agent] = []
     /// Whether the core takes a model for one task.
     private(set) var canPickModel = false
     /// Whether the core sends a task to the top, first in Pinned and
@@ -868,6 +871,7 @@ final class Store {
                     if Self.tutorWords.contains(name) { return nil }
                     return Agent(name: name, note: r.notes.flatMap { i < $0.count ? $0[i] : nil } ?? "")
                 }
+                unrunnable = (r.unrunnable ?? []).map { Agent(name: String($0.item.dropFirst()), note: $0.note) }
             }
         }
     }
@@ -918,6 +922,7 @@ final class Store {
         repoNames = ["bigup", "\(Brand.slug)", "notes"]
         agents = [Agent(name: "auto", note: "routes each task to the cheapest profile that does it well"),
                   Agent(name: "claude", note: "claude-opus-5-5 · max")]
+        unrunnable = [Agent(name: "ollama:embed:latest", note: "is not a chat model · ~0.4 GB")]
         canPickModel = true
         canSendToTop = true
         canTutor = true

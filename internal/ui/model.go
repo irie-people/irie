@@ -58,10 +58,11 @@ type (
 	shownMsg     struct{ err error }
 	tickMsg      struct{}
 	completedMsg struct {
-		token string // what was completed
-		items []string
-		notes []string // what each item runs and costs, for profiles
-		err   error
+		token      string // what was completed
+		items      []string
+		notes      []string         // what each item runs and costs, for profiles
+		unrunnable []ipc.Unrunnable // local models it names that no task can run on
+		err        error
 	}
 	ratedMsg struct {
 		name, verdict string
@@ -625,7 +626,7 @@ func (m Model) barKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		b := m.backend
 		return m, func() tea.Msg {
 			r, err := b.Complete(word)
-			return completedMsg{token: word, items: r.Items, notes: r.Notes, err: err}
+			return completedMsg{token: word, items: r.Items, notes: r.Notes, unrunnable: r.Unrunnable, err: err}
 		}
 	}
 	// As the bar grows the list shows fewer rows, but the rows it shows stay
@@ -705,15 +706,24 @@ func (m Model) wordAtCursor() (word string, start int, ok bool) {
 // completed applies Tab's answer, unless the bar has moved on: one
 // candidate replaces the token, and the status strip says what a profile
 // runs and costs; several complete their common start and are listed in
-// the status strip.
+// the status strip. Local models no task can run on are never completed:
+// the strip names them after the others, and alone says why.
 func (m *Model) completed(msg completedMsg) {
 	word, start, ok := m.wordAtCursor()
 	if !ok || word != msg.token {
 		return
 	}
+	var cannot []string
+	for _, u := range msg.unrunnable {
+		cannot = append(cannot, u.Item)
+	}
 	switch {
 	case msg.err != nil:
 		m.setStatus(msg.err.Error(), true)
+	case len(msg.items) == 0 && len(msg.unrunnable) == 1:
+		m.setStatus(msg.unrunnable[0].Item+" cannot run a task: "+msg.unrunnable[0].Note, false)
+	case len(msg.items) == 0 && len(cannot) > 0:
+		m.setStatus("no task can run on "+strings.Join(cannot, "  "), false)
 	case len(msg.items) == 0:
 		m.setStatus("no match for "+word, false)
 	case len(msg.items) == 1:
@@ -728,7 +738,11 @@ func (m *Model) completed(msg completedMsg) {
 		if p := commonPrefix(msg.items); len([]rune(p)) > len([]rune(word)) {
 			m.replaceWord(start, word, p, false)
 		}
-		m.setStatus(strings.Join(msg.items, "  "), false)
+		status := strings.Join(msg.items, "  ")
+		if len(cannot) > 0 {
+			status += "  · cannot run: " + strings.Join(cannot, "  ")
+		}
+		m.setStatus(status, false)
 	}
 }
 

@@ -420,16 +420,18 @@ func (c *Core) localModels(ctx context.Context, o localmodel.Ollama, own bool) (
 		}
 		lm.Fits = md.Remote || lm.Need <= budget
 		switch {
+		case !info.Chats():
+			lm.Why = "is not a chat model"
 		case !info.Tools():
 			lm.Why = "cannot call tools"
 		case info.Context > 0 && info.Context < config.DefaultMinContext:
 			lm.Why = "takes at most " + localmodel.Tokens(info.Context) + " tokens of context"
-		case info.Runner == localmodel.RunnerMLX:
-			// Ollama's MLX engine keeps none of Irie's caps (runnerCaps):
-			// on an 18 GiB Mac a Qwen3.5 4B there grew to 16 GB in two
-			// Claude Code tasks (DESIGN §6.3).
-			lm.Why = "runs on Ollama's MLX engine, whose memory " + brand.Name + " cannot cap; use a GGUF build of it"
 		}
+		// Ollama's MLX engine keeps none of Irie's caps (runnerCaps): on an
+		// 18 GiB Mac a Qwen3.5 4B there grew to 16 GB in two Claude Code
+		// tasks (DESIGN §6.3). So Irie never picks such a model itself, but
+		// a task that names one runs on it.
+		lm.Uncapped = info.Runner == localmodel.RunnerMLX
 		out = append(out, lm)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -449,8 +451,13 @@ func (c *Core) forgetModels() {
 	c.modelMu.Unlock()
 }
 
-// runnable reports whether a coding agent can run on a local model here.
+// runnable reports whether a coding agent can run on a local model here,
+// when a task names it.
 func runnable(m ipc.LocalModel) bool { return m.Why == "" && m.Fits && !m.Remote }
+
+// pickable reports whether Irie may run an agent on a local model that no
+// one named: a runnable one whose memory it can cap.
+func pickable(m ipc.LocalModel) bool { return runnable(m) && !m.Uncapped }
 
 // localModel picks the model a local profile runs: the profile's own, else
 // the one `irie setup local` chose, else the best of the models Irie
@@ -481,7 +488,7 @@ func (c *Core) localModel(ctx context.Context, o localmodel.Ollama, own bool, na
 	}
 	var ok []string
 	for _, m := range ms {
-		if runnable(m) {
+		if pickable(m) {
 			ok = append(ok, fmt.Sprintf("+%s%s (%s)", localPrefix, m.Name, localmodel.Bytes(m.Need)))
 		}
 	}
@@ -495,12 +502,12 @@ func (c *Core) localModel(ctx context.Context, o localmodel.Ollama, own bool, na
 	return "", ipc.Errorf(ipc.CodeAmbiguous, "+%s has no model yet; pick one of %s, or run `"+brand.Slug+" setup local` to choose one for it", name, strings.Join(ok, ", "))
 }
 
-// bestBy is the model of ms that an agent can run on and the machine can
-// hold that ranks best, by a rank of the models Irie suggests, or "".
+// bestBy is the model of ms that Irie may pick and the machine can hold
+// that ranks best, by a rank of the models Irie suggests, or "".
 func bestBy(ms []ipc.LocalModel, rank func(string) int) string {
 	best, at := "", -1
 	for _, m := range ms {
-		if r := rank(m.Name); r >= 0 && (at < 0 || r < at) && runnable(m) {
+		if r := rank(m.Name); r >= 0 && (at < 0 || r < at) && pickable(m) {
 			best, at = m.Name, r
 		}
 	}
@@ -508,12 +515,13 @@ func bestBy(ms []ipc.LocalModel, rank func(string) int) string {
 }
 
 // check checks model for profile p (DESIGN §6.1) and keeps what a loaded
-// model took in memory, so later estimates are measurements.
-func (c *Core) check(ctx context.Context, o localmodel.Ollama, own bool, model string, p config.Profile, force bool) localmodel.Check {
+// model took in memory, so later estimates are measurements. named says
+// the user named the model, rather than Irie picking it.
+func (c *Core) check(ctx context.Context, o localmodel.Ollama, own bool, model string, p config.Profile, force, named bool) localmodel.Check {
 	m := c.readMachine()
 	w := localmodel.Want{
 		MinContext: p.Local.MinContext, KVCache: c.serverKV(own), Parallel: c.parallel(), Own: own,
-		Budget: localmodel.Budget(c.cfg().Local.MemoryGiB, m), Machine: m, Force: force,
+		Budget: localmodel.Budget(c.cfg().Local.MemoryGiB, m), Machine: m, Force: force, Named: named,
 		Waits: c.loadWaits(),
 	}
 	if own {
@@ -571,11 +579,13 @@ func (c *Core) prepareLocal(name string, p *config.Profile, force bool) ([]strin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
 	defer cancel()
+	// +ollama:<model>, or a profile's own model, names it.
+	named := p.Model != ""
 	model, err := c.localModel(ctx, o, own, name, *p)
 	if err != nil {
 		return nil, err
 	}
-	chk := c.check(ctx, o, own, model, *p, force)
+	chk := c.check(ctx, o, own, model, *p, force, named)
 	var warnings []string
 	if !chk.OK() {
 		if !force && p.Local.Enforce {
@@ -647,7 +657,9 @@ func (c *Core) preflight(a ipc.PreflightArgs) (ipc.PreflightResult, error) {
 	if err != nil {
 		return ipc.PreflightResult{URL: o.URL, Problems: []string{err.Error()}}, nil
 	}
-	chk := c.check(ctx, o, own, model, p, a.Force)
+	// A model checked to be remembered becomes the one +local runs when no
+	// one names one, so it is held to what Irie would pick.
+	chk := c.check(ctx, o, own, model, p, a.Force, p.Model != "" && !a.Remember)
 	if own {
 		chk.Warnings = append(chk.Warnings, c.evictions(model)...)
 	}

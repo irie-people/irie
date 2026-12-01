@@ -110,7 +110,11 @@ func (s *Server) Handler() http.Handler {
 			reply(w, map[string]string{"error": "model '" + req.Model + "' not found"})
 			return
 		}
+		// An embedding model only embeds, as Ollama says of one.
 		caps := []string{"completion"}
+		if m.Embeds {
+			caps = []string{"embedding"}
+		}
 		if m.Tools {
 			caps = append(caps, "tools")
 		}

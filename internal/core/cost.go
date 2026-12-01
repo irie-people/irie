@@ -65,10 +65,12 @@ func (c *Core) tabModels() ([]ipc.LocalModel, string) {
 }
 
 // completeProfiles returns the + tokens that complete text, with a note on
-// what each runs and costs.
-func (c *Core) completeProfiles(text string) ([]string, []string) {
+// what each runs and costs, and apart from them the local models it names
+// that no task can run on, each with why.
+func (c *Core) completeProfiles(text string) ipc.CompleteResult {
 	prefix := strings.TrimPrefix(text, "+")
 	items, notes := []string{}, []string{}
+	var unrunnable []ipc.Unrunnable
 	var models []ipc.LocalModel
 	server := serverNone
 	if strings.HasPrefix(localPrefix, prefix) || strings.HasPrefix(prefix, localPrefix) || strings.HasPrefix("local", prefix) {
@@ -102,27 +104,35 @@ func (c *Core) completeProfiles(text string) ([]string, []string) {
 			notes = append(notes, tutorNotes[m])
 		}
 	}
+	// Every local model of the server shows: those a task can run on as
+	// items, the others apart, with why (DESIGN §6.3, "The spawn list").
+	c.mu.Lock()
+	mem := c.memoryNow()
+	c.mu.Unlock()
 	for _, m := range models {
-		if name := localPrefix + m.Name; runnable(m) && strings.HasPrefix(name, prefix) && c.cfg().Profiles[name].Harness == "" {
-			items = append(items, "+"+name)
-			c.mu.Lock()
-			mem := c.memoryNow()
-			c.mu.Unlock()
-			note := []string{"local, $0", memoryNote(m, mem)}
-			if m.About != "" {
-				note = append(note, m.About)
-			}
-			notes = append(notes, strings.Join(note, " · "))
+		name := localPrefix + m.Name
+		if m.Remote || !strings.HasPrefix(name, prefix) || c.cfg().Profiles[name].Harness != "" {
+			continue
 		}
+		if !runnable(m) {
+			unrunnable = append(unrunnable, ipc.Unrunnable{Item: "+" + name, Note: unrunnableNote(m, mem)})
+			continue
+		}
+		items = append(items, "+"+name)
+		note := []string{"local, $0", memoryNote(m, mem)}
+		if m.Uncapped {
+			note = append(note, "MLX: memory not capped")
+		}
+		if m.About != "" {
+			note = append(note, m.About)
+		}
+		notes = append(notes, strings.Join(note, " · "))
 	}
 	// The models of Irie's llama-server, once the prefix asks for them: they
 	// are often Ollama's own again.
 	if prefix != "" && (strings.HasPrefix(llamaPrefix, prefix) || strings.HasPrefix(prefix, llamaPrefix)) {
 		if _, b, err := c.llamaBuild(); err == nil {
 			_, list := c.llamaList(b)
-			c.mu.Lock()
-			mem := c.memoryNow()
-			c.mu.Unlock()
 			for _, m := range list {
 				if name := llamaPrefix + m.Name; runnable(m) && strings.HasPrefix(name, prefix) && c.cfg().Profiles[name].Harness == "" {
 					items = append(items, "+"+name)
@@ -135,7 +145,17 @@ func (c *Core) completeProfiles(text string) ([]string, []string) {
 			}
 		}
 	}
-	return items, notes
+	return ipc.CompleteResult{Items: items, Notes: notes, Unrunnable: unrunnable}
+}
+
+// unrunnableNote says why no task can run on a local model, then what it
+// takes in memory, which says it is too big when that is why.
+func unrunnableNote(m ipc.LocalModel, mem ipc.Memory) string {
+	note := memoryNote(m, mem)
+	if m.Why != "" {
+		note = m.Why + " · " + note
+	}
+	return note
 }
 
 // profileNote is what a profile runs and costs.

@@ -186,6 +186,14 @@ const RunnerMLX = "mlx"
 // needs.
 func (i Info) Tools() bool { return slices.Contains(i.Capabilities, "tools") }
 
+// Chats reports whether the model answers a prompt at all, the capability
+// Ollama names completion. One that only embeds or decides, such as an
+// embedding model or a classifier, can never run an agent. A server that
+// names no capabilities is not taken to deny it.
+func (i Info) Chats() bool {
+	return len(i.Capabilities) == 0 || slices.Contains(i.Capabilities, "completion")
+}
+
 // Show is POST /api/show.
 func (o Ollama) Show(ctx context.Context, model string) (Info, error) {
 	var v struct {
