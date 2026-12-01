@@ -1159,8 +1159,9 @@ private struct ProfileEditor: View {
     let profile: CoreConfig.Profile
 
     /// Claude Code's models by their full names.
-    private static let models = [("Fable 5.1", "claude-fable-5-1"), ("Opus 5.5", "claude-opus-5-5"),
-                                 ("Sonnet 5.5", "claude-sonnet-5-5"), ("Haiku 5.5", "claude-haiku-5-5")]
+    private static let models = [("Fable 5.2", "claude-fable-5-2"), ("Fable 5.1", "claude-fable-5-1"),
+                                 ("Opus 5.5", "claude-opus-5-5"), ("Sonnet 5.5", "claude-sonnet-5-5"),
+                                 ("Haiku 5.5", "claude-haiku-5-5")]
     /// `claude --effort`'s levels.
     private static let efforts = ["low", "medium", "high", "xhigh", "max"]
     /// `claude --permission-mode`'s modes.
