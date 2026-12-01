@@ -163,10 +163,18 @@ func TestExitCodeIsRecorded(t *testing.T) {
 	if got := h.format("#{pane_dead_status}"); got != "3" {
 		t.Errorf("pane_dead_status = %s, want 3", got)
 	}
-	// It names its host, which a pane that lives on would still have.
-	pid, _ := strconv.Atoi(h.format("#{pane_pid}"))
-	if x := readExit(t, h.dir); x.Code != 3 || x.Signal != 0 || x.Host != pid {
-		t.Errorf("exit.json = %+v, want code 3 from host %d", x, pid)
+	// It names its host, which a pane that lives on would still have. The
+	// host's pid comes from host.json: tmux 3.8 gives a dead pane's
+	// pane_pid as 0, where earlier versions kept the host's pid.
+	info, err := ReadInfo(filepath.Join(h.dir, InfoFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x := readExit(t, h.dir); x.Code != 3 || x.Signal != 0 || x.Host != info.PID {
+		t.Errorf("exit.json = %+v, want code 3 from host %d", x, info.PID)
+	}
+	if pid, _ := strconv.Atoi(h.format("#{pane_pid}")); pid != 0 && pid != info.PID {
+		t.Errorf("pane_pid = %d, want 0 or the host's pid %d", pid, info.PID)
 	}
 }
 
