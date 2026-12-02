@@ -12,6 +12,8 @@ These rules apply to every agent and every contributor.
 
 Nothing in the repository should identify a person: no names, usernames, emails, home paths, hostnames or employers in code, tests, fixtures, docs, logs or screenshots. Use `alice`, `/home/alice` and `example.com`. Examples use widely known model names.
 
+Public officials and candidates for public office are the one exception, in Irie's maps of public life (American Pie, in `internal/schools`): they are named in their public roles as the official record names them (the House's and the Senate's lists, the Supreme Court, the White House and the departments, the FEC), with the source and the day it was read. Only the public record of the role goes in, never anything private: no home addresses, personal contact details or families.
+
 ## Commits
 
 Commit in UTC: `TZ=UTC git commit`. Sign off every commit (`git commit -s`, the DCO).
