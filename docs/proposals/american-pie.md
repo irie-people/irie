@@ -111,9 +111,30 @@ The 2024 elections, the last federal ones to have run their two-year cycle, in t
 
 The figures and pies are `internal/schools/politics.go`'s. The FEC summary's millions and its tables' cents agree. Lobbying is left out: LDA.gov publishes every report but no total.
 
-## The other slices
+## Race
 
-Each is researched and built on a branch of its own, then merged here: Race and Manufactured racism. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
+How the United States counts its people by race, in four pies, each in its source's own categories and words:
+
+- **The 2020 census**: its 331,449,281 people in the 50 states and the District of Columbia by race (Table P1): six races alone and 33,848,943 people of two or more races, who open by how many races they marked, and the 31,890,339 of two races by the pair. Another way to count it is by Hispanic origin (Table P2): 62,080,044 Hispanic or Latino, of any race, and 269,369,237 not, by race. Its card quotes the race question, and the Census Bureau on "Some Other Race", the census's sixth race, which OMB's standards don't have.
+- **The estimates for 2025**: the Census Bureau's Vintage 2025 estimates, released in June 2026, of the 341,784,857 people of 1 July 2025, by race and by Hispanic origin. Their notes, quoted on the card, say they fold the census's "Some Other Race" answers into the other races and rest on the 1997 standard, so the two pies aren't compared race by race.
+- **The question, 1790–2020**: the 24 censuses in four spans, by who recorded race and how: households counted in columns (1790–1840), the census taker's entry (1850–1950), self-response with one race (1960–1990), and one race or more (2000–2020), each census's line in its own words. A note quotes the rule the Census Bureau proposed on 10 September 2026 (91 FR 57524); on 2 December 2026 it was still proposed.
+- **The federal standard**: OMB's seven minimum categories as revised on 28 March 2024 (SPD 15, 89 FR 22182): six that the 1997 standard had too, and Middle Eastern or North African, new in 2024, each with its definition.
+
+The figures and pies are `internal/schools/race.go`'s, and its tests hold every count to its table's printed totals. The census and the estimates count 1 April 2020 differently, 331,449,281 people against an estimates base of 331,516,113; each pie keeps its own source's figures and categories.
+
+## Manufactured racism
+
+The owner's term, built from the record alone: the federal laws and official orders that drew lines by slavery, race, ancestry and Indian status; the Supreme Court's decisions on them and on states' laws; and the later texts set beside them. Each is quoted word for word from its official print, or from the copy Irie keeps, and dated. Three pies, one subject each:
+
+- **The laws and orders**: 10, 1787–1942, by who made them: the Constitution's three clauses (Article I, sections 2 and 9; Article IV, section 2); five acts of Congress (naturalization 1790, Indian removal 1830, fugitive slaves 1850, Chinese exclusion 1882, the immigration quotas of 1924); and two of the executive branch (the Home Owners' Loan Corporation's Residential Security maps, 1935–1940, and Executive Order 9066). Another way to count them is by century.
+- **The Supreme Court**: 5 decisions, 1857–1967, named as they are cited and quoted from the United States Reports as the Library of Congress serves them: Dred Scott v. Sandford, Plessy v. Ferguson, Korematsu v. United States, Brown v. Board of Education and Loving v. Virginia, with the states' laws as the opinions quote or describe them.
+- **What ended or changed them**: 13 later amendments, acts and a proclamation, 1864–1988, by what they governed: slavery; citizenship and naturalization; the right to vote; immigration; public accommodation, programs and housing; relocation and internment. Other ways to count them are by who made them and by century.
+
+Each law, order or decision with later texts set beside it opens into a pie of its own words and theirs. A card says that one text repealed, superseded, modified or terminated another only where the record says so, in the record's words; otherwise it gives the later text as later. The cards say the pies count only what they gather, not every law that drew a line by race; the census's racial categories are Race's. The texts are `internal/schools/racism.go`'s, and its tests hold each to a second copy of its day, citation and words, and the kept texts to Irie's copies.
+
+## Left for later
+
+States' own Jim Crow statutes, read in their own prints; abortion, among the moral shifts, which needs an official count of the states' laws; lobbying, which has no official total; and the charters' 42 ideas by when each first appears, which needs the amendments dated one by one. When the 120th Congress takes its seats on 3 January 2027, the House's and the Senate's seats by party need the Clerk's and the Senate's new lists.
 
 ## On the web
 
