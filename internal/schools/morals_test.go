@@ -16,8 +16,12 @@ import (
 // all 12 ratifying later; the 18th's 46 ratifications, 38 of them by the
 // day it was completed, 5 on that day, and 2 rejections; the 21st's 38,
 // 36 by the day it was completed, 2 refusals and 8 with no act; CRS's 15
-// states with full suffrage; Appendix B's 11 and 5; and BJS's 21 states
-// without the death penalty and 29 with it.
+// states with full suffrage; Appendix B's 11 and 5; Dobbs's 37 states of
+// 1868, 28 of them by 1868 and all but one of the other 9 by 1910, and its
+// 13 later states, from Hawaii in 1850 to New Mexico in 1919; Roe's 30
+// states like Texas, the three of them its note 36 names, 14 on the ALI's
+// model, 4 that had repealed their penalties, and Alabama; and BJS's 21
+// states without the death penalty and 29 with it.
 func TestMoralsLawsCountTheStates(t *testing.T) {
 	once := func(what string, year int, lists ...[]string) {
 		seen := map[string]int{}
@@ -103,6 +107,49 @@ func TestMoralsLawsCountTheStates(t *testing.T) {
 	}
 	once("Appendix B", 2015, moralsObergefellLaws, courts, moralsOthers(2015, moralsObergefellLaws, courts))
 
+	enacted := func(what string, es []moralsEnacted) (names []string) {
+		for i, e := range es {
+			names = append(names, e.State)
+			if i > 0 && e.Year < es[i-1].Year {
+				t.Errorf("%s: %s's %d after %s's %d", what, e.State, e.Year, es[i-1].State, es[i-1].Year)
+			}
+		}
+		return names
+	}
+	byYear, after := moralsEnactedBy(moralsDobbsA, 1868)
+	by1910, _ := moralsEnactedBy(after, 1910)
+	b := moralsDobbsB
+	if len(moralsDobbsA) != 37 || len(byYear) != 28 || len(after) != 9 || len(by1910) != 8 || len(b) != 13 ||
+		b[0] != (moralsEnacted{"Hawaii", 1850}) || b[len(b)-1] != (moralsEnacted{"New Mexico", 1919}) {
+		t.Errorf("Dobbs: %d states of 1868, %d by 1868, %d after, %d of them by 1910; %d later states", len(moralsDobbsA), len(byYear), len(after), len(by1910), len(b))
+	}
+	once("Dobbs", 2022, enacted("Appendix A", moralsDobbsA), enacted("Appendix B", moralsDobbsB))
+	// The Senate: "Nebraska became the 37th state in the Union on March 1,
+	// 1867", and "Colorado became the 38th state in the Union on August 1,
+	// 1876". So the 37 of Appendix A are the states of 1868 if each of
+	// Appendix B's 13 became a state after 1868, as its notes say.
+	for _, e := range moralsDobbsB {
+		if y := moralsDobbsAdmitted[e.State]; y <= 1868 {
+			t.Errorf("Dobbs: %s, a state from %d, isn't one of the last 13", e.State, y)
+		}
+	}
+	if len(moralsDobbsAdmitted) != len(moralsDobbsB) {
+		t.Errorf("Dobbs: %d states' admissions for Appendix B's %d", len(moralsDobbsAdmitted), len(moralsDobbsB))
+	}
+	if p := moralsDobbsPie("x"); len(p.Parts) != 3 || p.Parts[0].Value != 28 || p.Parts[1].Value != 9 || p.Parts[2].Value != 13 {
+		t.Errorf("Dobbs's pie: %+v", p.Parts)
+	}
+
+	if len(moralsRoeLike) != 30 || len(moralsRoeALI) != 14 || len(moralsRoeRepealed) != 4 || len(moralsRoeHealth) != 1 {
+		t.Errorf("Roe: %d like Texas's, %d ALI, %d repealed, %d for health", len(moralsRoeLike), len(moralsRoeALI), len(moralsRoeRepealed), len(moralsRoeHealth))
+	}
+	for _, s := range moralsRoeThree {
+		if !slices.Contains(moralsRoeLike, s) {
+			t.Errorf("Roe: %s is in note 36, not note 2", s)
+		}
+	}
+	once("Roe", 1973, moralsRoeLike, []string{"Texas"}, moralsRoeALI, moralsRoeRepealed, moralsRoeHealth)
+
 	if len(moralsNoDeathPenalty) != 21 || len(moralsOthers(2023, moralsNoDeathPenalty)) != 29 {
 		t.Errorf("BJS: %d states without, %d with", len(moralsNoDeathPenalty), len(moralsOthers(2023, moralsNoDeathPenalty)))
 	}
@@ -141,7 +188,7 @@ func TestMoralsVotesAddUp(t *testing.T) {
 // its parent counts, its slices make its size.
 func TestMoralsQuoteTheirTexts(t *testing.T) {
 	root := morals()
-	if len(root.Parts) != 5 {
+	if len(root.Parts) != 6 {
 		t.Fatalf("%d subjects", len(root.Parts))
 	}
 	texts := 0
@@ -228,6 +275,14 @@ func TestMoralsPollsAddUp(t *testing.T) {
 		"HOMOSEX": {34.9, 4.0, 6.4, 54.7, 0},
 		"MARSAME": {40.8, 23.2, 15.5, 7.4, 13.0},
 		"CAPPUN":  {60.1, 39.9},
+		"ABHLTH":  {92.4, 7.6},
+	}
+	// ABANY's 2024 answers are those the codebook counts under ABANY, less
+	// those it counts under ABANYG too, the grid test's: yes 1,281 and 431,
+	// no 859 and 216.
+	ys := moralsPollData["ABANY"].Years
+	if y := ys[len(ys)-1]; y.Year != 2024 || !slices.Equal(y.Counts, []int{1281 - 431, 859 - 216}) {
+		t.Errorf("ABANY %d: counts %v; the codebook's ABANY less its ABANYG make %v", y.Year, y.Counts, []int{1281 - 431, 859 - 216})
 	}
 	for v, want := range printed {
 		ys := moralsPollData[v].Years
@@ -267,5 +322,36 @@ func TestMoralsPollCardsSayTheirShares(t *testing.T) {
 		if len(quoted(p.About)) == 0 {
 			t.Errorf("%s: the card doesn't quote its question", v)
 		}
+	}
+}
+
+// TestMoralsCDCAddsUp: CDC's weeks of gestation make the total its Table 10
+// prints, 457,485, which is 99.6% of the 459,517 reported in its 41 areas;
+// each count makes its printed share, and together they make the report's
+// 78.6% at 9 weeks or fewer and 92.8% at 13 or fewer.
+func TestMoralsCDCAddsUp(t *testing.T) {
+	sum, upTo := 0, map[int]int{}
+	for i, w := range moralsCDCWeeks {
+		sum += w.N
+		upTo[i] = sum
+		if s := 100 * float64(w.N) / moralsCDCKnown; math.Abs(s-w.Share) > 0.05 {
+			t.Errorf("%s: %d is %.2f%%, printed %.1f%%", w.Name, w.N, s, w.Share)
+		}
+	}
+	if sum != moralsCDCKnown || len(moralsCDCWeeks) != 7 {
+		t.Errorf("CDC: %d weeks make %d, printed %d", len(moralsCDCWeeks), sum, moralsCDCKnown)
+	}
+	for _, c := range []struct {
+		got  string
+		want string
+	}{
+		{pct(moralsCDCKnown, moralsCDCAreas), "99.6%"}, {pct(upTo[1], moralsCDCKnown), "78.6%"}, {pct(upTo[2], moralsCDCKnown), "92.8%"},
+	} {
+		if c.got != c.want {
+			t.Errorf("CDC: %s, printed %s", c.got, c.want)
+		}
+	}
+	if p := moralsCDCPie("x"); p.Figure != "92.8% at 13 weeks or fewer, of 457,485" || len(p.Parts) != 7 {
+		t.Errorf("CDC's pie: %q, %d slices", p.Figure, len(p.Parts))
 	}
 }

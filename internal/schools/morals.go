@@ -7,18 +7,20 @@ import (
 	"time"
 )
 
-// Moral shifts through time (docs/proposals/american-pie.md), in five
+// Moral shifts through time (docs/proposals/american-pie.md), in six
 // subjects, each from its official record: women's vote, before the 19th
 // Amendment and in its ratification; marriage between Black and white
 // people, by Loving v. Virginia's count of the states that banned it;
 // Prohibition, by the states' ratifications of the 18th and 21st
 // Amendments; marriage between people of the same sex, by Obergefell v.
-// Hodges and the Respect for Marriage Act's votes; and the death penalty,
-// by the Bureau of Justice Statistics' count of the states with it. Beside
-// four of them, what Americans answered NORC's General Social Survey in the
-// same words over the decades. The tests hold every count to its source's
-// lists and totals, and every quotation from the Constitution to the
-// charters' copy.
+// Hodges and the Respect for Marriage Act's votes; abortion, by the states'
+// laws as Dobbs v. Jackson Women's Health Organization lists them for the
+// 19th century and Roe v. Wade describes them in 1973; and the death
+// penalty, by the Bureau of Justice Statistics' count of the states with
+// it. Beside five of them, what Americans answered NORC's General Social
+// Survey in the same words over the decades. The tests hold every count to
+// its source's lists and totals, and every quotation from the Constitution
+// to the charters' copy.
 
 func init() {
 	built["Moral shifts through time"] = morals
@@ -27,11 +29,11 @@ func init() {
 
 func morals() *Node {
 	n := &Node{ID: slug("Moral shifts through time"), Name: "Moral shifts through time", Unit: "subjects",
-		Figure: "The vote, marriage, Prohibition, the death penalty",
+		Figure: "The vote, marriage, Prohibition, abortion, the death penalty",
 		Title:  "Moral shifts through time: what the laws said, and what Americans answered",
-		About:  "Five subjects on which American law changed, each from its official record: women's vote, before the 19th Amendment and in its ratification; marriage across racial lines, which 16 states still banned when the Supreme Court decided Loving v. Virginia in 1967; Prohibition, from the 18th Amendment to the 21st; marriage between people of the same sex, from Obergefell v. Hodges in 2015 to the Respect for Marriage Act of 2022; and the death penalty. Beside four of them, what Americans answered NORC's General Social Survey, asked in the same words over the decades.",
+		About:  "Six subjects on which American law changed, each from its official record: women's vote, before the 19th Amendment and in its ratification; marriage across racial lines, which 16 states still banned when the Supreme Court decided Loving v. Virginia in 1967; Prohibition, from the 18th Amendment to the 21st; marriage between people of the same sex, from Obergefell v. Hodges in 2015 to the Respect for Marriage Act of 2022; abortion, from the states' laws of the 19th century to Roe v. Wade in 1973 and Dobbs v. Jackson Women's Health Organization in 2022; and the death penalty. Beside five of them, what Americans answered NORC's General Social Survey, asked in the same words over the decades.",
 	}
-	n.Parts = []*Node{moralsVote(n.ID), moralsRace(n.ID), moralsProhibition(n.ID), moralsSameSex(n.ID), moralsDeath(n.ID)}
+	n.Parts = []*Node{moralsVote(n.ID), moralsRace(n.ID), moralsProhibition(n.ID), moralsSameSex(n.ID), moralsAbortion(n.ID), moralsDeath(n.ID)}
 	for _, p := range n.Parts {
 		p.Value = 1
 	}
@@ -425,6 +427,179 @@ func moralsVotePie(id, name string, counts []moralsVoteCount, title, about, sour
 	return n
 }
 
+// ---- Abortion --------------------------------------------------------------
+
+// Roe v. Wade's lists of the states' abortion laws, from the United States
+// Reports: moralsRoeLike are the 30 states whose statutes its note 2 cites
+// as similar to Texas's, and moralsRoeThree the three of them its note 36
+// cites as leaving their standards to the courts; moralsRoeALI are the 14
+// of note 37 with "some form of the ALI statute", and moralsRoeRepealed
+// the "four other States" that had repealed criminal penalties for early
+// abortions; moralsRoeHealth is the state of note 35, which with the
+// District of Columbia allowed abortion to preserve the mother's health.
+var (
+	moralsRoeLike = []string{"Arizona", "Connecticut", "Idaho", "Illinois", "Indiana", "Iowa", "Kentucky", "Louisiana", "Maine", "Massachusetts",
+		"Michigan", "Minnesota", "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "North Dakota", "Ohio",
+		"Oklahoma", "Pennsylvania", "Rhode Island", "South Dakota", "Tennessee", "Utah", "Vermont", "West Virginia", "Wisconsin", "Wyoming"}
+	moralsRoeThree = []string{"Massachusetts", "New Jersey", "Pennsylvania"}
+	moralsRoeALI   = []string{"Arkansas", "California", "Colorado", "Delaware", "Florida", "Georgia", "Kansas", "Maryland", "Mississippi", "New Mexico",
+		"North Carolina", "Oregon", "South Carolina", "Virginia"}
+	moralsRoeRepealed = []string{"Alaska", "Hawaii", "New York", "Washington"}
+	moralsRoeHealth   = []string{"Alabama"}
+)
+
+func moralsAbortion(parent string) *Node {
+	n := &Node{ID: parent + "/abortion", Name: "Abortion", Unit: "subjects",
+		Figure: "Roe v. Wade in 1973, overruled in 2022",
+		Title:  "Abortion: the states' laws as Dobbs v. Jackson Women's Health Organization and Roe v. Wade list them, CDC's count of 2022 by weeks of gestation, and what Americans answered",
+		About:  "In Roe v. Wade, decided on 22 January 1973, the Supreme Court held “A state criminal abortion statute of the current Texas type” to be “violative of the Due Process Clause of the Fourteenth Amendment”. In Dobbs v. Jackson Women's Health Organization, decided on 24 June 2022, it held: “We therefore hold that the Constitution does not confer a right to abortion. Roe and Casey must be overruled, and the authority to regulate abortion must be returned to the people and their elected representatives.” Casey is Planned Parenthood of Southeastern Pa. v. Casey, 505 U.S. 833 (1992). Beside the states' laws as the two opinions list them, CDC's latest count of abortions by weeks of gestation, for 2022, and two of the questions NORC's General Social Survey has asked.",
+		Note:   "No official source read counts the states' laws banning or limiting abortion since Dobbs, so no pie does. The Congressional Research Service's report State Laws Restricting or Prohibiting Abortion, updated on 1 September 2026, lists them by the stage of pregnancy they reach, without a count. It “does not address any exceptions to these restrictions”, and says: “some of the laws below may not currently be in effect due to court injunctions”, and “While CRS made every attempt to be comprehensive in its search and review, this report may not have captured some relevant statutes.”",
+		Source: "morals-dobbs", Where: "597 U.S. 215, at 292", More: []string{"morals-roe", "morals-dobbs-slip", "morals-crs-state-laws"},
+	}
+	n.Parts = []*Node{moralsDobbsPie(n.ID), moralsRoePie(n.ID), moralsCDCPie(n.ID), moralsPollPie(n.ID, moralsPolls["ABANY"]), moralsPollPie(n.ID, moralsPolls["ABHLTH"])}
+	for _, p := range n.Parts {
+		p.Value = 1
+	}
+	return n
+}
+
+// moralsCDCWeeks are the abortions of 2022 by weeks of gestation, as the
+// total row of Table 10 of CDC's Abortion Surveillance prints them, with
+// its percentages; moralsCDCKnown is that row's total, moralsCDCAreas all
+// the abortions reported in its 41 areas, and moralsCDCAll all those
+// reported to CDC for 2022, from 48 areas.
+var moralsCDCWeeks = []struct {
+	Name  string
+	N     int
+	Share float64
+}{
+	{"6 weeks or fewer", 184042, 40.2}, {"7 to 9 weeks", 175732, 38.4}, {"10 to 13 weeks", 64961, 14.2},
+	{"14 to 15 weeks", 13518, 3.0}, {"16 to 17 weeks", 7444, 1.6}, {"18 to 20 weeks", 6892, 1.5}, {"21 weeks or more", 4896, 1.1},
+}
+
+const (
+	moralsCDCKnown = 457485
+	moralsCDCAreas = 459517
+	moralsCDCAll   = 613383
+)
+
+func moralsCDCPie(parent string) *Node {
+	upTo := func(i int) (n int) {
+		for _, w := range moralsCDCWeeks[:i+1] {
+			n += w.N
+		}
+		return n
+	}
+	n := &Node{ID: parent + "/cdc-2022", Name: "By weeks of gestation, 2022", Unit: "abortions",
+		Figure: fmt.Sprintf("%s at 13 weeks or fewer, of %s", pct(upTo(2), moralsCDCKnown), num(moralsCDCKnown)),
+		Title:  "Abortions reported to CDC for 2022 by weeks of gestation, in the 41 areas that met its standards for reporting them",
+		About:  fmt.Sprintf("CDC's latest report of its Abortion Surveillance, for 2022, published on 28 November 2024: of the %s abortions reported in the 41 areas that met its standards for reporting weeks of gestation, %s had the weeks known, and the pie is those. CDC: “In 2022, the majority (78.6%%) of abortions were performed at ≤9 weeks’ gestation, and nearly all (92.8%%) were performed at ≤13 weeks’ gestation.” In all, %s abortions were reported to CDC for 2022, from 48 reporting areas.", num(moralsCDCAreas), num(moralsCDCKnown), num(moralsCDCAll)),
+		Note:   "Reporting to CDC is voluntary, and it counts abortions where they were performed: “CDC is unable to report the total number of abortions performed in the United States.” The table leaves out 11 reporting areas, “California, Connecticut, District of Columbia, Illinois, Maryland, Massachusetts, New Hampshire, New Jersey, New York State, Pennsylvania, and Wisconsin”, which “did not report, did not report by gestational age, or did not meet reporting standards”. The weeks are the clinician's estimate in most areas; Florida, Oklahoma and Utah count from the last menstrual period, Virginia from the estimated date of conception, and Alabama, Arkansas, South Carolina and Texas report the probable age since fertilization, to which CDC adds two weeks. Of the areas that count from conception or fertilization, CDC: “Without medical guidance on how to report these data, the validity and reliability of gestational age for these reporting areas is uncertain.” The Supreme Court decided Dobbs on 24 June 2022, in the middle of the year counted. CDC's page of its reports lists none later than this one.",
+		Source: "morals-cdc-2022", Where: "Table 10", More: []string{"morals-cdc-reports"}}
+	for _, w := range moralsCDCWeeks {
+		n.Parts = append(n.Parts, &Node{ID: n.ID + "/" + slug(w.Name), Name: w.Name, Value: float64(w.N),
+			Figure: fmt.Sprintf("%s abortions, %s", num(w.N), moralsTenth(w.Share))})
+	}
+	return n
+}
+
+// moralsEnacted is a state's statute and the year its heading gives.
+type moralsEnacted struct {
+	State string
+	Year  int
+}
+
+// moralsDobbsA are the 37 states of 1868 as Dobbs v. Jackson Women's
+// Health Organization's Appendix A lists their statutes "criminalizing
+// abortion at all stages of pregnancy", in its order; moralsDobbsB are the
+// Territories that became the last 13 states, as its Appendix B lists them;
+// moralsDobbsAdmitted, the year each became a state, as its notes give it
+// (the preliminary print's: the slip opinion gave Wyoming's as 1889).
+var (
+	moralsDobbsA = []moralsEnacted{
+		{"Missouri", 1825}, {"Illinois", 1827}, {"New York", 1828}, {"Ohio", 1834}, {"Indiana", 1835}, {"Maine", 1840},
+		{"Alabama", 1841}, {"Massachusetts", 1845}, {"Michigan", 1846}, {"Vermont", 1846}, {"Virginia", 1848},
+		{"New Hampshire", 1849}, {"New Jersey", 1849}, {"California", 1850}, {"Texas", 1854}, {"Louisiana", 1856},
+		{"Iowa", 1858}, {"Wisconsin", 1858}, {"Kansas", 1859}, {"Connecticut", 1860}, {"Pennsylvania", 1860},
+		{"Rhode Island", 1861}, {"Nevada", 1861}, {"West Virginia", 1863}, {"Oregon", 1864}, {"Nebraska", 1866},
+		{"Maryland", 1868}, {"Florida", 1868}, {"Minnesota", 1873}, {"Arkansas", 1875}, {"Georgia", 1876},
+		{"North Carolina", 1881}, {"Delaware", 1883}, {"Tennessee", 1883}, {"South Carolina", 1883}, {"Kentucky", 1910},
+		{"Mississippi", 1952},
+	}
+	moralsDobbsB = []moralsEnacted{
+		{"Hawaii", 1850}, {"Washington", 1854}, {"Colorado", 1861}, {"Idaho", 1864}, {"Montana", 1864}, {"Arizona", 1865},
+		{"Wyoming", 1869}, {"Utah", 1876}, {"North Dakota", 1877}, {"South Dakota", 1877}, {"Oklahoma", 1890},
+		{"Alaska", 1899}, {"New Mexico", 1919},
+	}
+	moralsDobbsAdmitted = map[string]int{
+		"Hawaii": 1959, "Washington": 1889, "Colorado": 1876, "Idaho": 1890, "Montana": 1889, "Arizona": 1912,
+		"Wyoming": 1890, "Utah": 1896, "North Dakota": 1889, "South Dakota": 1889, "Oklahoma": 1907,
+		"Alaska": 1959, "New Mexico": 1912,
+	}
+)
+
+// moralsEnactedBy splits statutes at a year: those of it or before, and
+// after.
+func moralsEnactedBy(es []moralsEnacted, year int) (by, after []moralsEnacted) {
+	for _, e := range es {
+		if e.Year <= year {
+			by = append(by, e)
+		} else {
+			after = append(after, e)
+		}
+	}
+	return by, after
+}
+
+// moralsEnactedList lists statutes, each state with its year, and the year
+// it became a state where the appendix gives it.
+func moralsEnactedList(es []moralsEnacted) []string {
+	var out []string
+	for _, e := range es {
+		if y := moralsDobbsAdmitted[e.State]; y > 0 {
+			out = append(out, fmt.Sprintf("%s, %d (a state from %d)", e.State, e.Year, y))
+		} else {
+			out = append(out, fmt.Sprintf("%s, %d", e.State, e.Year))
+		}
+	}
+	return out
+}
+
+func moralsDobbsPie(parent string) *Node {
+	by, after := moralsEnactedBy(moralsDobbsA, 1868)
+	n := &Node{ID: parent + "/dobbs-v-jackson", Name: "Dobbs v. Jackson, 2022", Unit: "states",
+		Figure: fmt.Sprintf("%d of the %d states by 1868, by its count", len(by), len(moralsDobbsA)),
+		Title:  "The 50 states by when they made abortion a crime at all stages of pregnancy, as Dobbs v. Jackson Women's Health Organization's appendices list their statutes",
+		About:  "The Court in Dobbs v. Jackson Women's Health Organization: “By 1868, the year when the Fourteenth Amendment was ratified, three-quarters of the States, 28 out of 37, had enacted statutes making abortion a crime even if it was performed before quickening.” Its Appendix A “contains statutes criminalizing abortion at all stages of pregnancy in the States existing in 1868”, and its Appendix B those “in each of the Territories that became States and in the District of Columbia”. Each slice lists the states with the years of the appendices' headings, and the last 13 with the year each became a state, as the appendix's notes give it.",
+		Note:   "The Court's note 34: “Some scholars assert that only 27 States prohibited abortion at all stages.” It says they overlooked Rhode Island's act of 1861, and that a brief for the American Historical Association counted 26, leaving out West Virginia and Nebraska; elsewhere the opinion gives “at least 26 of 37”. Pennsylvania's heading says 1860, and its note cites “1861 Pa. Laws”; for West Virginia, 1863, the appendix says: “West Virginia's Constitution adopted the laws of Virginia when it became its own State”; for New Mexico, 1919, its note says: “New Mexico became a State in 1912.” Volume 597 of the United States Reports is not yet bound, so the opinion is read in the Court's preliminary print, with the slip opinion as a second copy.",
+		Source: "morals-dobbs", Where: "597 U.S. 215, at 248–249 and note 34, and Appendices A and B, at 302–330", More: []string{"morals-dobbs-slip"}}
+	last := after[len(after)-1]
+	n.Parts = []*Node{
+		moralsSlice(n.ID, "By 1868", moralsEnactedList(by), fmt.Sprintf("The %d states of Appendix A whose statutes date from 1868 or before, from %s's of %d to %s's of %d.", len(by), by[0].State, by[0].Year, by[len(by)-1].State, by[len(by)-1].Year)),
+		moralsSlice(n.ID, fmt.Sprintf("The other %d of 1868", len(after)), moralsEnactedList(after), fmt.Sprintf("The Court: “Of the nine States that had not yet criminalized abortion at all stages, all but one did so by 1910.” Appendix A's last is %s's statute of %d.", last.State, last.Year)),
+		moralsSlice(n.ID, fmt.Sprintf("The last %d states", len(moralsDobbsB)), moralsEnactedList(moralsDobbsB), "The Court: “The trend in the Territories that would become the last 13 States was similar: All of them criminalized abortion at all stages of pregnancy between 1850 (the Kingdom of Hawaii) and 1919 (New Mexico).”"),
+	}
+	return n
+}
+
+func moralsRoePie(parent string) *Node {
+	like := append([]string{"Texas"}, moralsRoeLike...)
+	slices.Sort(like)
+	n := &Node{ID: parent + "/roe-v-wade", Name: "Roe v. Wade, 1973", Unit: "states",
+		Figure: states(len(like)) + " with laws like Texas's",
+		Title:  "The 50 states' abortion laws as Roe v. Wade described them, 22 January 1973",
+		About:  "In Roe v. Wade the Supreme Court held: “A state criminal abortion statute of the current Texas type, that excepts from criminality only a life-saving procedure on behalf of the mother, without regard to pregnancy stage and without recognition of the other interests involved, is violative of the Due Process Clause of the Fourteenth Amendment.” Its opinion describes the states' laws of its day in its text and notes, and its lists name every state once.",
+		Note:   "The lists are not of one day: note 2 cites the states' codes in editions from 1948 to 1972–1973, and note 37 ends: “The precise status of criminal abortion laws in some States is made unclear by recent decisions in state and federal courts striking down existing state laws, in whole or in part.” For Louisiana, note 2 cites a law on medical licenses, and a criminal statute “containing no exception for the life of the mother”. Dobbs v. Jackson Women's Health Organization, citing note 2, counts “30 States” that “still prohibited abortion at all stages except to save the life of the mother”; with Texas, the lists name 31.",
+		Source: "morals-roe", Where: "410 U.S. 113, at 117–119 and note 2, 139–140 and notes 35–37, and 164", More: []string{"morals-roe-lii"}}
+	n.Parts = []*Node{
+		moralsSlice(n.ID, "Like Texas's", like, "Texas's statutes made it a crime to “procure an abortion”, except “an abortion procured or attempted by medical advice for the purpose of saving the life of the mother”, and the Court: “Similar statutes are in existence in a majority of the States.” Its note 2 cites 30 states' statutes. Three of them, Massachusetts, New Jersey and Pennsylvania (note 36), forbade abortions done “unlawfully” or “without lawful justification”, leaving the courts to say what those meant."),
+		moralsSlice(n.ID, "Some form of the ALI statute", moralsRoeALI, "The Court: “a trend toward liberalization of abortion statutes has resulted in adoption, by about one-third of the States, of less stringent laws, most of them patterned after the ALI Model Penal Code, § 230.3”. Its note 37 there lists these and the four below: “Fourteen States have adopted some form of the ALI statute.”"),
+		moralsSlice(n.ID, "Penalties repealed early in pregnancy", moralsRoeRepealed, "The Court: “By the end of 1970, four other States had repealed criminal penalties for abortions performed in early pregnancy by a licensed physician, subject to stated procedural and health requirements.”"),
+		moralsSlice(n.ID, "To preserve the mother's health", moralsRoeHealth, "The Court: “The exceptions, Alabama and the District of Columbia, permitted abortion to preserve the mother's health.”"),
+	}
+	return n
+}
+
 // ---- The death penalty ---------------------------------------------------
 
 // moralsNoDeathPenalty are the 21 states with no death penalty statute on
@@ -542,7 +717,26 @@ var moralsPolls = map[string]moralsPoll{
 		About:   "NORC's General Social Survey has asked in every survey since 1974: “Do you favor or oppose the death penalty for persons convicted of murder?” In 1974, 65.9% of those who answered favored it; in 1994, the most, 80.2%; in 2024, 62.1%.",
 		Note:    "In 1972 and 1973 NORC asked “Are you in favor of the death penalty for persons convicted of murder?”, and files those answers apart.",
 		Sources: []string{"morals-gss-codebook-2024", "morals-gss-codebook-7218"}},
+	"ABANY": {Variable: "ABANY", Name: "For any reason, 1977–2024",
+		Title: "Should it be possible for a pregnant woman to obtain a legal abortion if she wants it for any reason? The General Social Survey's answers in %d",
+		Key:   0, Said: "said yes", Lines: []int{0},
+		About:   "NORC's General Social Survey asks whether “it should be possible for a pregnant woman to obtain a legal abortion” in seven circumstances, and has asked since 1977 of the last of them: “If the woman wants it for any reason?” In 1977, 37.7% of those who answered said yes; in 2024, 54.9%.",
+		Note:    join(moralsAbortionWords, moralsAbortionGrids, "In 2024 NORC's file counts the test's 647 answers under this question as well, as it did not in 2021 or 2022; the pie leaves them out, as in those years. NORC's note on its 2022 survey lists the question among those whose sensitivity to the mode of interview “Requires further investigation”."),
+		Sources: []string{"morals-gss-codebook-2024", "morals-gss-codebook-7218", "morals-gss-quex-2018", "morals-gss-quex-2024", "morals-gss-modes"}},
+	"ABHLTH": {Variable: "ABHLTH", Name: "If her health is endangered, 1972–2024",
+		Title: "Should it be possible for a pregnant woman to obtain a legal abortion if her own health is seriously endangered by the pregnancy? The General Social Survey's answers in %d",
+		Key:   0, Said: "said yes", Lines: []int{0},
+		About:   "NORC's General Social Survey has asked since 1972, of the seven circumstances in which it asks whether “it should be possible for a pregnant woman to obtain a legal abortion”: “If the woman's own health is seriously endangered by the pregnancy?” In 1972, 88.2% of those who answered said yes; in 2024, 91.3%.",
+		Note:    join(moralsAbortionWords, moralsAbortionGrids),
+		Sources: []string{"morals-gss-codebook-2024", "morals-gss-codebook-7218", "morals-gss-quex-2018", "morals-gss-quex-2024"}},
 }
+
+// moralsAbortionWords and moralsAbortionGrids are what both abortion
+// questions' cards say of how NORC asks them.
+const (
+	moralsAbortionWords = "NORC's codebooks and its questionnaire for 2018 open the question “Please tell me whether or not you think it should be possible for a pregnant woman to obtain a legal abortion”; its questionnaires for 2024 open it “Do you think it should be possible for a pregnant woman to obtain a legal abortion”."
+	moralsAbortionGrids = "Since 2021 NORC has tested showing the circumstances together in grids on the web, on one of the survey's two forms, and files the answers it counts as the test's apart; the pie leaves them out."
+)
 
 // moralsPollPie is a question's pie: its last year's answers, its first
 // year's as another way to count it, and every year's in its list.
@@ -782,6 +976,80 @@ var moralsPollData = map[string]moralsPollAnswers{
 			{2024, 2067, []float64{62.1, 37.9}, []int{1243, 824}},
 		},
 	},
+
+	"ABANY": {
+		Answers: []string{"Yes", "No"},
+		Years: []moralsPollYear{
+			{1977, 1479, []float64{37.7, 62.3}, []int{558, 921}},
+			{1978, 1484, []float64{34.0, 66.0}, nil},
+			{1980, 1406, []float64{40.7, 59.3}, nil},
+			{1982, 1760, []float64{41.2, 58.8}, nil},
+			{1983, 1515, []float64{33.3, 66.7}, nil},
+			{1984, 1420, []float64{38.4, 61.6}, nil},
+			{1985, 1481, []float64{39.4, 60.6}, nil},
+			{1987, 1730, []float64{41.0, 59.0}, nil},
+			{1988, 936, []float64{37.0, 63.0}, nil},
+			{1989, 989, []float64{40.1, 59.9}, nil},
+			{1990, 877, []float64{43.4, 56.6}, nil},
+			{1991, 951, []float64{41.0, 59.0}, nil},
+			{1993, 1010, []float64{44.4, 55.6}, nil},
+			{1994, 1934, []float64{45.7, 54.3}, nil},
+			{1996, 1821, []float64{43.9, 56.1}, nil},
+			{1998, 1778, []float64{39.4, 60.6}, nil},
+			{2000, 1768, []float64{38.1, 61.9}, nil},
+			{2002, 900, []float64{41.0, 59.0}, nil},
+			{2004, 853, []float64{38.7, 61.3}, nil},
+			{2006, 1939, []float64{39.1, 60.9}, nil},
+			{2008, 1298, []float64{41.2, 58.8}, nil},
+			{2010, 1230, []float64{42.6, 57.4}, nil},
+			{2012, 1248, []float64{42.4, 57.6}, nil},
+			{2014, 1653, []float64{45.0, 55.0}, nil},
+			{2016, 1810, []float64{45.7, 54.3}, nil},
+			{2018, 1524, []float64{49.3, 50.7}, nil},
+			{2021, 1328, []float64{53.7, 46.3}, nil},
+			{2022, 1136, []float64{56.5, 43.5}, nil},
+			{2024, 1493, []float64{54.9, 45.1}, []int{850, 643}},
+		},
+	},
+	"ABHLTH": {
+		Answers: []string{"Yes", "No"},
+		Years: []moralsPollYear{
+			{1972, 1539, []float64{88.2, 11.8}, []int{1338, 201}},
+			{1973, 1476, []float64{92.2, 7.8}, nil},
+			{1974, 1452, []float64{92.5, 7.5}, nil},
+			{1975, 1449, []float64{91.1, 8.9}, nil},
+			{1976, 1464, []float64{91.3, 8.7}, nil},
+			{1977, 1488, []float64{91.0, 9.0}, nil},
+			{1978, 1492, []float64{90.8, 9.2}, nil},
+			{1980, 1429, []float64{90.7, 9.3}, nil},
+			{1982, 1800, []float64{91.6, 8.4}, nil},
+			{1983, 1520, []float64{89.3, 10.7}, nil},
+			{1984, 1431, []float64{90.3, 9.7}, nil},
+			{1985, 1491, []float64{90.4, 9.6}, nil},
+			{1987, 1746, []float64{89.4, 10.6}, nil},
+			{1988, 942, []float64{89.2, 10.8}, nil},
+			{1989, 1003, []float64{90.1, 9.9}, nil},
+			{1990, 887, []float64{92.7, 7.3}, nil},
+			{1991, 955, []float64{89.9, 10.1}, nil},
+			{1993, 1028, []float64{90.2, 9.8}, nil},
+			{1994, 1934, []float64{90.4, 9.6}, nil},
+			{1996, 1850, []float64{91.6, 8.4}, nil},
+			{1998, 1796, []float64{87.6, 12.4}, nil},
+			{2000, 1785, []float64{88.4, 11.6}, nil},
+			{2002, 901, []float64{91.1, 8.9}, nil},
+			{2004, 863, []float64{85.1, 14.9}, nil},
+			{2006, 1925, []float64{86.6, 13.4}, nil},
+			{2008, 1285, []float64{88.1, 11.9}, nil},
+			{2010, 1224, []float64{85.6, 14.4}, nil},
+			{2012, 1229, []float64{86.4, 13.6}, nil},
+			{2014, 1647, []float64{87.9, 12.1}, nil},
+			{2016, 1812, []float64{89.7, 10.3}, nil},
+			{2018, 1517, []float64{89.4, 10.6}, nil},
+			{2021, 1431, []float64{88.9, 11.1}, nil},
+			{2022, 1142, []float64{93.1, 6.9}, nil},
+			{2024, 1555, []float64{91.3, 8.7}, []int{1437, 118}},
+		},
+	},
 }
 
 // ---- The ratifications, as the official prints list them -----------------
@@ -991,6 +1259,27 @@ var moralsSources = []Source{
 	{ID: "morals-usc-918", Title: "10 U.S.C. § 918, Art. 118. Murder (United States Code, 2023 edition)",
 		By:  "U.S. Government Publishing Office",
 		URL: "https://www.govinfo.gov/content/pkg/USCODE-2023-title10/html/USCODE-2023-title10-subtitleA-partII-chap47-subchapX-sec918.htm", Read: "2026-12-02"},
+	{ID: "morals-roe", Title: "U.S. Reports: Roe v. Wade, 410 U.S. 113 (1973)",
+		By:  "Library of Congress, the United States Reports",
+		URL: "https://tile.loc.gov/storage-services/service/ll/usrep/usrep410/usrep410113/usrep410113.pdf", Read: "2026-12-02"},
+	{ID: "morals-roe-lii", Title: "Roe v. Wade, 410 U.S. 113 (1973)",
+		By:  "Legal Information Institute, Cornell Law School, a second copy",
+		URL: "https://www.law.cornell.edu/supremecourt/text/410/113", Read: "2026-12-02"},
+	{ID: "morals-dobbs", Title: "Dobbs v. Jackson Women's Health Organization, 597 U.S. 215 (2022), in the preliminary print of volume 597, Part 1",
+		By:  "Supreme Court of the United States, its Reporter of Decisions: “Page Proof Pending Publication”, as the bound volume is not yet out",
+		URL: "https://www.supremecourt.gov/opinions/21pdf/597us1r58_gebh.pdf", Read: "2026-12-02"},
+	{ID: "morals-dobbs-slip", Title: "Dobbs v. Jackson Women's Health Organization, No. 19–1392, the slip opinion of 24 June 2022",
+		By:  "Supreme Court of the United States, a second copy",
+		URL: "https://www.supremecourt.gov/opinions/21pdf/19-1392_6j37.pdf", Read: "2026-12-02"},
+	{ID: "morals-crs-state-laws", Title: "State Laws Restricting or Prohibiting Abortion (R47595), updated 1 September 2026",
+		By:  "Congressional Research Service",
+		URL: "https://www.congress.gov/crs_external_products/R/PDF/R47595/R47595.20.pdf", Read: "2026-12-02"},
+	{ID: "morals-cdc-2022", Title: "Abortion Surveillance — United States, 2022 (MMWR Surveillance Summaries, vol. 73, no. 7, 28 November 2024)",
+		By:  "Centers for Disease Control and Prevention",
+		URL: "https://www.cdc.gov/mmwr/volumes/73/ss/ss7307a1.htm", Read: "2026-12-02"},
+	{ID: "morals-cdc-reports", Title: "Abortion Surveillance Findings and Reports",
+		By:  "Centers for Disease Control and Prevention",
+		URL: "https://www.cdc.gov/reproductive-health/data-statistics/abortion-surveillance-findings-reports.html", Read: "2026-12-02"},
 	{ID: "morals-furman", Title: "U.S. Reports: Furman v. Georgia, 408 U.S. 238 (1972)",
 		By:  "Library of Congress, the United States Reports",
 		URL: "https://tile.loc.gov/storage-services/service/ll/usrep/usrep408/usrep408238/usrep408238.pdf", Read: "2026-12-02"},
@@ -1009,6 +1298,12 @@ var moralsSources = []Source{
 	{ID: "morals-gss-appendix-n", Title: "1972-2018 GSS Cross-Section Codebook, Appendix N: Changes in Question Wording, Response Categories, and Format",
 		By:  "NORC at the University of Chicago",
 		URL: "https://gss.norc.org/content/dam/gss/get-documentation/pdf/codebook/GSS_Codebook_AppendixN.pdf", Read: "2026-12-02"},
+	{ID: "morals-gss-quex-2018", Title: "GSS 2018 Ballot 1, English: the questionnaire",
+		By:  "NORC at the University of Chicago",
+		URL: "https://gss.norc.org/content/dam/gss/get-documentation/pdf/quex/GSS2018%20Ballot%201%20-%20English.pdf", Read: "2026-12-02"},
+	{ID: "morals-gss-quex-2024", Title: "GSS 2024 Ballot 1, English: the questionnaire",
+		By:  "NORC at the University of Chicago",
+		URL: "https://gss.norc.org/content/dam/gss/get-documentation/pdf/quex/GSS2024_Ballot1_English.pdf", Read: "2026-12-02"},
 	{ID: "morals-gss-modes", Title: "Mode Sensitivity in the 2022 GSS",
 		By:  "NORC at the University of Chicago",
 		URL: "https://gss.norc.org/content/dam/gss/get-documentation/pdf/other/2022%20GSS%20Mode%20Sensitivity%20Note%20v1.pdf", Read: "2026-12-02"},
