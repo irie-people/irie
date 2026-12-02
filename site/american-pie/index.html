@@ -293,9 +293,18 @@ kbd { font: 11px ui-monospace, "SF Mono", Menlo, monospace; border: 1px solid va
       }
       case 'percent': return (Math.round(v * 10) / 10) + '%';
       case undefined: case '': return whole.format(v);
-      // One of a plural unit is singular: 1 case, 1 bus, 1 vote, 1 seat.
-      default: return whole.format(v) + ' ' + (v === 1 ? ({ cases: 'case', buses: 'bus', votes: 'vote', seats: 'seat', measures: 'measure', subjects: 'subject', people: 'person' }[unit] || unit) : unit);
+      // One of a plural unit is singular: 1 case, 1 bus, 1 person.
+      default: return whole.format(v) + ' ' + (v === 1 ? singular(unit) : unit);
     }
+  }
+  // singular is a plural unit's singular: the irregular by name, the rest
+  // by their ending, so a slice's own unit needs no line here.
+  function singular(unit) {
+    const odd = { buses: 'bus', people: 'person', businesses: 'business', addresses: 'address', taxes: 'tax', crises: 'crisis', series: 'series', species: 'species', children: 'child', men: 'man', women: 'woman' };
+    if (odd[unit]) return odd[unit];
+    if (unit.endsWith('ies')) return unit.slice(0, -3) + 'y';
+    if (unit.endsWith('s') && !unit.endsWith('ss')) return unit.slice(0, -1);
+    return unit;
   }
   // measure says what a pie's slices are sized by.
   function measure(unit) {
