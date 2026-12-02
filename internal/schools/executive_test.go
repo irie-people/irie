@@ -1,6 +1,8 @@
 package schools
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -182,5 +184,99 @@ func TestTheWorkforceAddsUp(t *testing.T) {
 				t.Errorf("%s: its slices hold %v, it %v", c.ID, sum(c.Parts), c.Value)
 			}
 		})
+	}
+}
+
+// TestTheOfficialsAreNamed: the root names the President and the Vice
+// President; the departments' pie names fifteen heads, one for each
+// department in the law's order, and each department's card names its
+// own; the two administrators are on their agencies' cards; and each
+// party's list of presidents holds every presidency of that party, named,
+// their orders adding to the party's.
+func TestTheOfficialsAreNamed(t *testing.T) {
+	n := executive()
+	if len(n.List) != 2 || n.List[0] != executivePresident.line() || n.List[1] != executiveVicePresident.line() {
+		t.Errorf("the root lists %q", n.List)
+	}
+	if len(executiveHeads) != len(executiveDepartments) {
+		t.Fatalf("%d heads of %d departments", len(executiveHeads), len(executiveDepartments))
+	}
+	seen := map[string]bool{}
+	for i, h := range append(append([]executiveOfficer{}, executiveHeads...), executiveAdministrators...) {
+		if i < len(executiveDepartments) && h.Office != executiveDepartments[i].Name || h.Name == "" || seen[h.Name] || !strings.HasPrefix(h.Source, "executive-head-") {
+			t.Errorf("%+v", h)
+		}
+		seen[h.Name] = true
+	}
+	var deps, orders *Node
+	for _, p := range n.Parts {
+		switch p.ID {
+		case "executive-branch/departments":
+			deps = p
+		case "executive-branch/orders":
+			orders = p
+		}
+	}
+	if len(deps.List) != len(executiveDepartments) {
+		t.Errorf("the departments' pie names %d heads", len(deps.List))
+	}
+	cards := 0
+	for i, h := range executiveHeads {
+		if i < len(deps.List) && deps.List[i] != h.line() || !slices.Contains(deps.More, h.Source) {
+			t.Errorf("the departments' pie: %+v", h)
+		}
+		for _, d := range deps.Parts {
+			if strings.HasSuffix(d.ID, "/"+slug(strings.TrimPrefix(h.Office, "the "))) {
+				cards++
+				if !strings.Contains(d.About, h.line()) || !slices.Contains(d.More, h.Source) {
+					t.Errorf("%s does not name %s", d.ID, h.Name)
+				}
+			}
+		}
+	}
+	if cards != len(executiveHeads) {
+		t.Errorf("%d departments' cards name their heads", cards)
+	}
+	named := 0
+	walk(deps.Also[0], nil, func(c, _ *Node) {
+		for _, h := range executiveAdministrators {
+			if c.Name == h.Office {
+				named++
+				if !strings.Contains(c.About, h.line()) || !slices.Contains(c.More, h.Source) {
+					t.Errorf("%s does not name %s", c.ID, h.Name)
+				}
+			}
+		}
+	})
+	if named != len(executiveAdministrators) {
+		t.Errorf("%d administrators named", named)
+	}
+	for _, pn := range orders.Also[0].Parts {
+		party := strings.TrimSuffix(pn.Name, " presidents")
+		var want []string
+		for _, p := range executivePresidencies {
+			if p.Name == "" {
+				t.Errorf("%d–%d unnamed", p.From, p.To)
+			}
+			if p.Party == party {
+				want = append(want, p.Name)
+			}
+		}
+		if len(pn.List) != len(want) {
+			t.Errorf("%s: %d presidencies listed of %d", pn.ID, len(pn.List), len(want))
+			continue
+		}
+		sum := 0
+		for i, item := range pn.List {
+			head, orders, _ := strings.Cut(item, ": ")
+			k, err := strconv.Atoi(strings.ReplaceAll(strings.TrimSuffix(strings.TrimSuffix(orders, " orders"), " order"), ",", ""))
+			if err != nil || !strings.HasPrefix(head, want[i]+", ") {
+				t.Errorf("%s: %q", pn.ID, item)
+			}
+			sum += k
+		}
+		if float64(sum) != pn.Value {
+			t.Errorf("%s: its list holds %d of %v", pn.ID, sum, pn.Value)
+		}
 	}
 }

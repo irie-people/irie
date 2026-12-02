@@ -12,9 +12,11 @@ import (
 // and on what; and the executive orders presidents have signed since
 // 1937, by year and by the president's party. Every figure was read at
 // its source on 2026-12-02, and executive_test.go holds each to its
-// source's printed totals. Presidents are known here by party and years
-// alone, as everyone is in the repository (AGENTS.md); the Federal
-// Register's tables name them.
+// source's printed totals. Public officials are named in their public
+// roles, the one exception AGENTS.md makes to "No personal data": the
+// President and the Vice President as the White House names them, each
+// department's head as the department's own page does, and the presidents
+// who signed the orders as the Federal Register's tables do.
 
 func init() {
 	built["Executive branch"] = executive
@@ -44,6 +46,63 @@ var executiveSources = []Source{
 	{ID: "executive-fr-orders", Title: "Executive Orders: Executive Order Disposition Tables",
 		By:  "Office of the Federal Register, National Archives, as of 2 December 2026",
 		URL: "https://www.federalregister.gov/presidential-documents/executive-orders", Read: "2026-12-02"},
+	{ID: "executive-white-house", Title: "The Administration",
+		By:  "The White House",
+		URL: "https://www.whitehouse.gov/administration/", Read: "2026-12-02"},
+	{ID: "executive-cabinet", Title: "The Cabinet",
+		By:  "The White House",
+		URL: "https://www.whitehouse.gov/administration/cabinet/", Read: "2026-12-02"},
+	{ID: "executive-head-state", Title: "The Secretary of State",
+		By:  "U.S. Department of State",
+		URL: "https://www.state.gov/secretary/", Read: "2026-12-02"},
+	{ID: "executive-head-treasury", Title: "Officials",
+		By:  "U.S. Department of the Treasury",
+		URL: "https://home.treasury.gov/about/general-information/officials", Read: "2026-12-02"},
+	{ID: "executive-head-defense", Title: "Our Leaders",
+		By:  "the Department of Defense, on its site as the U.S. Department of War",
+		URL: "https://www.war.gov/About/Leadership/", Read: "2026-12-02"},
+	{ID: "executive-head-justice", Title: "Meet the Attorney General",
+		By:  "U.S. Department of Justice, Office of the Attorney General",
+		URL: "https://www.justice.gov/ag/staff-profile/meet-attorney-general", Read: "2026-12-02"},
+	{ID: "executive-head-interior", Title: "Interior Leadership",
+		By:  "U.S. Department of the Interior",
+		URL: "https://www.doi.gov/interior-leadership", Read: "2026-12-02"},
+	{ID: "executive-head-agriculture", Title: "Leadership at USDA",
+		By:  "U.S. Department of Agriculture",
+		URL: "https://www.usda.gov/about-usda/general-information/leadership-usda", Read: "2026-12-02"},
+	{ID: "executive-head-commerce", Title: "Leadership",
+		By:  "U.S. Department of Commerce",
+		URL: "https://www.commerce.gov/about/leadership", Read: "2026-12-02"},
+	{ID: "executive-head-labor", Title: "Secretary of Labor Keith Sonderling",
+		By:  "U.S. Department of Labor",
+		URL: "https://www.dol.gov/agencies/osec/keith-sonderling", Read: "2026-12-02"},
+	{ID: "executive-head-hhs", Title: "HHS Leadership",
+		By:  "U.S. Department of Health and Human Services",
+		URL: "https://www.hhs.gov/about/leadership/index.html", Read: "2026-12-02"},
+	{ID: "executive-head-hud", Title: "Leadership",
+		By:  "U.S. Department of Housing and Urban Development",
+		URL: "https://www.hud.gov/aboutus/leadership", Read: "2026-12-02"},
+	{ID: "executive-head-transportation", Title: "DOT Leadership",
+		By:  "U.S. Department of Transportation",
+		URL: "https://www.transportation.gov/mission/meet-key-officials", Read: "2026-12-02"},
+	{ID: "executive-head-energy", Title: "Leadership & Organization",
+		By:  "U.S. Department of Energy",
+		URL: "https://www.energy.gov/leadership-organization", Read: "2026-12-02"},
+	{ID: "executive-head-education", Title: "How ED Is Organized",
+		By:  "U.S. Department of Education",
+		URL: "https://www.ed.gov/about/how-ed-organized", Read: "2026-12-02"},
+	{ID: "executive-head-va", Title: "Secretary of Veterans Affairs",
+		By:  "U.S. Department of Veterans Affairs",
+		URL: "https://department.va.gov/administrations-and-offices/secretary/", Read: "2026-12-02"},
+	{ID: "executive-head-dhs", Title: "Leadership",
+		By:  "U.S. Department of Homeland Security",
+		URL: "https://www.dhs.gov/leadership", Read: "2026-12-02"},
+	{ID: "executive-head-epa", Title: "EPA Administrator",
+		By:  "U.S. Environmental Protection Agency",
+		URL: "https://www.epa.gov/aboutepa/epa-administrator", Read: "2026-12-02"},
+	{ID: "executive-head-sba", Title: "SBA leadership",
+		By:  "U.S. Small Business Administration",
+		URL: "https://www.sba.gov/about-sba/organization/sba-leadership", Read: "2026-12-02"},
 }
 
 // The Monthly Treasury Statement's kinds of line in Table 3.
@@ -137,9 +196,10 @@ var executiveFunctions = []struct {
 
 // executivePresidency is one president's executive orders by the year
 // each was signed, from the Federal Register's disposition tables, with
-// the table's printed total. A presidency is known here by its party and
-// its years alone; the tables name each president.
+// the table's printed total and the president's name as the tables print
+// it.
 type executivePresidency struct {
+	Name     string
 	Party    string // "Democratic" or "Republican"
 	From, To int
 	Total    int
@@ -151,22 +211,78 @@ type executivePresidency struct {
 // first year, by date. Each president's party is the one the Federal
 // Judicial Center's directory gives for the judges they appointed.
 var executivePresidencies = []executivePresidency{
-	{"Democratic", 1937, 1945, 2023, []int{256, 249, 287, 309, 381, 290, 122, 100, 29}},
-	{"Democratic", 1945, 1953, 906, []int{139, 148, 103, 109, 70, 105, 117, 105, 10}},
-	{"Republican", 1953, 1961, 484, []int{80, 74, 65, 44, 55, 50, 60, 42, 14}},
-	{"Democratic", 1961, 1963, 214, []int{70, 89, 55}},
-	{"Democratic", 1963, 1969, 325, []int{7, 56, 74, 57, 66, 56, 9}},
-	{"Republican", 1969, 1974, 346, []int{52, 72, 63, 55, 64, 40}},
-	{"Republican", 1974, 1977, 169, []int{29, 67, 56, 17}},
-	{"Democratic", 1977, 1981, 320, []int{66, 78, 77, 73, 26}},
-	{"Republican", 1981, 1989, 381, []int{50, 63, 57, 41, 45, 37, 43, 40, 5}},
-	{"Republican", 1989, 1993, 166, []int{31, 43, 46, 40, 6}},
-	{"Democratic", 1993, 2001, 364, []int{57, 54, 40, 49, 38, 38, 35, 41, 12}},
-	{"Republican", 2001, 2009, 291, []int{54, 31, 41, 45, 26, 27, 32, 30, 5}},
-	{"Democratic", 2009, 2017, 277, []int{40, 35, 34, 39, 20, 31, 29, 42, 7}},
-	{"Republican", 2017, 2021, 220, []int{55, 37, 45, 69, 14}},
-	{"Democratic", 2021, 2025, 162, []int{77, 29, 24, 19, 13}},
-	{"Republican", 2025, 2026, 293, []int{225, 68}},
+	{"Franklin D. Roosevelt", "Democratic", 1937, 1945, 2023, []int{256, 249, 287, 309, 381, 290, 122, 100, 29}},
+	{"Harry S. Truman", "Democratic", 1945, 1953, 906, []int{139, 148, 103, 109, 70, 105, 117, 105, 10}},
+	{"Dwight D. Eisenhower", "Republican", 1953, 1961, 484, []int{80, 74, 65, 44, 55, 50, 60, 42, 14}},
+	{"John F. Kennedy", "Democratic", 1961, 1963, 214, []int{70, 89, 55}},
+	{"Lyndon B. Johnson", "Democratic", 1963, 1969, 325, []int{7, 56, 74, 57, 66, 56, 9}},
+	{"Richard Nixon", "Republican", 1969, 1974, 346, []int{52, 72, 63, 55, 64, 40}},
+	{"Gerald R. Ford", "Republican", 1974, 1977, 169, []int{29, 67, 56, 17}},
+	{"Jimmy Carter", "Democratic", 1977, 1981, 320, []int{66, 78, 77, 73, 26}},
+	{"Ronald Reagan", "Republican", 1981, 1989, 381, []int{50, 63, 57, 41, 45, 37, 43, 40, 5}},
+	{"George H.W. Bush", "Republican", 1989, 1993, 166, []int{31, 43, 46, 40, 6}},
+	{"William J. Clinton", "Democratic", 1993, 2001, 364, []int{57, 54, 40, 49, 38, 38, 35, 41, 12}},
+	{"George W. Bush", "Republican", 2001, 2009, 291, []int{54, 31, 41, 45, 26, 27, 32, 30, 5}},
+	{"Barack Obama", "Democratic", 2009, 2017, 277, []int{40, 35, 34, 39, 20, 31, 29, 42, 7}},
+	{"Donald J. Trump", "Republican", 2017, 2021, 220, []int{55, 37, 45, 69, 14}},
+	{"Joseph R. Biden, Jr.", "Democratic", 2021, 2025, 162, []int{77, 29, 24, 19, 13}},
+	{"Donald J. Trump", "Republican", 2025, 2026, 293, []int{225, 68}},
+}
+
+// executiveOfficer is who held an office on 2 December 2026: the name as
+// the office's own page prints it, the office by its title in the law,
+// and that page's source.
+type executiveOfficer struct {
+	Office, Name, Title, Source string
+}
+
+// executivePresident and executiveVicePresident are as the White House's
+// page of the administration names them.
+var (
+	executivePresident     = executiveOfficer{"President", "Donald J. Trump", "President of the United States", "executive-white-house"}
+	executiveVicePresident = executiveOfficer{"Vice President", "JD Vance", "Vice President of the United States", "executive-white-house"}
+)
+
+// executiveHeads are the heads of the fifteen departments, in the order of
+// executiveDepartments, each as the department's own page names them; none
+// was acting. The White House's list of the Cabinet names the same
+// fifteen, four in shorter forms: Brooke Rollins, Sean Duffy, Linda
+// McMahon and Doug Collins. The Department of Defense's page calls its
+// head the Secretary of War, the title Executive Order 14347 allows.
+var executiveHeads = []executiveOfficer{
+	{"State", "Marco Rubio", "Secretary of State", "executive-head-state"},
+	{"the Treasury", "Scott Bessent", "Secretary of the Treasury", "executive-head-treasury"},
+	{"Defense", "Pete Hegseth", "Secretary of Defense", "executive-head-defense"},
+	{"Justice", "Todd Blanche", "Attorney General", "executive-head-justice"},
+	{"the Interior", "Doug Burgum", "Secretary of the Interior", "executive-head-interior"},
+	{"Agriculture", "Brooke L. Rollins", "Secretary of Agriculture", "executive-head-agriculture"},
+	{"Commerce", "Howard Lutnick", "Secretary of Commerce", "executive-head-commerce"},
+	{"Labor", "Keith Sonderling", "Secretary of Labor", "executive-head-labor"},
+	{"Health and Human Services", "Robert F. Kennedy, Jr.", "Secretary of Health and Human Services", "executive-head-hhs"},
+	{"Housing and Urban Development", "Scott Turner", "Secretary of Housing and Urban Development", "executive-head-hud"},
+	{"Transportation", "Sean P. Duffy", "Secretary of Transportation", "executive-head-transportation"},
+	{"Energy", "Chris Wright", "Secretary of Energy", "executive-head-energy"},
+	{"Education", "Linda E. McMahon", "Secretary of Education", "executive-head-education"},
+	{"Veterans Affairs", "Douglas A. Collins", "Secretary of Veterans Affairs", "executive-head-va"},
+	{"Homeland Security", "Markwayne Mullin", "Secretary of Homeland Security", "executive-head-dhs"},
+}
+
+// executiveAdministrators are the heads of the two other agencies the pies
+// count whom the White House lists in the Cabinet, each as the agency's
+// own page names them.
+var executiveAdministrators = []executiveOfficer{
+	{"Environmental Protection Agency", "Lee Zeldin", "Administrator of the Environmental Protection Agency", "executive-head-epa"},
+	{"Small Business Administration", "Kelly Loeffler", "Administrator of the Small Business Administration", "executive-head-sba"},
+}
+
+// line is an officer as a List names them: "Marco Rubio, Secretary of
+// State".
+func (o executiveOfficer) line() string {
+	l := o.Name + ", " + o.Title
+	if o.Office == "Defense" {
+		l += " (\"Secretary of War\" on the department's page)"
+	}
+	return l
 }
 
 // executiveLastOrder is the last order on the tables on 2 December 2026,
@@ -177,8 +293,10 @@ func executive() *Node {
 	n := &Node{ID: "executive-branch", Name: "Executive branch", Unit: "subjects",
 		Figure: "The President and " + strconv.Itoa(len(executiveDepartments)) + " executive departments",
 		Title:  "The Executive branch: the President and the departments",
-		About:  "\"The executive Power shall be vested in a President of the United States of America.\" (the Constitution, Article II, Section 1). The President \"may require the Opinion, in writing, of the principal Officer in each of the executive Departments, upon any Subject relating to the Duties of their respective Offices\" (Section 2), and \"shall take Care that the Laws be faithfully executed\" (Section 3). Its pies: the fifteen executive departments the law names, by their civilian employees; what the government spent in fiscal 2026, by who spent it; and the executive orders presidents have signed since 1937, by year.",
+		About:  "\"The executive Power shall be vested in a President of the United States of America.\" (the Constitution, Article II, Section 1). The President \"may require the Opinion, in writing, of the principal Officer in each of the executive Departments, upon any Subject relating to the Duties of their respective Offices\" (Section 2), and \"shall take Care that the Laws be faithfully executed\" (Section 3). Its pies: the fifteen executive departments the law names, by their civilian employees; what the government spent in fiscal 2026, by who spent it; and the executive orders presidents have signed since 1937, by year. The President and the Vice President on 2 December 2026, as the White House names them:",
 		Texts:  []string{"constitution"},
+		Source: "executive-white-house",
+		List:   []string{executivePresident.line(), executiveVicePresident.line()},
 	}
 	n.Parts = []*Node{executiveDepartmentsPie(n.ID), executiveSpending(n.ID), executiveOrders(n.ID)}
 	for _, p := range n.Parts {
@@ -312,8 +430,15 @@ func executiveOrders(parent string) *Node {
 		About:  fmt.Sprintf("\"The President of the United States manages the operations of the Executive branch of Government through Executive orders. After the President signs an Executive order, the White House sends it to the Office of the Federal Register (OFR). The OFR numbers each order consecutively as part of a series and publishes it in the daily Federal Register shortly after receipt.\" The Office's disposition tables list every order signed since 1937, %s to 2 December 2026, the last of them Executive Order %d, by the president and the year it was signed.", num(total), executiveLastOrder),
 		Source: "executive-fr-orders", Where: "its Executive Order Disposition Tables",
 		More: []string{"judicial-fjc"}}
-	// The orders by year and party.
-	type yearCount struct{ dem, rep, presidents int }
+	// The orders by year and party, and by president.
+	type signed struct {
+		name, party string
+		orders      int
+	}
+	type yearCount struct {
+		dem, rep int
+		signed   []signed
+	}
 	years := map[int]*yearCount{}
 	first, last := 9999, 0
 	for _, p := range executivePresidencies {
@@ -322,7 +447,7 @@ func executiveOrders(parent string) *Node {
 			if years[y] == nil {
 				years[y] = &yearCount{}
 			}
-			years[y].presidents++
+			years[y].signed = append(years[y].signed, signed{p.Name, p.Party, k})
 			if p.Party == "Democratic" {
 				years[y].dem += k
 			} else {
@@ -335,25 +460,23 @@ func executiveOrders(parent string) *Node {
 		c := years[y]
 		yn := &Node{ID: parent + "/" + strconv.Itoa(y), Name: strconv.Itoa(y), Value: float64(c.dem + c.rep),
 			Figure: executiveOrdersText(c.dem + c.rep), Source: "executive-fr-orders"}
+		by := func(x signed) string {
+			return fmt.Sprintf("%s by %s, a %s president", executiveOrdersText(x.orders), x.name, x.party)
+		}
 		switch {
 		case c.dem > 0 && c.rep > 0:
 			yn.Unit, yn.Title = "orders", "The executive orders signed in "+strconv.Itoa(y)+", by the president's party"
-			yn.About = fmt.Sprintf("A year of two presidents: %s signed by a Democratic president, %s by a Republican.", executiveOrdersText(c.dem), executiveOrdersText(c.rep))
-			yn.Parts = []*Node{
-				{ID: yn.ID + "/democratic", Name: "Democratic", Value: float64(c.dem), Figure: executiveOrdersText(c.dem), Source: "executive-fr-orders",
-					About: "Signed by a Democratic president."},
-				{ID: yn.ID + "/republican", Name: "Republican", Value: float64(c.rep), Figure: executiveOrdersText(c.rep), Source: "executive-fr-orders",
-					About: "Signed by a Republican president."},
+			yn.About = fmt.Sprintf("A year of two presidents: %s, and %s.", by(c.signed[0]), by(c.signed[1]))
+			for _, x := range c.signed {
+				yn.Parts = append(yn.Parts, &Node{ID: yn.ID + "/" + strings.ToLower(x.party), Name: x.party, Value: float64(x.orders),
+					Figure: executiveOrdersText(x.orders), Source: "executive-fr-orders", About: strings.TrimSuffix("Signed by "+x.name, ".") + "."})
 			}
 			sortParts(yn.Parts)
-		case c.presidents == 2 && c.dem > 0:
-			yn.About = "Signed by two Democratic presidents."
-		case c.presidents == 2:
-			yn.About = "Signed by two Republican presidents."
-		case c.dem > 0:
-			yn.About = "Signed by a Democratic president."
+		case len(c.signed) == 2:
+			yn.About = fmt.Sprintf("Signed by two %s presidents: %s by %s and %s by %s.", c.signed[0].party,
+				executiveOrdersText(c.signed[0].orders), c.signed[0].name, executiveOrdersText(c.signed[1].orders), c.signed[1].name)
 		default:
-			yn.About = "Signed by a Republican president."
+			yn.About = "Signed by " + c.signed[0].name + ", a " + c.signed[0].party + " president."
 		}
 		if y == last {
 			yn.About += " The year to 2 December."
@@ -413,7 +536,7 @@ func executiveByParty(parent string) *Node {
 	id := parent + "/by-party"
 	n := &Node{ID: id, Name: "By party", Unit: "orders",
 		Title:  "The executive orders signed since 1937, by the president's party",
-		About:  "The same orders by the party of the president who signed each. Democratic presidents held the office from 1937 to 1953, 1961 to 1969, 1977 to 1981, 1993 to 2001, 2009 to 2017 and 2021 to 2025; Republican presidents from 1953 to 1961, 1969 to 1977, 1981 to 1993, 2001 to 2009, 2017 to 2021 and since 2025.",
+		About:  "The same orders by the party of the president who signed each. Democratic presidents held the office from 1937 to 1953, 1961 to 1969, 1977 to 1981, 1993 to 2001, 2009 to 2017 and 2021 to 2025; Republican presidents from 1953 to 1961, 1969 to 1977, 1981 to 1993, 2001 to 2009, 2017 to 2021 and since 2025. The tables begin in 1937, in Franklin D. Roosevelt's second term.",
 		Source: "executive-fr-orders", More: []string{"judicial-fjc"}}
 	total := 0
 	for _, party := range []string{"Democratic", "Republican"} {
@@ -422,10 +545,15 @@ func executiveByParty(parent string) *Node {
 		byDecade := map[int]int{}
 		var order []int
 		sum := 0
-		for _, p := range executivePresidencies {
+		for i, p := range executivePresidencies {
 			if p.Party != party {
 				continue
 			}
+			years := fmt.Sprintf("%d–%d", p.From, p.To)
+			if i == len(executivePresidencies)-1 {
+				years = fmt.Sprintf("since %d", p.From)
+			}
+			pn.List = append(pn.List, p.Name+", "+years+": "+executiveOrdersText(p.Total))
 			for i, k := range p.Years {
 				d := (p.From + i) / 10 * 10
 				if _, ok := byDecade[d]; !ok {
@@ -441,7 +569,7 @@ func executiveByParty(parent string) *Node {
 		}
 		sortParts(pn.Parts)
 		pn.Value, pn.Figure = float64(sum), executiveOrdersText(sum)
-		pn.About = fmt.Sprintf("%s signed by %s presidents since 1937, by decade.", executiveOrdersText(sum), party)
+		pn.About = fmt.Sprintf("%s signed by %s presidents since 1937, by decade. The presidents, as the Federal Register's tables name them, with the orders each signed:", executiveOrdersText(sum), party)
 		n.Parts = append(n.Parts, pn)
 		total += sum
 	}
@@ -577,7 +705,12 @@ func executiveDepartmentsPie(parent string) *Node {
 		About: fmt.Sprintf("The fifteen executive departments 5 U.S.C. § 101 lists, the last of them added in 2006, the Department of Homeland Security, by their civilian employees on 30 September 2026, as the Office of Personnel Management's Federal Workforce Data counts them: %s of the %s it counts in all. A year before, on 30 September 2025, it counted %s in all. OPM's data cover \"all federal civilian employees of the Executive branch\" except those it lists, among them the Postal Service, the Central Intelligence Agency, the National Security Agency, the White House Office and the State Department's Foreign Service personnel. Members of the armed forces are not civilian employees and are not counted.",
 			num(total), num(executiveEmployees), num(executiveEmployees2025)),
 		Note:   "OPM notes that its September 2026 data lack about 10,000 records of Defense units, which it will add once they are submitted. Each department opens into its five largest units as OPM's file names them, and the rest.",
-		Source: "executive-opm-employment", More: []string{"executive-opm-size", "executive-opm-coverage", "executive-usc-5-101"}}
+		Source: "executive-opm-employment", More: []string{"executive-opm-size", "executive-opm-coverage", "executive-usc-5-101", "executive-cabinet"}}
+	n.About += " Its list names the departments' heads on 2 December 2026, each as the department's own page names them, none of them acting; the White House's list of the Cabinet names the same fifteen."
+	for _, h := range executiveHeads {
+		n.List = append(n.List, h.line())
+		n.More = append(n.More, h.Source)
+	}
 	for _, d := range executiveDepartments {
 		short := strings.TrimPrefix(d.Name, "the ")
 		short = strings.ToUpper(short[:1]) + short[1:]
@@ -611,6 +744,12 @@ func executiveDepartmentsPie(parent string) *Node {
 		}
 		if d.Name == "Energy" {
 			dn.About = "The Department of Energy's 13,441 civilian employees on 30 September 2026. OPM's file gives no units within the department but the Federal Energy Regulatory Commission."
+		}
+		for _, h := range executiveHeads {
+			if h.Office == d.Name {
+				dn.About += " Its head on 2 December 2026, as the department's own page names them: " + h.line() + "."
+				dn.More = append(dn.More, h.Source)
+			}
 		}
 		n.Parts = append(n.Parts, dn)
 	}
@@ -648,8 +787,15 @@ func executiveAllStaff(parent string, departments int) *Node {
 		Source: "executive-opm-employment", More: []string{"executive-opm-coverage"}}
 	rest := executiveOtherStaff
 	for _, a := range executiveAgencies {
-		others.Parts = append(others.Parts, &Node{ID: others.ID + "/" + slug(a.Name), Name: a.Name, Value: float64(a.Employees),
-			Figure: num(a.Employees) + " employees", Source: "executive-opm-employment"})
+		an := &Node{ID: others.ID + "/" + slug(a.Name), Name: a.Name, Value: float64(a.Employees),
+			Figure: num(a.Employees) + " employees", Source: "executive-opm-employment"}
+		for _, h := range executiveAdministrators {
+			if h.Office == a.Name {
+				an.About = "Its head on 2 December 2026, as the agency's own page names them: " + h.line() + ", whom the White House lists in the Cabinet."
+				an.More = []string{h.Source, "executive-cabinet"}
+			}
+		}
+		others.Parts = append(others.Parts, an)
 		rest -= a.Employees
 	}
 	others.Parts = append(others.Parts, &Node{ID: others.ID + "/the-rest", Name: fmt.Sprintf("%d others", executiveOtherBodies-len(executiveAgencies)), Value: float64(rest),
