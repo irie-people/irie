@@ -1,5 +1,7 @@
 package schools
 
+import "github.com/irie-people/irie/internal/brand"
+
 // The figures for American Pie's Drugs, legal and federal
 // (docs/proposals/american-pie.md): the federal schedules' entries in the
 // regulations, with the findings the law requires for each; the states'
@@ -252,5 +254,5 @@ var drugsSources = []Source{
 	{ID: "drugs-cms-nhe", Title: "National Health Expenditure Data, Historical: NHE Tables, Table 16, Retail Prescription Drugs Expenditures, 1970–2024", By: "Centers for Medicare & Medicaid Services, Office of the Actuary", URL: "https://www.cms.gov/data-research/statistics-trends-and-reports/national-health-expenditure-data/historical", Read: "2026-12-02"},
 	{ID: "drugs-cms-nhe-definitions", Title: "Quick Definitions for National Health Expenditure Accounts (NHEA) Categories, and National Health Expenditures 2024 Highlights", By: "Centers for Medicare & Medicaid Services, Office of the Actuary", URL: "https://www.cms.gov/files/document/quick-definitions-national-health-expenditures-accounts-nhea-categories.pdf", Read: "2026-12-02"},
 	{ID: "drugs-bea-pce", Title: "National Income and Product Accounts, Table 2.4.5U, Personal Consumption Expenditures by Type of Product, 2024 and 2025 (BEA's NIPA data files)", By: "Bureau of Economic Analysis, U.S. Department of Commerce", URL: "https://apps.bea.gov/national/Release/TXT/NipaDataA.txt", Read: "2026-12-02"},
-	{ID: "drugs-markets", Title: "Markets: Health care, the drug makers, distributors, pharmacies and pharmacy benefit managers", By: "Irie People", URL: "https://irie-people.github.io/markets/#market=pharma-companies", Read: "2026-12-02"},
+	{ID: "drugs-markets", Title: "Markets: Health care, the drug makers, distributors, pharmacies and pharmacy benefit managers", By: brand.Name + " People", URL: "https://irie-people.github.io/markets/#market=pharma-companies", Read: "2026-12-02"},
 }

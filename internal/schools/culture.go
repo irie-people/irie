@@ -3,6 +3,8 @@ package schools
 import (
 	"fmt"
 	"strings"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // American culture (docs/proposals/american-pie.md): how people spend a
@@ -78,7 +80,7 @@ func cultureRecreationPie(parent string) *Node {
 		Figure: billions(cultureRecreationTotal*1e6) + " in 2025",
 		Title:  "Americans' spending on recreation in 2025, " + billions(cultureRecreationTotal*1e6) + ", by what it bought",
 		About: fmt.Sprintf("Recreation in the national accounts' personal consumption expenditures by function: %s of the %s Americans spent in 2025, %s. ", billions(cultureRecreationTotal*1e6), billions(cultureAllSpending*1e6), drugsShare(cultureRecreationTotal, cultureAllSpending)) +
-			"The companies behind much of it, in streaming, pay TV, film studios, music, audiobooks and the platforms that pay creators, are on Irie People's Markets map, in its Media & creators markets.",
+			"The companies behind much of it, in streaming, pay TV, film studios, music, audiobooks and the platforms that pay creators, are on " + brand.Name + " People's Markets map, in its Media & creators markets.",
 		Note:   "The lines are in millions of dollars, and each adds to the line above it give or take a million, by BEA's rounding.",
 		Source: "culture-bea-pce-function", Where: "Table 2.5.5, line 73", More: []string{"culture-markets-media"}}
 	for _, l := range cultureRecreation2025 {

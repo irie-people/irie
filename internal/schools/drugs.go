@@ -1,6 +1,10 @@
 package schools
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/irie-people/irie/internal/brand"
+)
 
 // Drugs, legal and federal (docs/proposals/american-pie.md): the federal
 // schedules of controlled substances, with the findings the law requires
@@ -204,7 +208,7 @@ func drugsPayersPie(parent string) *Node {
 		Title:  "Retail prescription drug spending in 2024, " + drugsBillions(drugsRxTotal2024) + ", by who paid",
 		About: "The national health accounts' retail prescription drugs: \"the 'retail' sales of human-use dosage-form drugs, biological drugs, and diagnostic products that are available only by a prescription\". " +
 			"Spending rose 7.9% in 2024, after 10.8% in 2023, and was 9% of all health spending. Health insurance paid " + drugsBillions(drugsRxInsurance2024) + " of it, " + fmt.Sprintf("%.1f%%", 100*drugsRxInsurance2024/drugsRxTotal2024) + ". " +
-			"The companies that make, distribute and dispense the drugs, and the pharmacy benefit managers between them and the insurers, are on Irie People's Markets map, in its Health care markets.",
+			"The companies that make, distribute and dispense the drugs, and the pharmacy benefit managers between them and the insurers, are on " + brand.Name + " People's Markets map, in its Health care markets.",
 		Source: "drugs-cms-nhe", Where: "Table 16, 2024", More: []string{"drugs-cms-nhe-definitions", "drugs-markets"},
 	}
 	for _, p := range drugsRxPayers2024 {

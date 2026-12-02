@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // Politics, American Pie's slice (docs/proposals/american-pie.md): the
@@ -389,7 +391,7 @@ func politicsMoney(parent string) *Node {
 		Figure: "What candidates, parties and PACs received, 2023–24",
 		Whole:  "What four kinds of filer received; the FEC prints no total of them",
 		Title:  "What the committees of the 2024 elections received, 2023 and 2024, by kind",
-		About:  fmt.Sprintf("What the committees that report to the Federal Election Commission received in the 24 months from 1 January 2023 to 31 December 2024: the political action committees, the candidates for the Senate and the House, the national, state and local party committees, and the candidates for President. They spent, in that order, %s, %s, %s and %s. Irie People's Markets map shows the political donations of the largest companies' directors, from the FEC's records as LittleSis keeps them.", politicsMillions(politicsFilers[0].Spent*1e6), politicsMillions(politicsFilers[1].Spent*1e6), politicsMillions(politicsFilers[2].Spent*1e6), politicsMillions(politicsFilers[3].Spent*1e6)),
+		About:  fmt.Sprintf("What the committees that report to the Federal Election Commission received in the 24 months from 1 January 2023 to 31 December 2024: the political action committees, the candidates for the Senate and the House, the national, state and local party committees, and the candidates for President. They spent, in that order, %s, %s, %s and %s. "+brand.Name+" People's Markets map shows the political donations of the largest companies' directors, from the FEC's records as LittleSis keeps them.", politicsMillions(politicsFilers[0].Spent*1e6), politicsMillions(politicsFilers[1].Spent*1e6), politicsMillions(politicsFilers[2].Spent*1e6), politicsMillions(politicsFilers[3].Spent*1e6)),
 		Note:   "The FEC prints no total of the four. Money one committee gives another, as when a PAC gives to a candidate or a candidate's committee to a party, is counted again by the committee that receives it, so the slices' sum counts some dollars twice.",
 		Source: "politics-fec-summary", Where: "its first table, receipts from 1 January 2023 to 31 December 2024, to the cent from the tables behind it",
 		More: []string{"politics-markets"},
@@ -759,6 +761,6 @@ var politicsSources = []Source{
 		By:  "U.S. Census Bureau, Current Population Survey, November 2024",
 		URL: "https://www.census.gov/data/tables/time-series/demo/voting-and-registration/p20-590.html", Read: "2026-12-02"},
 	{ID: "politics-markets", Title: "Markets tree: the markets the largest companies hold, and the boards behind them",
-		By:  "Irie People, with boards and donations from LittleSis (CC BY-SA 4.0)",
+		By:  brand.Name + " People, with boards and donations from LittleSis (CC BY-SA 4.0)",
 		URL: "https://irie-people.github.io/markets/", Read: "2026-12-02"},
 }

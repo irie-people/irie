@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 // Manufactured racism's pies (docs/proposals/american-pie.md): the
@@ -284,7 +286,7 @@ func racism() *Node {
 	all := append(append(append([]RacismText{}, RacismLines...), RacismCourt...), RacismChanges...)
 	n.Figure = fmt.Sprintf("%d laws and orders, %d decisions, %d later texts", len(RacismLines), len(RacismCourt), len(RacismChanges))
 	n.Title = "Laws and orders on slavery, race, ancestry and Indians, the Supreme Court, and what ended or changed them, " + racismSpan(all)
-	n.About = fmt.Sprintf("The federal laws and official orders this pie gathers on slavery, race, ancestry and Indians, %s; the Supreme Court's decisions on them and on states' laws, %s; and the later amendments, acts and proclamation set beside them, %s, in the pie What ended or changed them. Each is quoted word for word from its official print, or from the copy Irie keeps, and dated; the states' laws are as the Court's decisions quote or describe them. A card says that one text repealed, superseded, modified or terminated another only where the record says so, in the record's words; otherwise it gives the later text as later. The pies count only what they gather: the laws and orders this pie gathers are %d, not every law that drew a line by race. The census's racial categories over time are Race's, in its pie The question, 1790–2020.",
+	n.About = fmt.Sprintf("The federal laws and official orders this pie gathers on slavery, race, ancestry and Indians, %s; the Supreme Court's decisions on them and on states' laws, %s; and the later amendments, acts and proclamation set beside them, %s, in the pie What ended or changed them. Each is quoted word for word from its official print, or from the copy "+brand.Name+" keeps, and dated; the states' laws are as the Court's decisions quote or describe them. A card says that one text repealed, superseded, modified or terminated another only where the record says so, in the record's words; otherwise it gives the later text as later. The pies count only what they gather: the laws and orders this pie gathers are %d, not every law that drew a line by race. The census's racial categories over time are Race's, in its pie The question, 1790–2020.",
 		racismSpan(RacismLines), racismSpan(RacismCourt), racismSpan(RacismChanges), len(RacismLines))
 	n.Source = "racism-constitution"
 	return n
@@ -639,13 +641,13 @@ const (
 
 // racismSources are Manufactured racism's sources.
 var racismSources = []Source{
-	{ID: "racism-constitution", Title: "The Constitution of the United States: A Transcription, as Irie's founding-documents skill keeps it (constitution.md)",
+	{ID: "racism-constitution", Title: "The Constitution of the United States: A Transcription, as " + brand.Name + "'s founding-documents skill keeps it (constitution.md)",
 		By: racismNARA, URL: "https://www.archives.gov/founding-docs/constitution-transcript", Read: "2026-12-02"},
-	{ID: "racism-amendments", Title: "The Constitution: Amendments 11–27, as Irie's founding-documents skill keeps them (constitution.md), with the National Archives' notes",
+	{ID: "racism-amendments", Title: "The Constitution: Amendments 11–27, as " + brand.Name + "'s founding-documents skill keeps them (constitution.md), with the National Archives' notes",
 		By: racismNARA, URL: "https://www.archives.gov/founding-docs/amendments-11-27", Read: "2026-12-02"},
-	{ID: "racism-civil-rights-act", Title: "Civil Rights Act of 1964, Public Law 88-352, 78 Stat. 241, as Irie's founding-documents skill keeps it (civil-rights-act.md)",
+	{ID: "racism-civil-rights-act", Title: "Civil Rights Act of 1964, Public Law 88-352, 78 Stat. 241, as " + brand.Name + "'s founding-documents skill keeps it (civil-rights-act.md)",
 		By: racismGovinfo + ", the Statutes at Large", URL: "https://www.govinfo.gov/app/details/STATUTE-78/STATUTE-78-Pg241", Read: "2026-12-02"},
-	{ID: "racism-voting-rights-act", Title: "Voting Rights Act of 1965, Public Law 89-110, 79 Stat. 437, as Irie's founding-documents skill keeps it (voting-rights-act.md)",
+	{ID: "racism-voting-rights-act", Title: "Voting Rights Act of 1965, Public Law 89-110, 79 Stat. 437, as " + brand.Name + "'s founding-documents skill keeps it (voting-rights-act.md)",
 		By: racismGovinfo + ", the Statutes at Large", URL: "https://www.govinfo.gov/app/details/STATUTE-79/STATUTE-79-Pg437", Read: "2026-12-02"},
 	{ID: "racism-stat-1790", Title: "United States Statutes at Large, 1st Congress: An Act to establish an uniform Rule of Naturalization, chapter 3, 1 Stat. 103 (PDF pages 222–223)",
 		By: racismLOC, URL: racismStat("c1"), Read: "2026-12-02"},

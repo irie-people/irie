@@ -1,5 +1,7 @@
 package schools
 
+import "github.com/irie-people/irie/internal/brand"
+
 // The figures for American Pie's American culture
 // (docs/proposals/american-pie.md): how people spent a day in 2025, what
 // Americans spent on recreation in 2025, who went to the arts in 2022,
@@ -243,5 +245,5 @@ var cultureSources = []Source{
 	{ID: "culture-acs-c16001", Title: "American Community Survey, 2025 1-year estimates, Table C16001, Language Spoken at Home for the Population 5 Years and Over (table-based summary file)", By: "U.S. Census Bureau", URL: "https://www2.census.gov/programs-surveys/acs/summary_file/2025/table-based-SF/data/1YRData/acsdt1y2025-c16001.dat", Read: "2026-12-02"},
 	{ID: "culture-acs-b16001", Title: "American Community Survey, 2025 1-year estimates, Table B16001, Language Spoken at Home by Ability to Speak English for the Population 5 Years and Over (table-based summary file)", By: "U.S. Census Bureau", URL: "https://www2.census.gov/programs-surveys/acs/summary_file/2025/table-based-SF/data/1YRData/acsdt1y2025-b16001.dat", Read: "2026-12-02"},
 	{ID: "culture-acs-definitions", Title: "American Community Survey and Puerto Rico Community Survey 2025 Subject Definitions: Language Spoken at Home, and Appendix A's Four and Forty-Two Group Classifications of Languages", By: "U.S. Census Bureau", URL: "https://www2.census.gov/programs-surveys/acs/tech_docs/subject_definitions/2025_ACSSubjectDefinitions.pdf", Read: "2026-12-02"},
-	{ID: "culture-markets-media", Title: "Markets: Media & creators, the companies of streaming, TV, film, music and creators", By: "Irie People", URL: "https://irie-people.github.io/markets/#market=video-streaming-us", Read: "2026-12-02"},
+	{ID: "culture-markets-media", Title: "Markets: Media & creators, the companies of streaming, TV, film, music and creators", By: brand.Name + " People", URL: "https://irie-people.github.io/markets/#market=video-streaming-us", Read: "2026-12-02"},
 }

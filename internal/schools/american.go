@@ -1,6 +1,10 @@
 package schools
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/irie-people/irie/internal/brand"
+)
 
 // American Pie is Irie People's overarching graph
 // (docs/proposals/american-pie.md): America cut into the twelve slices of
@@ -33,7 +37,7 @@ func PieLenses() []Lens {
 func americanPie() *Node {
 	root := &Node{ID: "american-pie", Name: "American Pie", Unit: "subjects", Every: true,
 		Title: "American Pie: America, in twelve slices",
-		About: "America at the centre, cut into twelve slices: the slices of Irie People's sketch, in its words, clockwise from its top. Each built slice opens into smaller pies, as Common Schools does, and every figure names its source."}
+		About: "America at the centre, cut into twelve slices: the slices of " + brand.Name + " People's sketch, in its words, clockwise from its top. Each built slice opens into smaller pies, as Common Schools does, and every figure names its source."}
 	n := 0
 	for _, name := range PieSlices {
 		s := &Node{ID: slug(name), Name: name, Figure: "Planned", Planned: true,

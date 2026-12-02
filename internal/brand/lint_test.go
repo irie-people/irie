@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +27,14 @@ var keep = map[string][]string{
 	// The design library's copies in the Mac and iPhone apps' sources,
 	// whose folders keep Irie's name in every copy (DESIGN §2.10).
 	"internal/designcheck/designcheck.go": {"mac/Sources/Irie/Theme.swift", "ios/Irie.swiftpm/Sources/Look.swift"},
+}
+
+// The literals that name real people whose names hold an arch agent's, by
+// file: public officials as the official record names them (AGENTS.md, "No
+// personal data"), which a renamed copy keeps as they are.
+var people = map[string][]string{
+	"internal/schools/congressmembers.go": {"Raphael G. Warnock"},
+	"internal/schools/judicial.go":        {"Sanchez, Gabriel Patrick"},
 }
 
 // named says whether s holds the name: Irie, or irie as a word, as in
@@ -99,7 +108,7 @@ func TestNoNameOutsideBrand(t *testing.T) {
 					return true
 				}
 				v, err := strconv.Unquote(lit.Value)
-				if err == nil && archNamed(v) {
+				if err == nil && archNamed(v) && !slices.Contains(people[rel], v) {
 					t.Errorf("%s:%d: %s names an arch agent; use brand.Mikael, brand.Gabriel, brand.Raphael, brand.Raffi or brand.Raguel, and brand.He, Him and His for him", rel, fset.Position(lit.Pos()).Line, lit.Value)
 				}
 				if err != nil || !named(v) {
