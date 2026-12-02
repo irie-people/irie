@@ -32,9 +32,21 @@ Congress, in three pies, quoting the Constitution's own words from the charters'
 
 The figures are `internal/schools/congress.go`'s, the pies `internal/schools/legislative.go`'s; `go run ./tools/schools` writes the page's site copy, `site/american-pie/index.html`. The Congressional Record's résumé of activity for 2023 counts 63 public bills enacted where Congress.gov lists 34 signed in that session, and 274 for the whole Congress; the pie uses Congress.gov's list, which names every law.
 
-## The other ten slices
+## Judicial branch
 
-Each is researched and built on a branch of its own, then merged here: the Judicial and Executive branches; Politics and the Industrial military complex; Race and Manufactured racism; Drugs (legal and federal) and American culture; Historical life-changing events and Moral shifts through time. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
+Four pies, opening with Article III's first section. The courts: the 890 judgeships Congress has created, 870 under Article III and 20 under Article I, on the Administrative Office of the U.S. Courts' table, by court; the district courts' 673 open by circuit and district, with the 24 vacancies (all in district courts) and the 10 nominees pending on 2 December 2026; the courts of appeals' 179, none vacant, open by circuit into the party of the president who appointed each judge. The judges: the 846 in active service on the Federal Judicial Center's directory, 468 appointed by Democratic presidents and 378 by Republican, by court. They fill exactly the seats the vacancy table leaves filled; the two sources differ by one judge in four districts, netting to zero, so party is shown only by court and circuit.
+
+The caseload: 985,598 filings in the year to 30 September 2025, from Judicial Business 2025, each court's by its own kind of filing. The Supreme Court's October Term 2025: its 73 opinions by how the justices divided, from each opinion's line-up, partial dissenters counted with the majority (30 at 9–0, 21 at 6–3, 8 at 5–4); the card names the four that would move otherwise. Its one decision on religion in the public schools, Mirabelli v. Bonta, is pointed to, not copied: the card sends the reader to Education's pie of church and state. Judges and justices are counted, never named (`internal/schools/judicial.go`).
+
+## Executive branch
+
+Three pies, opening with Article II's vesting clause and the President's duties to require the departments' opinions and to "take Care that the Laws be faithfully executed". The departments: the fifteen executive departments of 5 U.S.C. § 101 by their 1,881,911 civilian employees on 30 September 2026, as the Office of Personnel Management's Federal Workforce Data counts them, each opening into its largest units, Defense into the Navy, Army, Air Force and its own agencies; another way to count them gives all 2,017,021 civilian employees OPM counts. OPM leaves out the armed forces, the Postal Service, the intelligence agencies and some others, and its September 2026 data lack about 10,000 Defense records; the cards say both.
+
+The spending: fiscal 2026's $7,395.8 billion in net outlays, from the Treasury's final Monthly Treasury Statement, by the department or agency that spent them, and by function as another way to count them; the note says what the offsetting receipts take off the slices' sum. The orders: the 6,941 executive orders signed since 1937, from the Federal Register's disposition tables, by span, decade and year; a year of two presidents is split by party, and the orders by party are another way to count them. Presidents are known by party and years, never named (`internal/schools/executive.go`).
+
+## The other slices
+
+Each is researched and built on a branch of its own, then merged here: Politics and the Industrial military complex; Race and Manufactured racism; Drugs (legal and federal) and American culture; Historical life-changing events and Moral shifts through time. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
 
 ## On the web
 
