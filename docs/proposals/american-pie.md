@@ -67,9 +67,32 @@ Culture as the federal statistics count it, in four pies:
 
 The figures are `internal/schools/culturefigures.go`'s, the pies `internal/schools/culture.go`'s. Each source matches its own totals to within its rounding (the survey's activities add to 23.99 hours of its 24.00, BEA's lines to within a million dollars each), and the tests allow exactly those gaps.
 
+## Historical life-changing events
+
+Four pies, each counted from its official record, the amendments quoting the charters' copy of the Constitution:
+
+- **Wars**: the 1,197,155 servicemembers who died in the nation's wars, by war, each by kind of death: the VA's America's Wars for 1775–1991 (651,031 battle deaths, 308,800 other deaths in the theater, 230,254 in service outside it) and, as the VA directs, the Defense Department's casualty report of 30 January 2025 for the five operations since 2001 (7,070). The Civil War, both sides, is 42% of them, the Second World War 34%. Another way to count it: the 1,190,085 deaths of 1775–1991 by kind.
+- **Pandemics**: about 2.2 million deaths in the United States: COVID-19's 1,247,565 by NCHS's count of death certificates to 21 November 2026, by year, and CDC's estimates for the influenza pandemics of 1918 (about 675,000), 1957 (116,000), 1968 (100,000) and 2009 (12,469).
+- **The Great Depression**: the civilian labor force in 1933 by BLS's estimates, when 12,830,000 people, 24.9%, had no work; another way to count it is 1929's, 3.2%, and every year's rate from 1929 to 1939 is listed.
+- **The amendments**: the 27 by when they were ratified, in six eras: ten in 1791, two by 1804, three from 1865 to 1870, six from 1913 to 1933, five from 1951 to 1971, and the 27th in 1992, 202 years and 7 months after Congress proposed it.
+
+The figures and pies are `internal/schools/events.go`'s. The VA's page prints the Union's other deaths in the theater as 244,097; its own total, and its fact sheet of November 2023, need 224,097, which the pie uses. CDC's influenza estimates are those of its pages last reviewed in 2019; its fact sheet of 1997 gave lower ones, which the card gives beside them.
+
+## Moral shifts through time
+
+Five subjects on which American law changed, each with its pies of the states from the official record, and beside four of them what Americans answered NORC's General Social Survey, asked in the same words over the decades; the amendments are quoted from the charters' copy of the Constitution:
+
+- **Women and the vote**: the 48 states before the 19th Amendment, the 15 with full suffrage in the Congressional Research Service's table (1869–1918) against the other 33; and the 48 on 18 August 1920, when Tennessee's ratification was the 36th, with 8 that had rejected it and 4 that had not acted, all ratifying it later, the last in 1984. Beside them, whether most men are better suited emotionally for politics (46.5% agreed in 1974, 17.8% in 2024) and whether people would vote for a qualified woman for President (73.2% yes in 1972, 96.4% in 2010).
+- **Interracial marriage**: Loving v. Virginia's count of 1967: 16 states that banned it, 14 that had repealed their bans in the 15 years before, and 20 on neither list. Beside it, laws against marriages between Black and white people (37.4% yes in 1972, 11.2% in 2002) and a close relative marrying a Black person (32.3% strongly opposed in 1990, 2.3% in 2024).
+- **Prohibition**: the 18th Amendment's 46 ratifications, 38 by 16 January 1919, and its 2 rejections; the 21st's 36 conventions by 5 December 1933, 2 later, South Carolina's rejection, North Carolina's refusal to hold a convention, and 8 states with no act recorded.
+- **Same-sex marriage**: Obergefell v. Hodges's Appendix B: 11 states and the District of Columbia by law, and 5 states by their highest courts. The Respect for Marriage Act's final votes by party, 258 to 169 in the House and, another way to count it, 61 to 36 in the Senate. Beside them, same-sex relations "not wrong at all" (11.8% in 1973, 55.7% in 2024) and the right to marry (3.0% strongly agreed in 1988, 40.2% in 2024).
+- **The death penalty**: the Bureau of Justice Statistics' 29 states with a death penalty statute at the end of 2023 and 21 without. Beside them, 65.9% in favor for murder in 1974, 80.2% in 1994 and 62.1% in 2024.
+
+The figures and pies are `internal/schools/morals.go`'s. NORC prints its tables unweighted, so the survey's shares are computed from its cumulative data file with its weight WTSSPS; the tests tie the 2024 counts to the codebook's printed percentages. Each card quotes the question as NORC prints it, and NORC's caution on the years since 2021. The House Manual dates Tennessee's ratification of the 19th 28 August 1920; the pie uses 18 August, as the Constitution Annotated and the National Archives do. The House Manual both lists a Connecticut ratification of the 18th and says Connecticut rejected it; the pie follows that sentence and the Constitution Annotated's list.
+
 ## The other slices
 
-Each is researched and built on a branch of its own, then merged here: Politics and the Industrial military complex; Race and Manufactured racism; Historical life-changing events and Moral shifts through time. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
+Each is researched and built on a branch of its own, then merged here: Politics and the Industrial military complex; Race and Manufactured racism. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
 
 ## On the web
 
