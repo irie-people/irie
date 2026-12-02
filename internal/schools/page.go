@@ -97,7 +97,8 @@ type Data struct {
 	Colours Colours           `json:"colours"`
 }
 
-// MakeData puts a book's data together from the texts.
+// MakeData puts a book's data together from the texts: its pies, every
+// text, and the sources its pies name.
 func MakeData(b Book, docs []ipc.FoundingDoc) (Data, error) {
 	d := Data{Lenses: b.Lenses(), Texts: map[string]Text{}, Links: Links, Sources: map[string]Source{}, Colours: SliceColours()}
 	byID := map[string]ipc.FoundingDoc{}
@@ -112,8 +113,26 @@ func MakeData(b Book, docs []ipc.FoundingDoc) (Data, error) {
 		d.Texts[m.ID] = Text{FoundingDoc: x, Place: m.Place, Skill: m.skill(), File: m.File, Lit: m.Lit}
 		d.Order = append(d.Order, m.ID)
 	}
+	// A page carries the sources its own pies name, so a slice built for
+	// American Pie leaves Common Schools' page as it was.
+	named := map[string]bool{}
+	var mark func(n *Node)
+	mark = func(n *Node) {
+		named[n.Source] = true
+		for _, id := range n.More {
+			named[id] = true
+		}
+		for _, p := range append(append([]*Node{}, n.Parts...), n.Also...) {
+			mark(p)
+		}
+	}
+	for _, l := range d.Lenses {
+		mark(l.Root)
+	}
 	for _, s := range AllSources() {
-		d.Sources[s.ID] = s
+		if named[s.ID] {
+			d.Sources[s.ID] = s
+		}
 	}
 	return d, nil
 }
