@@ -16,9 +16,11 @@
     const pie = cs.pie();
     check('the whole pie has the sketch\'s twelve slices', pie && pie.slices.length === 12, pie && pie.slices.length);
     check('they are one size', pie.slices.every(s => Math.abs(s.share - 1 / 12) < 1e-9), pie.slices.map(s => s.share));
+    const parts = JSON.parse(document.getElementById('schools-data').textContent).lenses[0].root.parts;
+    const planned = parts.filter(p => p.planned).map(p => p.id);
     const paths = [...document.querySelectorAll('#pie path.slice')];
     const grey = paths.filter(p => p.getAttribute('fill') === 'var(--rest)').length;
-    check('the planned slices are grey, the built ones coloured', paths.length === 12 && grey > 0 && grey < 12, { paths: paths.length, grey });
+    check('the planned slices are grey, the built ones coloured', paths.length === 12 && grey === planned.length, { paths: paths.length, grey, planned });
     check('its table says what each holds, with no shares', rows().length === 12 && /What it holds/.test(card.textContent) && !/Share/.test(card.querySelector('thead').textContent), rows().length);
     check('its slices are named on the pie without shares', document.querySelectorAll('#pie .label .share').length === 0, document.querySelectorAll('#pie .label .share').length);
 
@@ -60,10 +62,18 @@
     await wait(60);
     check('the laws pie: law or not', cs.pie().slices.length === 2 && /274/.test(card.textContent), cs.pie());
 
-    cs.go('judicial-branch');
-    await wait(60);
-    check('a planned slice is picked in the whole pie', cs.pie().id === 'american-pie' && cs.pie().pick === 'judicial-branch', cs.pie());
-    check('its card says it is planned', /Planned/.test(card.textContent), card.textContent.slice(0, 200));
+    if (planned.length) {
+      cs.go(planned[0]);
+      await wait(60);
+      check('a planned slice is picked in the whole pie', cs.pie().id === 'american-pie' && cs.pie().pick === planned[0], cs.pie());
+      check('its card says it is planned', /Planned/.test(card.textContent), card.textContent.slice(0, 200));
+    }
+    // Every built slice opens into a pie of its own.
+    for (const p of parts.filter(p => !p.planned)) {
+      cs.go(p.id);
+      await wait(30);
+      check(p.name + ' opens into its pie', cs.pie() && cs.pie().id === p.id && cs.pie().slices.length >= 2, cs.pie());
+    }
 
     key('1');
     await wait(60);

@@ -12,8 +12,8 @@ import (
 // Common Schools' rules (TestThePies): its id under its parent's, or a pie
 // of Common Schools' own inside Education; no id twice; a size above
 // nothing and an amount to read; a unit and a title for a pie, and never
-// a pie of one slice; a source and texts the page can name; and no more
-// colours on the whole pie than there are.
+// a pie of one slice; a source and texts the page can name; and no two
+// slices side by side on the whole pie in one colour.
 func TestTheAmericanPie(t *testing.T) {
 	ls := PieLenses()
 	if len(ls) != 1 {
@@ -41,8 +41,23 @@ func TestTheAmericanPie(t *testing.T) {
 			coloured++
 		}
 	}
-	if coloured > len(SliceColours().Light) {
-		t.Errorf("%d slices built and %d colours: the whole pie would repeat one", coloured, len(SliceColours().Light))
+	// The page gives the built slices the colours in turn, the planned
+	// grey: past six a colour comes round again, so no two slices side by
+	// side, the last beside the first, may take the same one.
+	colours, slot := len(SliceColours().Light), 0
+	slots := make([]int, len(root.Parts))
+	for i, p := range root.Parts {
+		slots[i] = -1
+		if !p.Planned {
+			slots[i] = slot % colours
+			slot++
+		}
+	}
+	for i := range slots {
+		j := (i + 1) % len(slots)
+		if slots[i] >= 0 && slots[i] == slots[j] && coloured > 1 {
+			t.Errorf("%s and %s, side by side, take the same colour", root.Parts[i].ID, root.Parts[j].ID)
+		}
 	}
 	for name := range built {
 		if !slices.Contains(PieSlices, name) {
