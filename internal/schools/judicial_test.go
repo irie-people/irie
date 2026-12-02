@@ -2,6 +2,8 @@ package schools
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -257,5 +259,143 @@ func TestTheTermAddsUp(t *testing.T) {
 	}
 	if sum != 73 || len(n.Also) != 1 || n.Also[0].Parts[0].Value+n.Also[0].Parts[1].Value != 73 {
 		t.Errorf("the term's pie holds %v", sum)
+	}
+}
+
+// TestTheJudgesAreNamed: the justices are the nine the Court lists; every
+// judge named is named once; the named judges of each court of appeals and
+// the Court of International Trade, the justices, and the district courts'
+// judges by president make each court's count by party; and every list of
+// presidents under a party's slice holds as many judges as the slice,
+// each appointed by a president of that party, with a name for each where
+// it names them.
+func TestTheJudgesAreNamed(t *testing.T) {
+	if len(judicialJustices) != judicialSupreme {
+		t.Fatalf("%d justices", len(judicialJustices))
+	}
+	party := map[string]string{}
+	for _, p := range judicialPresidents {
+		party[p.Name] = p.Party
+	}
+	type tally struct{ dem, rep int }
+	byCourt, byKind := map[string]*tally{}, map[string]*tally{}
+	seen := map[string]bool{}
+	for _, j := range judicialServing() {
+		if j.Name != "" {
+			if seen[j.Name] {
+				t.Errorf("%s twice", j.Name)
+			}
+			seen[j.Name] = true
+		}
+		if byCourt[j.Court] == nil {
+			byCourt[j.Court] = &tally{}
+		}
+		if byKind[j.kind()] == nil {
+			byKind[j.kind()] = &tally{}
+		}
+		switch party[j.President] {
+		case "Democratic":
+			byCourt[j.Court].dem++
+			byKind[j.kind()].dem++
+		case "Republican":
+			byCourt[j.Court].rep++
+			byKind[j.kind()].rep++
+		default:
+			t.Errorf("%s: no party for %s", j.Name, j.President)
+		}
+	}
+	if len(seen) != judicialSupreme+judicialRegional+judicialFederal+judicialTrade {
+		t.Errorf("%d judges named", len(seen))
+	}
+	for _, c := range judicialCircuits {
+		if got := byCourt[c.Name]; got == nil || got.dem != c.Dem || got.rep != c.Rep {
+			t.Errorf("%s: named %+v, counted %d and %d", c.Name, got, c.Dem, c.Rep)
+		}
+	}
+	for _, a := range judicialActive {
+		if got := byKind[a.Court]; got == nil || got.dem != a.Dem || got.rep != a.Rep {
+			t.Errorf("%s: %+v by president, counted %d and %d", a.Court, got, a.Dem, a.Rep)
+		}
+	}
+	named := regexp.MustCompile(`^(.+) \(([^()]+)\)$`)
+	counted := regexp.MustCompile(`^([^,:]+): (\d+) (judges?|justices?)$`)
+	lists := 0
+	walk(judicial(), nil, func(c, _ *Node) {
+		if strings.HasSuffix(c.ID, "/courts/supreme-court") {
+			if len(c.List) != judicialSupreme {
+				t.Errorf("%s lists %d justices", c.ID, len(c.List))
+			}
+			for i, j := range judicialJustices {
+				if i < len(c.List) && c.List[i] != fmt.Sprintf("%s, %s, since %d (%s)", j.Name, j.Title, j.Seated, j.President) {
+					t.Errorf("%s: %q", c.ID, c.List[i])
+				}
+			}
+			return
+		}
+		want := ""
+		switch {
+		case strings.Contains(c.ID, "/democratic"):
+			want = "Democratic"
+		case strings.Contains(c.ID, "/republican"):
+			want = "Republican"
+		default:
+			return
+		}
+		if len(c.Parts) > 0 && !strings.HasSuffix(c.ID, "/"+strings.ToLower(want)) {
+			return
+		}
+		lists++
+		if strings.Contains(c.ID, "/courts/") {
+			// A court's party: each judge by name, and how many each
+			// president appointed.
+			if float64(len(c.List)) != c.Value {
+				t.Errorf("%s names %d of %v", c.ID, len(c.List), c.Value)
+			}
+			each := map[string]int{}
+			for _, item := range c.List {
+				m := named.FindStringSubmatch(item)
+				if m == nil || party[m[2]] != want {
+					t.Errorf("%s: %q", c.ID, item)
+					continue
+				}
+				each[m[2]]++
+			}
+			// "Appointed by Democratic presidents: 8 by Joseph R. Biden, 5 by
+			// Barack Obama and 3 by William J. Clinton. Each judge, ..."
+			_, counts, _ := strings.Cut(c.About, " presidents: ")
+			counts, _, _ = strings.Cut(counts, ". Each ")
+			told := 0
+			for _, part := range strings.Split(strings.ReplaceAll(counts, " and ", ", "), ", ") {
+				k, president, _ := strings.Cut(part, " by ")
+				n, err := strconv.Atoi(k)
+				if err != nil || each[president] != n {
+					t.Errorf("%s: %q, %d named", c.ID, part, each[president])
+				}
+				told += n
+			}
+			if float64(told) != c.Value {
+				t.Errorf("%s: its card counts %d of %v", c.ID, told, c.Value)
+			}
+			return
+		}
+		// The judges' pie: how many each president appointed.
+		sum := 0
+		for _, item := range c.List {
+			m := counted.FindStringSubmatch(item)
+			if m == nil || party[m[1]] != want {
+				t.Errorf("%s: %q", c.ID, item)
+				continue
+			}
+			n, _ := strconv.Atoi(m[2])
+			sum += n
+		}
+		if float64(sum) != c.Value {
+			t.Errorf("%s: its list holds %d, the slice %v", c.ID, sum, c.Value)
+		}
+	})
+	// The courts of appeals' 26, the Supreme Court's and the Court of
+	// International Trade's 4, and the judges' pie's 2 and 8.
+	if lists != 26+4+2+8 {
+		t.Errorf("%d lists of presidents", lists)
 	}
 }
