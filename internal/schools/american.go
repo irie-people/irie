@@ -33,7 +33,7 @@ func PieLenses() []Lens {
 func americanPie() *Node {
 	root := &Node{ID: "american-pie", Name: "American Pie", Unit: "subjects", Every: true,
 		Title: "American Pie: America, in twelve slices",
-		About: "America at the centre, cut into twelve slices: the slices of Irie People's sketch, in its words, clockwise from its top. Each built slice opens into smaller pies, as Common Schools does, and every figure names its source. The grey slices are planned."}
+		About: "America at the centre, cut into twelve slices: the slices of Irie People's sketch, in its words, clockwise from its top. Each built slice opens into smaller pies, as Common Schools does, and every figure names its source."}
 	n := 0
 	for _, name := range PieSlices {
 		s := &Node{ID: slug(name), Name: name, Figure: "Planned", Planned: true,
@@ -45,7 +45,11 @@ func americanPie() *Node {
 		s.Value = 1
 		root.Parts = append(root.Parts, s)
 	}
-	root.Figure = fmt.Sprintf("%d slices, %d built", len(PieSlices), n)
+	root.Figure = fmt.Sprintf("%d slices", len(PieSlices))
+	if n < len(PieSlices) {
+		root.Figure += fmt.Sprintf(", %d built", n)
+		root.About += " The grey slices are planned."
+	}
 	return root
 }
 
