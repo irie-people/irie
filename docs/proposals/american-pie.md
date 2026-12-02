@@ -90,9 +90,30 @@ Five subjects on which American law changed, each with its pies of the states fr
 
 The figures and pies are `internal/schools/morals.go`'s. NORC prints its tables unweighted, so the survey's shares are computed from its cumulative data file with its weight WTSSPS; the tests tie the 2024 counts to the codebook's printed percentages. Each card quotes the question as NORC prints it, and NORC's caution on the years since 2021. The House Manual dates Tennessee's ratification of the 19th 28 August 1920; the pie uses 18 August, as the Constitution Annotated and the National Archives do. The House Manual both lists a Connecticut ratification of the 18th and says Connecticut rejected it; the pie follows that sentence and the Constitution Annotated's list.
 
+## Industrial military complex
+
+The slice keeps the sketch's word order, which the address itself uses once ("our industrial-military posture"). Its card quotes Eisenhower's farewell address of 17 January 1961, from the National Archives' transcript checked word for word against the White House press release the Eisenhower Library keeps, and gives the usual name, the military-industrial complex. Four pies:
+
+- **The budget**: the Department of Defense's $1,009,106 million enacted for fiscal year 2026, by appropriation title, each title by military department: operation and maintenance $354.8 billion, procurement $219.2 billion, research and development $209.4 billion, military personnel $196.9 billion. Another way to count it: the $1,450,000 million requested for 2027. The Comptroller's documents say "Department of War", a secondary title Executive Order 14347 allows; the card quotes its words that the statutory names "remain controlling".
+- **Defense in federal outlays**: national defense's $916 billion was 13.1% of the $7,011 billion paid out in fiscal year 2025, opening into its subfunctions and the Department's outlays by title.
+- **The contractors**: the Department's $526.9 billion of contract obligations in fiscal year 2025, the five registrations it obligated the most to and all others. Registrations aren't added into companies, because USAspending's parent links differ from one registration to the next.
+- **Arms sales**: fiscal year 2025's $331.18 billion: $226.8 billion of exports the State Department licensed, and $104.38 billion of Foreign Military Sales, by who paid.
+
+The figures and pies are `internal/schools/military.go`'s. The Comptroller's titles add to a million less than its total, as its tables say rounding may; the Green Book agrees with its Table A-4 title by title, and OMB and the Green Book agree on outlays.
+
+## Politics
+
+The 2024 elections, the last federal ones to have run their two-year cycle, in three pies from the government's own counts:
+
+- **The money**: what the committees that report to the FEC received from 1 January 2023 to 31 December 2024, by kind of filer: PACs $15,744.1 million, the candidates for Congress $3,801.5 million, the party committees $2,746.1 million in federal funds, and the candidates for President $2,012.0 million. The FEC prints no total of the four, since money one committee gives another is counted again. PACs open by kind, Congress by chamber and party, the parties by party and committee, the presidency by party. Candidates are counted, not named; the card points to the Markets map for the largest companies' directors' donations.
+- **Independent spending**: the $4,426.5 million spent for or against candidates without working with them, by who spent it: super PACs $2,723.8 million, hybrid PACs $1,372.3 million, party committees $177.5 million. The card quotes the law's definition (52 U.S.C. 30101(17)).
+- **The vote**: the 236.1 million citizens of 18 and over in November 2024 by whether they said they voted: 154.3 million did, 65.3%, from 47.7% of those 18 to 24 to 75.2% of those 65 to 74. Other ways to count it: how they voted, and why the registered who didn't said so.
+
+The figures and pies are `internal/schools/politics.go`'s. The FEC summary's millions and its tables' cents agree. Lobbying is left out: LDA.gov publishes every report but no total.
+
 ## The other slices
 
-Each is researched and built on a branch of its own, then merged here: Politics and the Industrial military complex; Race and Manufactured racism. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
+Each is researched and built on a branch of its own, then merged here: Race and Manufactured racism. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
 
 ## On the web
 
