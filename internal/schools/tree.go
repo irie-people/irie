@@ -45,6 +45,11 @@ type Node struct {
 	// Also are pies its card opens besides its own: another way to count
 	// the same thing, such as who makes the buses beside who runs them.
 	Also []*Node `json:"also,omitempty"`
+	// Every says its pie shows every slice, past six, with none folded
+	// into the rest: American Pie's twelve, as the owner's sketch has them.
+	Every bool `json:"every,omitempty"`
+	// Planned marks a slice not built yet, which its pie draws grey.
+	Planned bool `json:"planned,omitempty"`
 }
 
 // Lens is one of the pies the page starts from: its id, the address's
