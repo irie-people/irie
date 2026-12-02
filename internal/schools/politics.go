@@ -2,6 +2,7 @@ package schools
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -11,9 +12,11 @@ import (
 // and 2024, as the Federal Election Commission's statistical summary and
 // the tables behind it count it; what was spent for or against
 // candidates by those acting independently of them; and who voted in
-// November 2024, as the Census Bureau's survey counts it. Candidates stay
-// unnamed, as everyone does in the repository (AGENTS.md): the counts are
-// by office, party and kind of committee, and the FEC's tables name them.
+// November 2024, as the Census Bureau's survey counts it. Candidates are
+// named in their public roles, as the FEC's tables name them (AGENTS.md):
+// the candidates for President by party, and the ten campaigns for each
+// chamber of Congress that received the most. The rest are counted, by
+// office, party and kind of committee.
 
 func init() {
 	built["Politics"] = politics
@@ -117,6 +120,106 @@ var politicsPresident = []politicsParty{
 }
 
 const politicsPresidentTotal = 2012029140.50
+
+// politicsCandidate is a row of Presidential Table 1: a candidate, named
+// as the table prints the name, or its row for a party's others; Filed is
+// how many candidates the row holds, and Receipts what their committees
+// received.
+type politicsCandidate struct {
+	Name     string
+	Filed    int
+	Receipts float64
+}
+
+// politicsPresidentCandidates are Presidential Table 1's rows by party, in
+// its order: the candidates it itemizes, and each party's others, whom it
+// counts together.
+var politicsPresidentCandidates = map[string][]politicsCandidate{
+	"Republicans": {
+		{"Binkley, Ryan", 1, 11884131.37},
+		{"Burgum, Doug", 1, 18007928.85},
+		{"Christie, Chris", 1, 7628084.62},
+		{"DeSantis, Ron", 1, 39577786.91},
+		{"Elder, Larry", 1, 1376324.53},
+		{"Haley, Nikki", 1, 58378347.50},
+		{"Hurd, William", 1, 1451894.03},
+		{"Hutchinson, W. Asa", 1, 1587081.91},
+		{"Pence, Mike", 1, 7150753.11},
+		{"Ramaswamy, Vivek", 1, 66197196.43},
+		{"Scott, Timothy E.", 1, 10454443.73},
+		{"Suarez, Francis", 1, 1806021.32},
+		{"Trump, Donald J.", 1, 474871587.30},
+		{"Other Republican candidates (29)", 29, 32246771.86},
+	},
+	"Democrats": {
+		{"Harris, Kamala", 1, 1175189102.91},
+		{"Phillips, Dean", 1, 7670314.82},
+		{"Uygur, Cenk", 1, 547713.67},
+		{"Williamson, Marianne", 1, 5404966.53},
+		{"Other Democratic candidates (10)", 10, 1170556.52},
+	},
+	"Others": {
+		{"Ayyadurai, Shiva Dr.", 1, 169036.35},
+		{"de la Cruz, Claudia", 1, 387646.26},
+		{"Kennedy, Robert F Jr.", 1, 67278247.27},
+		{"Oliver, Chase Russell", 1, 481989.85},
+		{"Stein, Jill", 1, 3535402.25},
+		{"Terry, Randal Allan", 1, 596542.73},
+		{"West, Cornel", 1, 1398321.09},
+		{"Other candidates (46)", 46, 15580946.78},
+	},
+}
+
+// Presidential Table 1's notes, in the FEC's words: whom it itemizes, and
+// the committee renamed on 21 July 2024, which its row for Harris, Kamala
+// counts.
+const (
+	politicsItemized = "Only presidential candidates who have raised or spent more than $100,000 (outside of his or her personal funds) are itemized on this table."
+	politicsRenamed  = "This figure includes activity predating the renaming of the Biden for President committee (C00703975) on July 21, 2024, to Harris for President."
+)
+
+// politicsCampaign is a campaign the FEC ranks by receipts, as its table
+// prints it: the candidate's name, state, district for the House, and
+// party. Gone is the table's asterisk, politicsGone.
+type politicsCampaign struct {
+	Name, State, District, Party string
+	Gone                         bool
+	Receipts                     float64
+}
+
+// politicsSenateTop are the ten Senate campaigns that received the most in
+// 2023 and 2024 (Congressional Candidate Table 6a), and politicsHouseTop
+// the House's ten (Table 8a), in the FEC's order.
+var (
+	politicsSenateTop = []politicsCampaign{
+		{"BROWN, SHERROD", "OH", "", "Democratic Party", false, 96530240.72},
+		{"ALLRED, COLIN", "TX", "", "Democratic Party", false, 94674182.67},
+		{"TESTER, R. JON", "MT", "", "Democratic Party", false, 93570122.72},
+		{"CRUZ, RAFAEL EDWARD  TED", "TX", "", "Republican Party", false, 74050030.94},
+		{"GALLEGO, RUBEN", "AZ", "", "Democratic Party", false, 64657199.96},
+		{"TRONE, DAVID", "MD", "", "Democratic Party", false, 63833136.59},
+		{"CASEY, ROBERT P. JR.", "PA", "", "Democratic Party", false, 58147601.15},
+		{"SLOTKIN, ELISSA", "MI", "", "Democratic Party", false, 51937060.20},
+		{"BALDWIN, TAMMY", "WI", "", "Democratic Party", false, 50228545.14},
+		{"SCHIFF, ADAM", "CA", "", "Democratic Party", false, 48145896.78},
+	}
+	politicsHouseTop = []politicsCampaign{
+		{"GALLEGO, RUBEN", "AZ", "03", "Democratic Party", true, 64657199.96},
+		{"TRONE, DAVID", "MD", "06", "Democratic Party", true, 63833136.59},
+		{"SCHIFF, ADAM", "CA", "30", "Democratic Party", true, 48145896.78},
+		{"JEFFRIES, HAKEEM", "NY", "08", "Democratic Party", false, 22977197.34},
+		{"JOHNSON, JAMES MICHAEL", "LA", "04", "Republican Party", false, 19867069.39},
+		{"VINDMAN, YEVGENY 'EUGENE'", "VA", "07", "Democratic Party", false, 18096189.51},
+		{"FRISCH, ADAM", "CO", "03", "Democratic Party", false, 17188573.07},
+		{"MCCARTHY, KEVIN", "CA", "20", "Republican Party", false, 15739441.84},
+		{"STEFANIK, ELISE M.", "NY", "21", "Republican Party", false, 15467577.50},
+		{"OCASIO-CORTEZ, ALEXANDRIA", "NY", "14", "Democratic Party", false, 15299235.57},
+	}
+)
+
+// politicsGone is Table 8a's note on the campaigns it marks with an
+// asterisk, in the FEC's words.
+const politicsGone = "This individual is no longer a candidate seeking election to this office."
 
 // politicsCommittee is a party committee's own receipts in millions, to a
 // tenth, times ten, as the summary's table prints them.
@@ -331,11 +434,13 @@ func politicsPACNode(parent string, p politicsPAC) *Node {
 }
 
 // politicsCongress is the House and Senate candidates' receipts, each
-// chamber a pie by party.
+// chamber a pie by party that lists the ten campaigns that received the
+// most.
 func politicsCongress(parent string) *Node {
 	n := &Node{ID: parent + "/congress", Name: politicsFilers[1].Name, Unit: "dollars",
 		Title:  "What the candidates for Congress received, 2023 and 2024, by chamber",
-		Source: "politics-fec-congressional", Where: "Congressional Candidate Table 1", More: []string{"politics-fec-summary", "politics-fec-pac-candidates"}}
+		Source: "politics-fec-congressional", Where: "Congressional Candidate Table 1",
+		More: []string{"politics-fec-summary", "politics-fec-pac-candidates", "politics-fec-house-campaigns", "politics-fec-senate-campaigns"}}
 	count := 0
 	for _, c := range politicsChambers {
 		cn := &Node{ID: n.ID + "/" + slug(c.Chamber), Name: c.Chamber, Value: c.Receipts, Unit: "dollars",
@@ -345,6 +450,19 @@ func politicsCongress(parent string) *Node {
 				num(c.Candidates), politicsMillions(c.Receipts), politicsMillions(c.Individuals), politicsMillions(c.Committees), politicsMillions(c.PACs), politicsMillions(c.Own)), c.About),
 			Source: "politics-fec-congressional", Where: "Congressional Candidate Table 1, " + c.Chamber,
 			More: []string{"politics-fec-pac-candidates"}}
+		top, source := politicsTop(c.Chamber)
+		cn.About = join(cn.About, "Listed: the "+politicsWord(len(top))+" campaigns that received the most, as the FEC ranks them.")
+		cn.More = append([]string{source}, cn.More...)
+		gone := 0
+		for _, t := range top {
+			cn.List = append(cn.List, politicsCampaignLine(t))
+			if t.Gone {
+				gone++
+			}
+		}
+		if gone > 0 {
+			cn.Note = fmt.Sprintf("Marked *: in the FEC's words, \"%s\" The %s so marked ran for the Senate in 2024, and are among the Senate's %s too.", politicsGone, politicsWord(gone), politicsWord(len(politicsSenateTop)))
+		}
 		for _, p := range c.Parties {
 			cn.Parts = append(cn.Parts, &Node{ID: cn.ID + "/" + slug(p.Party), Name: p.Party, Value: p.Receipts,
 				Figure: politicsMillions(p.Receipts) + ", " + num(p.Candidates) + " candidates",
@@ -358,6 +476,15 @@ func politicsCongress(parent string) *Node {
 	}
 	n.Figure = politicsMillions(n.Value) + ", " + num(count) + " candidates"
 	n.About = fmt.Sprintf("The %s committees of candidates for the House and the Senate that reported money in 2023 and 2024 received %s and spent %s.", num(count), politicsMillions(n.Value), politicsMillions(politicsFilers[1].Spent*1e6))
+	var twice float64
+	var who []string
+	for _, t := range politicsHouseTop {
+		if t.Gone {
+			twice += t.Receipts
+			who = append(who, t.Name)
+		}
+	}
+	n.Note = fmt.Sprintf("The FEC's tables list some candidates more than once, each time with the same receipts, and the tables' totals count each listing. Both chambers' totals count the %s of the %s House members who ran for the Senate in 2024: %s. Others are counted more than once with smaller sums.", politicsMillions(twice), politicsWord(len(who)), strings.Join(who, "; "))
 	sortParts(n.Parts)
 	return n
 }
@@ -400,17 +527,36 @@ func politicsPresidentNode(parent string) *Node {
 	n := &Node{ID: parent + "/president", Name: politicsFilers[3].Name, Value: politicsPresidentTotal, Unit: "dollars",
 		Figure: politicsMillions(politicsPresidentTotal),
 		Title:  "What the candidates for President received through 2024, by party",
-		About:  fmt.Sprintf("The committees of the candidates for President received %s from 1 January 2023 to 31 December 2024 and spent %s. 109 people filed reports as candidates; the FEC's table itemizes those who raised or spent more than $100,000 of others' money.", politicsMillions(politicsPresidentTotal), politicsMillions(politicsFilers[3].Spent*1e6)),
 		Source: "politics-fec-presidential", Where: "Presidential Table 1", More: []string{"politics-fec-summary"},
 	}
+	filed, named := 0, 0
 	for _, p := range politicsPresident {
-		pn := &Node{ID: n.ID + "/" + slug(p.Party), Name: p.Party, Value: p.Receipts, Figure: politicsMillions(p.Receipts),
+		pn := &Node{ID: n.ID + "/" + slug(p.Party), Name: p.Party, Value: p.Receipts, Unit: "dollars", Figure: politicsMillions(p.Receipts),
+			Title: "What the " + politicsKind(p.Party) + "candidates for President received through 2024, by candidate",
 			About: politicsPartyAbout(p.Party, "presidential candidates"), Source: "politics-fec-presidential", Where: "Presidential Table 1"}
-		if p.Party == "Democrats" {
-			pn.About = join(pn.About, "It counts what one committee, C00703975, received both before and after it was renamed for a new candidate on 21 July 2024.")
+		for _, c := range politicsPresidentCandidates[p.Party] {
+			cn := &Node{ID: pn.ID + "/" + slug(c.Name), Name: c.Name, Value: c.Receipts, Figure: politicsDollars(c.Receipts),
+				Source: "politics-fec-presidential", Where: "Presidential Table 1"}
+			switch {
+			case c.Filed > 1:
+				who := "other " + politicsKind(p.Party) + "candidates who filed reports"
+				if p.Party == "Others" {
+					who = "other candidates who filed reports, of other parties or none"
+				}
+				cn.About = fmt.Sprintf("The %s %s, counted together: the table names only those who raised or spent more than $100,000 of others' money.", num(c.Filed), who)
+			case c.Name == "Harris, Kamala":
+				cn.About = "In the FEC's words: \"" + politicsRenamed + "\""
+			}
+			if c.Filed == 1 {
+				named++
+			}
+			filed += c.Filed
+			pn.Parts = append(pn.Parts, cn)
 		}
+		sortParts(pn.Parts)
 		n.Parts = append(n.Parts, pn)
 	}
+	n.About = fmt.Sprintf("The committees of the candidates for President received %s from 1 January 2023 to 31 December 2024 and spent %s. %s people filed reports as candidates, and the FEC's table names %s of them; in its words, \"%s\"", politicsMillions(politicsPresidentTotal), politicsMillions(politicsFilers[3].Spent*1e6), num(filed), num(named), politicsItemized)
 	sortParts(n.Parts)
 	return n
 }
@@ -493,6 +639,60 @@ func politicsVoters(parent string) *Node {
 	return n
 }
 
+// politicsTop is a chamber's campaigns that received the most, as the FEC
+// ranks them, and the table that ranks them.
+func politicsTop(chamber string) ([]politicsCampaign, string) {
+	if chamber == "House" {
+		return politicsHouseTop, "politics-fec-house-top"
+	}
+	return politicsSenateTop, "politics-fec-senate-top"
+}
+
+// politicsCampaignLine is a ranked campaign as a chamber's card lists it:
+// "BROWN, SHERROD (OH, Democratic Party): $96.5 million", the House's with
+// the district, and an asterisk where the FEC marks one.
+func politicsCampaignLine(t politicsCampaign) string {
+	name, place := t.Name, t.State
+	if t.Gone {
+		name += "*"
+	}
+	if t.District != "" {
+		place += "-" + t.District
+	}
+	return name + " (" + place + ", " + t.Party + "): " + politicsMillions(t.Receipts)
+}
+
+// politicsKind is a party's candidates' kind, as a title says it:
+// "Republican ", "Democratic " or "other ".
+func politicsKind(party string) string {
+	switch party {
+	case "Republicans":
+		return "Republican "
+	case "Democrats":
+		return "Democratic "
+	}
+	return "other "
+}
+
+// politicsWord writes a count from one to ten as a word, and a larger one
+// in figures.
+func politicsWord(n int) string {
+	if n >= 1 && n <= 10 {
+		return [...]string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}[n-1]
+	}
+	return num(n)
+}
+
+// politicsDollars writes dollars as millions to a tenth, and below a
+// million to the dollar, as the pie's table does: "$474.9 million",
+// "$547,714".
+func politicsDollars(d float64) string {
+	if d < 1e6 {
+		return "$" + commas(int64(math.Round(d)))
+	}
+	return politicsMillions(d)
+}
+
 // politicsMillions writes dollars as millions to a tenth, as the FEC's
 // summary prints them: "$15,744.1 million".
 func politicsMillions(dollars float64) string {
@@ -525,6 +725,18 @@ var politicsSources = []Source{
 	{ID: "politics-fec-congressional", Title: "House and Senate Financial Activity From January 1, 2023 through December 31, 2024 (Congressional Candidate Tables 1 to 3)",
 		By:  "Federal Election Commission, data summary tables",
 		URL: "https://www.fec.gov/resources/campaign-finance-statistics/2024/tables/congressional/ConCand1_2024_24m.xlsx", Read: "2026-12-02"},
+	{ID: "politics-fec-senate-top", Title: "Top 50 Senate Campaigns by Receipts, January 1, 2023 - December 31, 2024 (Congressional Candidate Table 6a)",
+		By:  "Federal Election Commission, data summary tables",
+		URL: "https://www.fec.gov/resources/campaign-finance-statistics/2024/tables/congressional/ConCand6a_2024_24m.xlsx", Read: "2026-12-02"},
+	{ID: "politics-fec-house-top", Title: "Top 50 House Campaigns by Receipts, January 1, 2023 - December 31, 2024 (Congressional Candidate Table 8a)",
+		By:  "Federal Election Commission, data summary tables",
+		URL: "https://www.fec.gov/resources/campaign-finance-statistics/2024/tables/congressional/ConCand8a_2024_24m.xlsx", Read: "2026-12-02"},
+	{ID: "politics-fec-senate-campaigns", Title: "Six-Year Financial Summary for 2023 and 2024 Senate Campaigns Through December 31, 2024 (Congressional Candidate Table 5)",
+		By:  "Federal Election Commission, data summary tables",
+		URL: "https://www.fec.gov/resources/campaign-finance-statistics/2024/tables/congressional/ConCand5_2024_24m.xlsx", Read: "2026-12-02"},
+	{ID: "politics-fec-house-campaigns", Title: "Financial Activity of 2023 and 2024 House Campaigns, January 1, 2023 - December 31, 2024 (Congressional Candidate Table 7)",
+		By:  "Federal Election Commission, data summary tables",
+		URL: "https://www.fec.gov/resources/campaign-finance-statistics/2024/tables/congressional/ConCand7_2024_24m.xlsx", Read: "2026-12-02"},
 	{ID: "politics-fec-presidential", Title: "Presidential Campaign Receipts Through December 31, 2024",
 		By:  "Federal Election Commission, data summary tables",
 		URL: "https://www.fec.gov/resources/campaign-finance-statistics/2024/tables/presidential/PresCand1_2024_24m.xlsx", Read: "2026-12-02"},
