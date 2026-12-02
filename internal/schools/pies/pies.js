@@ -37,7 +37,8 @@
         // Whole from a hundred, to a tenth from ten, to a hundredth below.
         const at = (x, word) => {
           const d = x >= 100 ? 0 : x >= 10 ? 1 : 2;
-          return '$' + (+x.toFixed(d)).toString() + ' ' + word;
+          const n = +x.toFixed(d);
+          return '$' + (n >= 1000 ? whole.format(n) : n.toString()) + ' ' + word;
         };
         if (v >= 1e9) return at(v / 1e9, 'billion');
         if (v >= 1e6) return at(v / 1e6, 'million');
