@@ -2,6 +2,7 @@ package schools
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -10,9 +11,15 @@ import (
 // active service by the party of the president who appointed them; what
 // the courts took in in a year; and how the Supreme Court divided in its
 // last full term. Every figure was read at its source on 2026-12-02, and
-// judicial_test.go holds each to its source's printed totals. Judges stay
-// unnamed, as everyone does in the repository (AGENTS.md); the lists the
-// cards link to name them.
+// judicial_test.go holds each to its source's printed totals. Public
+// officials are named in their public roles, the one exception AGENTS.md
+// makes to "No personal data": the justices as the Court's list of its
+// members prints them, and the judges of the courts of appeals and the
+// Court of International Trade and the presidents who appointed every
+// judge as the Federal Judicial Center's directory does. The district
+// courts' judges are counted by president, not named, since the directory
+// and the Administrative Office's list differ by a judge in four districts;
+// the cards link to both.
 
 func init() {
 	built["Judicial branch"] = judicial
@@ -42,6 +49,9 @@ var judicialSources = []Source{
 	{ID: "judicial-fjc", Title: "Biographical Directory of Article III Federal Judges, 1789–present: its export of federal judicial service",
 		By:  "Federal Judicial Center, its nightly export of 2 December 2026",
 		URL: "https://www.fjc.gov/history/judges/biographical-directory-article-iii-federal-judges-export", Read: "2026-12-02"},
+	{ID: "judicial-justices", Title: "Current Members",
+		By:  "Supreme Court of the United States: its justices, each with the president who nominated them and when they took their seat",
+		URL: "https://www.supremecourt.gov/about/biographies.aspx", Read: "2026-12-02"},
 	{ID: "judicial-business-2025", Title: "Judicial Business 2025",
 		By:  "Administrative Office of the U.S. Courts",
 		URL: "https://www.uscourts.gov/data-news/reports/statistical-reports/judicial-business-united-states-courts/judicial-business-2025", Read: "2026-12-02"},
@@ -267,6 +277,259 @@ var judicialActive = []struct {
 	{"Court of International Trade", 6, 3},
 }
 
+// judicialJustices are the nine justices as the Court's list of its
+// current members prints them on 2 December 2026, in its order, each with
+// their title, the year they took their seat, and the president who
+// appointed them as the Federal Judicial Center's directory names them.
+// The Chief Justice's year is the one he took that office. For the last,
+// the list gives the year of her nomination, which is the year of her
+// commission on the directory.
+var judicialJustices = []struct {
+	Name, Title string
+	Seated      int
+	President   string
+}{
+	{"John G. Roberts, Jr.", "Chief Justice of the United States", 2005, "George W. Bush"},
+	{"Clarence Thomas", "Associate Justice", 1991, "George H.W. Bush"},
+	{"Samuel A. Alito, Jr.", "Associate Justice", 2006, "George W. Bush"},
+	{"Sonia Sotomayor", "Associate Justice", 2009, "Barack Obama"},
+	{"Elena Kagan", "Associate Justice", 2010, "Barack Obama"},
+	{"Neil M. Gorsuch", "Associate Justice", 2017, "Donald J. Trump"},
+	{"Brett M. Kavanaugh", "Associate Justice", 2018, "Donald J. Trump"},
+	{"Amy Coney Barrett", "Associate Justice", 2020, "Donald J. Trump"},
+	{"Ketanji Brown Jackson", "Associate Justice", 2022, "Joseph R. Biden"},
+}
+
+// judicialPresidents are the presidents who appointed the judges in
+// active service, as the directory names them, with the party it gives
+// each, in the order they took office.
+var judicialPresidents = []struct{ Name, Party string }{
+	{"Ronald Reagan", "Republican"},
+	{"George H.W. Bush", "Republican"},
+	{"William J. Clinton", "Democratic"},
+	{"George W. Bush", "Republican"},
+	{"Barack Obama", "Democratic"},
+	{"Donald J. Trump", "Republican"},
+	{"Joseph R. Biden", "Democratic"},
+}
+
+// judicialJudge is a judge in active service on the directory: the court,
+// the judge's name as it prints it, last name first, and the president who
+// appointed them.
+type judicialJudge struct{ Court, Name, President string }
+
+// judicialNamed are the judges in active service of the courts of appeals,
+// by circuit in the order of judicialCircuits, and of the Court of
+// International Trade, each court's in the order of their commissions. One
+// of the Fourth Circuit's, first appointed during a recess of the Senate
+// and then appointed again by a president of the other party, is the
+// first president's, as the directory's "Appointing President" gives.
+var judicialNamed = []judicialJudge{
+	{"D.C. Circuit", "Henderson, Karen LeCraft", "George H.W. Bush"},
+	{"D.C. Circuit", "Srinivasan, Srikanth", "Barack Obama"},
+	{"D.C. Circuit", "Millett, Patricia Ann", "Barack Obama"},
+	{"D.C. Circuit", "Pillard, Cornelia Thayer Livingston", "Barack Obama"},
+	{"D.C. Circuit", "Wilkins, Robert Leon", "Barack Obama"},
+	{"D.C. Circuit", "Katsas, Gregory George", "Donald J. Trump"},
+	{"D.C. Circuit", "Rao, Neomi Jehangir", "Donald J. Trump"},
+	{"D.C. Circuit", "Walker, Justin Reed", "Donald J. Trump"},
+	{"D.C. Circuit", "Childs, Julianna Michelle", "Joseph R. Biden"},
+	{"D.C. Circuit", "Pan, Florence Y.", "Joseph R. Biden"},
+	{"D.C. Circuit", "Garcia, Bradley Nelson", "Joseph R. Biden"},
+	{"First Circuit", "Barron, David Jeremiah", "Barack Obama"},
+	{"First Circuit", "Gelpí, Gustavo Antonio, Jr.", "Joseph R. Biden"},
+	{"First Circuit", "Montecalvo, Lara Elizabeth", "Joseph R. Biden"},
+	{"First Circuit", "Rikelman, Julie", "Joseph R. Biden"},
+	{"First Circuit", "Aframe, Seth Robert", "Joseph R. Biden"},
+	{"First Circuit", "Dunlap, Joshua Dale", "Donald J. Trump"},
+	{"Second Circuit", "Lohier, Raymond Joseph, Jr.", "Barack Obama"},
+	{"Second Circuit", "Sullivan, Richard Joseph", "Donald J. Trump"},
+	{"Second Circuit", "Bianco, Joseph Frank", "Donald J. Trump"},
+	{"Second Circuit", "Park, Michael Hun", "Donald J. Trump"},
+	{"Second Circuit", "Menashi, Steven James", "Donald J. Trump"},
+	{"Second Circuit", "Nardini, William Joseph", "Donald J. Trump"},
+	{"Second Circuit", "Lee, Eunice Cheryl", "Joseph R. Biden"},
+	{"Second Circuit", "Robinson, Beth", "Joseph R. Biden"},
+	{"Second Circuit", "Pérez, Myrna", "Joseph R. Biden"},
+	{"Second Circuit", "Nathan, Alison Julie", "Joseph R. Biden"},
+	{"Second Circuit", "Merriam, Sarah Ann Leilani", "Joseph R. Biden"},
+	{"Second Circuit", "Kahn, Maria Araujo", "Joseph R. Biden"},
+	{"Second Circuit", "Schwartz, Matthew Alexander", "Donald J. Trump"},
+	{"Third Circuit", "Chagares, Michael A.", "George W. Bush"},
+	{"Third Circuit", "Hardiman, Thomas Michael", "George W. Bush"},
+	{"Third Circuit", "Shwartz, Patty", "Barack Obama"},
+	{"Third Circuit", "Krause, Cheryl Ann", "Barack Obama"},
+	{"Third Circuit", "Restrepo, Luis Felipe", "Barack Obama"},
+	{"Third Circuit", "Bibas, Stephanos", "Donald J. Trump"},
+	{"Third Circuit", "Porter, David James", "Donald J. Trump"},
+	{"Third Circuit", "Matey, Paul Brian", "Donald J. Trump"},
+	{"Third Circuit", "Phipps, Peter Joseph", "Donald J. Trump"},
+	{"Third Circuit", "Freeman, Arianna Julia", "Joseph R. Biden"},
+	{"Third Circuit", "Montgomery-Reeves, Tamika Renee", "Joseph R. Biden"},
+	{"Third Circuit", "Chung, Cindy Kyounga", "Joseph R. Biden"},
+	{"Third Circuit", "Bove, Emil Joseph III", "Donald J. Trump"},
+	{"Third Circuit", "Mascott, Jennifer Lee", "Donald J. Trump"},
+	{"Fourth Circuit", "Wilkinson, James Harvie III", "Ronald Reagan"},
+	{"Fourth Circuit", "Niemeyer, Paul Victor", "George H.W. Bush"},
+	{"Fourth Circuit", "King, Robert Bruce", "William J. Clinton"},
+	{"Fourth Circuit", "Gregory, Roger L.", "William J. Clinton"},
+	{"Fourth Circuit", "Agee, G. Steven", "George W. Bush"},
+	{"Fourth Circuit", "Wynn, James Andrew, Jr.", "Barack Obama"},
+	{"Fourth Circuit", "Diaz, Albert", "Barack Obama"},
+	{"Fourth Circuit", "Thacker, Stephanie Dawn", "Barack Obama"},
+	{"Fourth Circuit", "Harris, Pamela Ann", "Barack Obama"},
+	{"Fourth Circuit", "Richardson, Julius Ness", "Donald J. Trump"},
+	{"Fourth Circuit", "Quattlebaum, A. Marvin, Jr.", "Donald J. Trump"},
+	{"Fourth Circuit", "Rushing, Allison Jones", "Donald J. Trump"},
+	{"Fourth Circuit", "Heytens, Toby Jay", "Joseph R. Biden"},
+	{"Fourth Circuit", "Benjamin, DeAndrea Gist", "Joseph R. Biden"},
+	{"Fourth Circuit", "Berner, Nicole Gina", "Joseph R. Biden"},
+	{"Fifth Circuit", "Jones, Edith Hollan", "Ronald Reagan"},
+	{"Fifth Circuit", "Smith, Jerry Edwin", "Ronald Reagan"},
+	{"Fifth Circuit", "Stewart, Carl E.", "William J. Clinton"},
+	{"Fifth Circuit", "Richman, Priscilla", "George W. Bush"},
+	{"Fifth Circuit", "Elrod, Jennifer Walker", "George W. Bush"},
+	{"Fifth Circuit", "Southwick, Leslie", "George W. Bush"},
+	{"Fifth Circuit", "Haynes, Catharina", "George W. Bush"},
+	{"Fifth Circuit", "Graves, James Earl, Jr.", "Barack Obama"},
+	{"Fifth Circuit", "Higginson, Stephen Andrew", "Barack Obama"},
+	{"Fifth Circuit", "Willett, Don R.", "Donald J. Trump"},
+	{"Fifth Circuit", "Ho, James C.", "Donald J. Trump"},
+	{"Fifth Circuit", "Duncan, Stuart Kyle", "Donald J. Trump"},
+	{"Fifth Circuit", "Engelhardt, Kurt Damian", "Donald J. Trump"},
+	{"Fifth Circuit", "Oldham, Andrew Stephen", "Donald J. Trump"},
+	{"Fifth Circuit", "Wilson, Cory Todd", "Donald J. Trump"},
+	{"Fifth Circuit", "Douglas, Dana Marie", "Joseph R. Biden"},
+	{"Fifth Circuit", "Ramirez, Irma Carrillo", "Joseph R. Biden"},
+	{"Sixth Circuit", "Moore, Karen Nelson", "William J. Clinton"},
+	{"Sixth Circuit", "Clay, Eric L.", "William J. Clinton"},
+	{"Sixth Circuit", "Griffin, Richard Allen", "George W. Bush"},
+	{"Sixth Circuit", "Kethledge, Raymond M.", "George W. Bush"},
+	{"Sixth Circuit", "Thapar, Amul Roger", "Donald J. Trump"},
+	{"Sixth Circuit", "Bush, John Kenneth", "Donald J. Trump"},
+	{"Sixth Circuit", "Larsen, Joan Louise", "Donald J. Trump"},
+	{"Sixth Circuit", "Nalbandian, John Baylor", "Donald J. Trump"},
+	{"Sixth Circuit", "Readler, Chad Andrew", "Donald J. Trump"},
+	{"Sixth Circuit", "Murphy, Eric Earl", "Donald J. Trump"},
+	{"Sixth Circuit", "Davis, Stephanie Dawkins", "Joseph R. Biden"},
+	{"Sixth Circuit", "Mathis, Andre Bernard", "Joseph R. Biden"},
+	{"Sixth Circuit", "Bloomekatz, Rachel Sarah", "Joseph R. Biden"},
+	{"Sixth Circuit", "Ritz, Kevin Gafford", "Joseph R. Biden"},
+	{"Sixth Circuit", "Hermandorfer, Whitney Downs", "Donald J. Trump"},
+	{"Sixth Circuit", "Flowers, Benjamin Michael", "Donald J. Trump"},
+	{"Seventh Circuit", "Easterbrook, Frank Hoover", "Ronald Reagan"},
+	{"Seventh Circuit", "Brennan, Michael Brian", "Donald J. Trump"},
+	{"Seventh Circuit", "Scudder, Michael Yale, Jr.", "Donald J. Trump"},
+	{"Seventh Circuit", "St. Eve, Amy Joan", "Donald J. Trump"},
+	{"Seventh Circuit", "Kirsch, Thomas Lee II", "Donald J. Trump"},
+	{"Seventh Circuit", "Jackson-Akiwumi, Candace Rae", "Joseph R. Biden"},
+	{"Seventh Circuit", "Lee, John Zihun", "Joseph R. Biden"},
+	{"Seventh Circuit", "Pryor, Doris Lenea", "Joseph R. Biden"},
+	{"Seventh Circuit", "Kolar, Joshua Paul", "Joseph R. Biden"},
+	{"Seventh Circuit", "Maldonado, Nancy Lee", "Joseph R. Biden"},
+	{"Seventh Circuit", "Taibleson, Rebecca Liane", "Donald J. Trump"},
+	{"Eighth Circuit", "Loken, James B.", "George H.W. Bush"},
+	{"Eighth Circuit", "Smith, Lavenski R.", "George W. Bush"},
+	{"Eighth Circuit", "Colloton, Steven M.", "George W. Bush"},
+	{"Eighth Circuit", "Gruender, Raymond W.", "George W. Bush"},
+	{"Eighth Circuit", "Shepherd, Bobby E.", "George W. Bush"},
+	{"Eighth Circuit", "Kelly, Jane Louise", "Barack Obama"},
+	{"Eighth Circuit", "Grasz, Leonard Steven", "Donald J. Trump"},
+	{"Eighth Circuit", "Stras, David Ryan", "Donald J. Trump"},
+	{"Eighth Circuit", "Kobes, Jonathan Allen", "Donald J. Trump"},
+	{"Eighth Circuit", "Smith, Justin Daniel", "Donald J. Trump"},
+	{"Eighth Circuit", "Traynor, Daniel Mack", "Donald J. Trump"},
+	{"Ninth Circuit", "Wardlaw, Kim McLane", "William J. Clinton"},
+	{"Ninth Circuit", "Gould, Ronald Murray", "William J. Clinton"},
+	{"Ninth Circuit", "Rawlinson, Johnnie B.", "William J. Clinton"},
+	{"Ninth Circuit", "Callahan, Consuelo Maria", "George W. Bush"},
+	{"Ninth Circuit", "Smith, Milan Dale, Jr.", "George W. Bush"},
+	{"Ninth Circuit", "Murguia, Mary Helen", "Barack Obama"},
+	{"Ninth Circuit", "Christen, Morgan", "Barack Obama"},
+	{"Ninth Circuit", "Nguyen, Jacqueline Hong-Ngoc", "Barack Obama"},
+	{"Ninth Circuit", "Owens, John Byron", "Barack Obama"},
+	{"Ninth Circuit", "Friedland, Michelle Taryn", "Barack Obama"},
+	{"Ninth Circuit", "Bennett, Mark Jeremy", "Donald J. Trump"},
+	{"Ninth Circuit", "Nelson, Ryan Douglas", "Donald J. Trump"},
+	{"Ninth Circuit", "Miller, Eric David", "Donald J. Trump"},
+	{"Ninth Circuit", "Bade, Bridget Shelton", "Donald J. Trump"},
+	{"Ninth Circuit", "Collins, Daniel Paul", "Donald J. Trump"},
+	{"Ninth Circuit", "Lee, Kenneth Kiyul", "Donald J. Trump"},
+	{"Ninth Circuit", "Bress, Daniel Aaron", "Donald J. Trump"},
+	{"Ninth Circuit", "Forrest, Danielle Jo", "Donald J. Trump"},
+	{"Ninth Circuit", "Bumatay, Patrick Joseph", "Donald J. Trump"},
+	{"Ninth Circuit", "VanDyke, Lawrence James Christopher", "Donald J. Trump"},
+	{"Ninth Circuit", "Koh, Lucy Haeran", "Joseph R. Biden"},
+	{"Ninth Circuit", "Sung, Jennifer", "Joseph R. Biden"},
+	{"Ninth Circuit", "Sanchez, Gabriel Patrick", "Joseph R. Biden"},
+	{"Ninth Circuit", "Thomas, Holly Aiyisha", "Joseph R. Biden"},
+	{"Ninth Circuit", "Mendoza, Salvador, Jr.", "Joseph R. Biden"},
+	{"Ninth Circuit", "Desai, Roopali H.", "Joseph R. Biden"},
+	{"Ninth Circuit", "Johnstone, Anthony Devos", "Joseph R. Biden"},
+	{"Ninth Circuit", "de Alba, Ana Isabel", "Joseph R. Biden"},
+	{"Ninth Circuit", "Tung, Eric Chunyee", "Donald J. Trump"},
+	{"Tenth Circuit", "Hartz, Harris L.", "George W. Bush"},
+	{"Tenth Circuit", "Holmes, Jerome A.", "George W. Bush"},
+	{"Tenth Circuit", "Matheson, Scott Milne, Jr.", "Barack Obama"},
+	{"Tenth Circuit", "Bacharach, Robert Edwin", "Barack Obama"},
+	{"Tenth Circuit", "Phillips, Gregory Alan", "Barack Obama"},
+	{"Tenth Circuit", "McHugh, Carolyn Baldwin", "Barack Obama"},
+	{"Tenth Circuit", "Moritz, Nancy Louise", "Barack Obama"},
+	{"Tenth Circuit", "Eid, Allison Hartwell", "Donald J. Trump"},
+	{"Tenth Circuit", "Carson, Joel McElroy III", "Donald J. Trump"},
+	{"Tenth Circuit", "Rossman, Veronica Sophia", "Joseph R. Biden"},
+	{"Tenth Circuit", "Federico, Richard Edward Neel", "Joseph R. Biden"},
+	{"Tenth Circuit", "Domenico, Daniel Desmond", "Donald J. Trump"},
+	{"Eleventh Circuit", "Pryor, William Holcombe, Jr.", "George W. Bush"},
+	{"Eleventh Circuit", "Jordan, Adalberto Jose", "Barack Obama"},
+	{"Eleventh Circuit", "Rosenbaum, Robin Stacie", "Barack Obama"},
+	{"Eleventh Circuit", "Pryor, Jill Anne", "Barack Obama"},
+	{"Eleventh Circuit", "Newsom, Kevin Christopher", "Donald J. Trump"},
+	{"Eleventh Circuit", "Branch, Elizabeth Lee", "Donald J. Trump"},
+	{"Eleventh Circuit", "Grant, Britt Cagle", "Donald J. Trump"},
+	{"Eleventh Circuit", "Luck, Robert Joshua", "Donald J. Trump"},
+	{"Eleventh Circuit", "Lagoa, Barbara", "Donald J. Trump"},
+	{"Eleventh Circuit", "Brasher, Andrew Lynn", "Donald J. Trump"},
+	{"Eleventh Circuit", "Abudu, Nancy Gbana", "Joseph R. Biden"},
+	{"Eleventh Circuit", "Kidd, Embry Jerode", "Joseph R. Biden"},
+	{"Federal Circuit", "Newman, Pauline", "Ronald Reagan"},
+	{"Federal Circuit", "Lourie, Alan David", "George H.W. Bush"},
+	{"Federal Circuit", "Dyk, Timothy B.", "William J. Clinton"},
+	{"Federal Circuit", "Prost, Sharon", "George W. Bush"},
+	{"Federal Circuit", "Moore, Kimberly Ann", "George W. Bush"},
+	{"Federal Circuit", "Reyna, Jimmie V.", "Barack Obama"},
+	{"Federal Circuit", "Taranto, Richard Gary", "Barack Obama"},
+	{"Federal Circuit", "Chen, Raymond T.", "Barack Obama"},
+	{"Federal Circuit", "Hughes, Todd Michael", "Barack Obama"},
+	{"Federal Circuit", "Stoll, Kara Farnandez", "Barack Obama"},
+	{"Federal Circuit", "Cunningham, Tiffany Patrice", "Joseph R. Biden"},
+	{"Federal Circuit", "Stark, Leonard Philip", "Joseph R. Biden"},
+	{"Court of International Trade", "Barnett, Mark Allen", "Barack Obama"},
+	{"Court of International Trade", "Kelly, Claire Rita", "Barack Obama"},
+	{"Court of International Trade", "Groves, Jennifer Choe", "Barack Obama"},
+	{"Court of International Trade", "Katzmann, Gary S.", "Barack Obama"},
+	{"Court of International Trade", "Reif, Timothy Mark", "Donald J. Trump"},
+	{"Court of International Trade", "Baker, M. Miller", "Donald J. Trump"},
+	{"Court of International Trade", "Wang, Lisa Wen-Jia", "Joseph R. Biden"},
+	{"Court of International Trade", "Laroski, Joseph A., Jr.", "Joseph R. Biden"},
+	{"Court of International Trade", "Westercamp, Kara Marie", "Donald J. Trump"},
+}
+
+// judicialDistrictJudges are the district courts' judges in active
+// service by the president who appointed them, each counted once.
+var judicialDistrictJudges = []struct {
+	President string
+	Judges    int
+}{
+	{"Ronald Reagan", 5},
+	{"George H.W. Bush", 2},
+	{"William J. Clinton", 17},
+	{"George W. Bush", 58},
+	{"Barack Obama", 172},
+	{"Donald J. Trump", 212},
+	{"Joseph R. Biden", 183},
+}
+
 // The year to 30 September 2025, Judicial Business 2025: what each court
 // took in, each by kind as its table gives it.
 const (
@@ -412,9 +675,9 @@ func judicialDistrictPie(parent string) *Node {
 	id := parent + "/district-courts"
 	n := &Node{ID: id, Name: "District courts", Value: judicialDistrict, Unit: "judgeships",
 		Title:  "The district courts' " + num(judicialDistrict) + " judgeships, by circuit",
-		About:  fmt.Sprintf("The trial courts of the states, the District of Columbia and Puerto Rico, 91 districts, by the regional circuit whose court of appeals hears their appeals. Four of the judgeships are shared: one by Kentucky's two districts, two by Missouri's, one by Oklahoma's three. On 2 December 2026, %d were vacant, with %d nominees pending; the Administrative Office's list names each judge who left and each nominee.", judicialVacant, judicialNominees),
+		About:  fmt.Sprintf("The trial courts of the states, the District of Columbia and Puerto Rico, 91 districts, by the regional circuit whose court of appeals hears their appeals. Four of the judgeships are shared: one by Kentucky's two districts, two by Missouri's, one by Oklahoma's three. On 2 December 2026, %d were vacant, with %d nominees pending; the Administrative Office's list names each judge who left and each nominee. The Federal Judicial Center's directory names the judges in active service; the judges' pie counts them by the president who appointed them.", judicialVacant, judicialNominees),
 		Source: "judicial-district-judgeships", Where: "its column of judgeships authorized in 2024",
-		More: []string{"judicial-current-vacancies"}}
+		More: []string{"judicial-current-vacancies", "judicial-fjc"}}
 	var order []string
 	by := map[string][]judicialDistrictCourt{}
 	for _, d := range judicialDistricts {
@@ -489,9 +752,9 @@ func judicialAppealsPie(parent string) *Node {
 		cn := &Node{ID: id + "/" + slug(c.Name), Name: c.Name, Value: float64(c.Judgeships), Unit: "judges",
 			Figure: fmt.Sprintf("%s: %d appointed by Democratic presidents, %d by Republican", judicialJudgeships(c.Judgeships), c.Dem, c.Rep),
 			Title:  "The " + c.Name + "'s judges, by the party of the president who appointed them",
-			About:  fmt.Sprintf("The Court of Appeals for the %s: %s, all filled on 2 December 2026, by the party of the president who appointed each judge in active service, as the Federal Judicial Center's directory gives it.", c.Name, judicialJudgeships(c.Judgeships)),
+			About:  fmt.Sprintf("The Court of Appeals for the %s: %s, all filled on 2 December 2026, by the party of the president who appointed each judge in active service, as the Federal Judicial Center's directory gives it. Each party's slice names its judges, by the president who appointed them.", c.Name, judicialJudgeships(c.Judgeships)),
 			Source: "judicial-fjc", More: []string{"judicial-appeals-judgeships"}}
-		cn.Parts = judicialParties(cn.ID, c.Dem, c.Rep, "judges")
+		cn.Parts = judicialParties(cn.ID, c.Name, c.Dem, c.Rep, "judges")
 		n.Parts = append(n.Parts, cn)
 	}
 	sortParts(n.Parts)
@@ -515,21 +778,136 @@ func judicialPartyPie(id, name, unit, court string, seats int, about string) *No
 	if court == "Court of International Trade" {
 		n.More = []string{"judicial-judgeships", "judicial-cit-2025"}
 	}
-	n.Parts = judicialParties(id, dem, rep, unit)
+	n.Parts = judicialParties(id, court, dem, rep, unit)
+	if court == "Supreme Court" {
+		n.About += " Its justices, as the Court's list of its members names them, each with the year they took their seat and the president who appointed them:"
+		for _, j := range judicialJustices {
+			n.List = append(n.List, fmt.Sprintf("%s, %s, since %d (%s)", j.Name, j.Title, j.Seated, j.President))
+		}
+		n.More = append(n.More, "judicial-justices")
+		for _, p := range n.Parts {
+			p.More = []string{"judicial-justices"}
+		}
+	}
 	return n
 }
 
 // judicialParties are a court's judges by the party of the president who
-// appointed them, the more first.
-func judicialParties(parent string, dem, rep int, unit string) []*Node {
-	ps := []*Node{
-		{ID: parent + "/democratic", Name: "Democratic presidents", Value: float64(dem), Figure: judicialCount(dem, unit),
-			About: "Appointed by a Democratic president.", Source: "judicial-fjc"},
-		{ID: parent + "/republican", Name: "Republican presidents", Value: float64(rep), Figure: judicialCount(rep, unit),
-			About: "Appointed by a Republican president.", Source: "judicial-fjc"},
+// appointed them, the more first: each party's by name, with how many
+// each of its presidents appointed.
+func judicialParties(parent, court string, dem, rep int, unit string) []*Node {
+	var judges []judicialJudge
+	for _, j := range judicialServing() {
+		if j.Court == court {
+			judges = append(judges, j)
+		}
+	}
+	var ps []*Node
+	for _, party := range []struct {
+		name string
+		k    int
+	}{{"Democratic", dem}, {"Republican", rep}} {
+		pn := &Node{ID: parent + "/" + strings.ToLower(party.name), Name: party.name + " presidents", Value: float64(party.k),
+			Figure: judicialCount(party.k, unit), Source: "judicial-fjc"}
+		var by []string
+		for _, w := range judicialWho(judges, party.name) {
+			by = append(by, fmt.Sprintf("%d by %s", len(w.names), w.president))
+			for _, name := range w.names {
+				pn.List = append(pn.List, name+" ("+w.president+")")
+			}
+		}
+		namer := "the Federal Judicial Center's directory"
+		if court == "Supreme Court" {
+			namer = "the Court's list of its members"
+		}
+		pn.About = fmt.Sprintf("Appointed by %s presidents: %s. Each %s, as %s names them, with the president who appointed them:", party.name, judicialAnd(by), judicialOne(unit), namer)
+		ps = append(ps, pn)
 	}
 	sortParts(ps)
 	return ps
+}
+
+// judicialServing are the Article III judges in active service: the
+// justices, the judges named in judicialNamed, and the district courts'
+// judges, unnamed, by the president who appointed them.
+func judicialServing() []judicialJudge {
+	var all []judicialJudge
+	for _, j := range judicialJustices {
+		all = append(all, judicialJudge{"Supreme Court", j.Name, j.President})
+	}
+	all = append(all, judicialNamed...)
+	for _, d := range judicialDistrictJudges {
+		for range d.Judges {
+			all = append(all, judicialJudge{"District courts", "", d.President})
+		}
+	}
+	return all
+}
+
+// kind is a judge's court as judicialActive counts it.
+func (j judicialJudge) kind() string {
+	switch j.Court {
+	case "Supreme Court", "Court of International Trade", "District courts":
+		return j.Court
+	}
+	return "Courts of appeals"
+}
+
+// judicialParty is the party the directory gives a president.
+func judicialParty(president string) string {
+	for _, p := range judicialPresidents {
+		if p.Name == president {
+			return p.Party
+		}
+	}
+	return ""
+}
+
+// judicialAppointer is a president and the judges they appointed, in the
+// order of their commissions; a district court's judges are unnamed.
+type judicialAppointer struct {
+	president string
+	names     []string
+}
+
+// judicialWho are the judges a party's presidents appointed, by
+// president, the most first.
+func judicialWho(judges []judicialJudge, party string) []judicialAppointer {
+	var who []judicialAppointer
+	for _, p := range judicialPresidents {
+		if p.Party != party {
+			continue
+		}
+		w := judicialAppointer{president: p.Name}
+		for _, j := range judges {
+			if j.President == p.Name {
+				w.names = append(w.names, j.Name)
+			}
+		}
+		if len(w.names) > 0 {
+			who = append(who, w)
+		}
+	}
+	slices.SortStableFunc(who, func(a, b judicialAppointer) int { return len(b.names) - len(a.names) })
+	return who
+}
+
+// judicialPresidentsList is a List of how many judges each of a party's
+// presidents appointed, the most first: "Joseph R. Biden: 230 judges".
+func judicialPresidentsList(judges []judicialJudge, party, unit string) []string {
+	var list []string
+	for _, w := range judicialWho(judges, party) {
+		list = append(list, w.president+": "+judicialCount(len(w.names), unit))
+	}
+	return list
+}
+
+// judicialAnd joins words as a list in a sentence: "a, b and c".
+func judicialAnd(words []string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
 // judicialFilled is the 870 Article III judgeships, filled and vacant,
@@ -571,12 +949,13 @@ func judicialJudges(parent string) *Node {
 		Figure: num(dem+rep) + " in active service",
 		Title:  "The " + num(dem+rep) + " Article III judges in active service, by the party of the president who appointed them",
 		About:  fmt.Sprintf("The judges of the Supreme Court, the courts of appeals, the district courts and the Court of International Trade who had not taken senior status or left the bench, on the Federal Judicial Center's directory of 2 December 2026: %s, who fill %s of the %s judgeships, as the Administrative Office's count of %d vacancies also gives. The directory lists %d more judges in senior status. It names every judge and the president who appointed each.", num(dem+rep), num(dem+rep), num(judicialArticleIII), judicialVacant, judicialSeniorJudges),
-		Note:   "Judges who serve two or three districts of one state are listed once for each district; they are counted once. One court of appeals judge, first appointed during a recess of the Senate and then appointed again by a president of the other party, is counted with the first, as the directory's \"Party of Appointing President\" gives.",
+		Note:   "Judges who serve two or three districts of one state are listed once for each district; they are counted once. One judge of the Fourth Circuit, Gregory, Roger L., first appointed by William J. Clinton during a recess of the Senate and then appointed again by George W. Bush, is counted with the first, as the directory's \"Appointing President\" and \"Party of Appointing President\" give.",
 		Source: "judicial-fjc", More: []string{"judicial-vacancies"}}
+	all := judicialServing()
 	for _, party := range []struct{ id, name, adj string }{{"democratic", "Democratic presidents", "Democratic"}, {"republican", "Republican presidents", "Republican"}} {
 		pn := &Node{ID: id + "/" + party.id, Name: party.name, Unit: "judges",
 			Title:  "The judges appointed by " + party.adj + " presidents, by court",
-			Source: "judicial-fjc"}
+			Source: "judicial-fjc", List: judicialPresidentsList(all, party.adj, "judges")}
 		total := 0
 		for _, a := range judicialActive {
 			k := a.Dem
@@ -588,13 +967,20 @@ func judicialJudges(parent string) *Node {
 			if a.Court == "Supreme Court" {
 				unit = "justices"
 			}
+			var court []judicialJudge
+			for _, j := range all {
+				if j.kind() == a.Court {
+					court = append(court, j)
+				}
+			}
 			pn.Parts = append(pn.Parts, &Node{ID: pn.ID + "/" + slug(a.Court), Name: a.Court, Value: float64(k),
 				Figure: judicialCount(k, unit), Source: "judicial-fjc",
-				About: fmt.Sprintf("%s in active service on %s appointed by %s presidents.", judicialCount(k, unit), judicialThe(a.Court), party.adj)})
+				About: fmt.Sprintf("%s in active service on %s appointed by %s presidents, by president.", judicialCount(k, unit), judicialThe(a.Court), party.adj),
+				List:  judicialPresidentsList(court, party.adj, unit)})
 		}
 		sortParts(pn.Parts)
 		pn.Value, pn.Figure = float64(total), judicialCount(total, "judges")
-		pn.About = fmt.Sprintf("%s in active service appointed by %s presidents, by court.", judicialCount(total, "judges"), party.adj)
+		pn.About = fmt.Sprintf("%s in active service appointed by %s presidents, by court, and by president as the directory names them.", judicialCount(total, "judges"), party.adj)
 		n.Parts = append(n.Parts, pn)
 	}
 	sortParts(n.Parts)
