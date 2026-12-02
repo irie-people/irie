@@ -2,6 +2,7 @@ package schools
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -65,6 +66,37 @@ func TestPoliticsMoneyAddsUp(t *testing.T) {
 	}
 	cents("the presidential candidates by party", president, politicsPresidentTotal)
 
+	// Each party's rows of Presidential Table 1, its candidates by name and
+	// its others together, add to the party's receipts to the cent: 14 rows
+	// for the Republicans, 5 for the Democrats and 8 for the others, which
+	// name 24 of the 109 who filed.
+	rows := map[string]int{"Republicans": 14, "Democrats": 5, "Others": 8}
+	if len(politicsPresidentCandidates) != len(rows) {
+		t.Errorf("candidates for %d parties; the table has %d", len(politicsPresidentCandidates), len(rows))
+	}
+	filed, named := 0, 0
+	for _, p := range politicsPresident {
+		cs := politicsPresidentCandidates[p.Party]
+		if len(cs) != rows[p.Party] {
+			t.Errorf("%s: %d rows; the table prints %d", p.Party, len(cs), rows[p.Party])
+		}
+		var sum float64
+		for _, c := range cs {
+			if c.Name == "" || c.Filed < 1 || c.Receipts <= 0 {
+				t.Errorf("%s: row %q, %d filed, %.2f", p.Party, c.Name, c.Filed, c.Receipts)
+			}
+			sum += c.Receipts
+			filed += c.Filed
+			if c.Filed == 1 {
+				named++
+			}
+		}
+		cents("the candidates for President, "+p.Party, sum, p.Receipts)
+	}
+	if filed != 109 || named != 24 {
+		t.Errorf("the table names %d of %d who filed; it names 24 of 109", named, filed)
+	}
+
 	var parties float64
 	// The summary's table prints each party's total in millions: $1,614.2,
 	// $1,121.1 and $10.9.
@@ -109,6 +141,78 @@ func TestPoliticsMoneyAddsUp(t *testing.T) {
 		if f.Spent <= 0 || f.Spent*1e6 > f.Receipts {
 			t.Errorf("%s: spent %v million", f.Name, f.Spent)
 		}
+	}
+}
+
+// TestPoliticsTopCampaigns holds the campaigns named for each chamber to
+// the FEC's rankings (Congressional Candidate Tables 6a and 8a): ten
+// each, in order of what they received, within the chamber's total. The
+// House's three marked campaigns, its members who ran for the Senate, are
+// among the Senate's ten with the same receipts, and each chamber's card
+// lists its ten.
+func TestPoliticsTopCampaigns(t *testing.T) {
+	for _, c := range politicsChambers {
+		top, _ := politicsTop(c.Chamber)
+		if len(top) != 10 {
+			t.Errorf("%s: %d campaigns named; the card says ten", c.Chamber, len(top))
+		}
+		var sum float64
+		for i, x := range top {
+			if x.Name == "" || x.State == "" || x.Party == "" || x.Receipts <= 0 || (x.District == "") != (c.Chamber == "Senate") {
+				t.Errorf("%s: campaign %d, %+v", c.Chamber, i+1, x)
+			}
+			if i > 0 && x.Receipts > top[i-1].Receipts {
+				t.Errorf("%s: %s received more than the campaign ranked before it", c.Chamber, x.Name)
+			}
+			sum += x.Receipts
+		}
+		if sum >= c.Receipts {
+			t.Errorf("%s: its ten received %.2f of its %.2f", c.Chamber, sum, c.Receipts)
+		}
+	}
+	senate := map[string]float64{}
+	for _, x := range politicsSenateTop {
+		senate[x.Name] = x.Receipts
+		if x.Gone {
+			t.Errorf("%s: the Senate's table marks no campaign", x.Name)
+		}
+	}
+	gone := 0
+	for _, x := range politicsHouseTop {
+		if x.Gone {
+			gone++
+			if r, ok := senate[x.Name]; !ok || r != x.Receipts {
+				t.Errorf("%s: marked in the House's table, but not among the Senate's ten with %.2f", x.Name, x.Receipts)
+			}
+		}
+	}
+	if gone != 3 {
+		t.Errorf("%d House campaigns marked; Table 8a marks three of its ten", gone)
+	}
+	cards := 0
+	walk(politics(), nil, func(n, parent *Node) {
+		for _, c := range politicsChambers {
+			if n.ID != "politics/money/congress/"+slug(c.Chamber) {
+				continue
+			}
+			cards++
+			top, _ := politicsTop(c.Chamber)
+			if len(n.List) != len(top) {
+				t.Errorf("%s: its card lists %d campaigns", c.Chamber, len(n.List))
+				continue
+			}
+			for i, line := range n.List {
+				if !strings.HasPrefix(line, top[i].Name) || !strings.HasSuffix(line, politicsMillions(top[i].Receipts)) {
+					t.Errorf("%s: line %d, %q", c.Chamber, i+1, line)
+				}
+			}
+		}
+		if parent != nil && parent.ID == "politics/money/president" && len(n.Parts) != len(politicsPresidentCandidates[n.Name]) {
+			t.Errorf("%s: %d slices for its %d rows", n.ID, len(n.Parts), len(politicsPresidentCandidates[n.Name]))
+		}
+	})
+	if cards != 2 {
+		t.Errorf("%d chambers' cards", cards)
 	}
 }
 
