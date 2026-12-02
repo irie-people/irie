@@ -451,14 +451,63 @@ var (
 func moralsAbortion(parent string) *Node {
 	n := &Node{ID: parent + "/abortion", Name: "Abortion", Unit: "subjects",
 		Figure: "Roe v. Wade in 1973, overruled in 2022",
-		Title:  "Abortion: the states' laws as Dobbs v. Jackson Women's Health Organization and Roe v. Wade list them, CDC's count of 2022 by weeks of gestation, and what Americans answered",
-		About:  "In Roe v. Wade, decided on 22 January 1973, the Supreme Court held “A state criminal abortion statute of the current Texas type” to be “violative of the Due Process Clause of the Fourteenth Amendment”. In Dobbs v. Jackson Women's Health Organization, decided on 24 June 2022, it held: “We therefore hold that the Constitution does not confer a right to abortion. Roe and Casey must be overruled, and the authority to regulate abortion must be returned to the people and their elected representatives.” Casey is Planned Parenthood of Southeastern Pa. v. Casey, 505 U.S. 833 (1992). Beside the states' laws as the two opinions list them, CDC's latest count of abortions by weeks of gestation, for 2022, and two of the questions NORC's General Social Survey has asked.",
-		Note:   "No official source read counts the states' laws banning or limiting abortion since Dobbs, so no pie does. The Congressional Research Service's report State Laws Restricting or Prohibiting Abortion, updated on 1 September 2026, lists them by the stage of pregnancy they reach, without a count. It “does not address any exceptions to these restrictions”, and says: “some of the laws below may not currently be in effect due to court injunctions”, and “While CRS made every attempt to be comprehensive in its search and review, this report may not have captured some relevant statutes.”",
+		Title:  "Abortion: the states' laws as Dobbs v. Jackson Women's Health Organization and Roe v. Wade list them, their laws on insurance coverage in 2026, CDC's count of 2022 by weeks of gestation, and what Americans answered",
+		About:  "In Roe v. Wade, decided on 22 January 1973, the Supreme Court held “A state criminal abortion statute of the current Texas type” to be “violative of the Due Process Clause of the Fourteenth Amendment”. In Dobbs v. Jackson Women's Health Organization, decided on 24 June 2022, it held: “We therefore hold that the Constitution does not confer a right to abortion. Roe and Casey must be overruled, and the authority to regulate abortion must be returned to the people and their elected representatives.” Casey is Planned Parenthood of Southeastern Pa. v. Casey, 505 U.S. 833 (1992). Beside the states' laws as the two opinions list them, GAO's count of the states' laws of 2026 on whether the plans sold on the health insurance exchanges may cover abortion, CDC's latest count of abortions by weeks of gestation, for 2022, and two of the questions NORC's General Social Survey has asked.",
+		Note:   "No official source read counts the states' laws banning or limiting abortion since Dobbs, so no pie does; GAO's count of 2026 is of the states' laws on insurance coverage, and it says it did not review bans. The Congressional Research Service's report State Laws Restricting or Prohibiting Abortion, updated on 1 September 2026, lists them by the stage of pregnancy they reach, without a count. It “does not address any exceptions to these restrictions”, and says: “some of the laws below may not currently be in effect due to court injunctions”, and “While CRS made every attempt to be comprehensive in its search and review, this report may not have captured some relevant statutes.”",
 		Source: "morals-dobbs", Where: "597 U.S. 215, at 292", More: []string{"morals-roe", "morals-dobbs-slip", "morals-crs-state-laws"},
 	}
-	n.Parts = []*Node{moralsDobbsPie(n.ID), moralsRoePie(n.ID), moralsCDCPie(n.ID), moralsPollPie(n.ID, moralsPolls["ABANY"]), moralsPollPie(n.ID, moralsPolls["ABHLTH"])}
+	n.Parts = []*Node{moralsDobbsPie(n.ID), moralsRoePie(n.ID), moralsGAOPie(n.ID), moralsCDCPie(n.ID), moralsPollPie(n.ID, moralsPolls["ABANY"]), moralsPollPie(n.ID, moralsPolls["ABHLTH"])}
 	for _, p := range n.Parts {
 		p.Value = 1
+	}
+	return n
+}
+
+// moralsGAOCoverage are the states' laws of 2026 on whether the plans sold
+// on the health insurance exchanges may cover abortions beyond the federal
+// exceptions, by GAO's four kinds, named as its report's highlights name
+// them, with the states as its Table 2 marks them, the District of Columbia
+// among them, and the plans in them, all and those covering these
+// abortions, as the highlights count them.
+var moralsGAOCoverage = []struct {
+	Name           string
+	States         []string
+	Covering, QHPs int
+	About          string
+}{
+	{"Coverage prohibited", []string{"Arkansas", "Florida", "Idaho", "Kansas", "Kentucky", "Mississippi", "Missouri", "Montana",
+		"North Carolina", "North Dakota", "Ohio", "Oklahoma", "Pennsylvania", "South Carolina"}, 0, 2109,
+		"GAO: “14 states had laws that prohibit the coverage of non-excepted abortion services”; and “Five states have laws that are more restrictive than federal law (Kansas, Kentucky, Missouri, North Dakota, and Oklahoma).”"},
+	{"Coverage permitted in limited circumstances", []string{"Alabama", "Arizona", "Georgia", "Indiana", "Louisiana", "Nebraska",
+		"South Dakota", "Tennessee", "Texas", "Utah", "Wisconsin"}, 0, 2235,
+		"GAO: “Eleven states permit QHP coverage of non-excepted abortion services in limited circumstances, such as the following: services performed in the case of a fetus with a lethal defect; to increase the probability of a live birth; to save the life or preserve the health of an unborn child; or to prevent substantial and irreversible impairment of a pregnant woman's major bodily function.”"},
+	{"Coverage generally required", []string{"California", "Colorado", "Delaware", "Illinois", "Maine", "Maryland", "Massachusetts",
+		"Minnesota", "New Jersey", "New York", "Oregon", "Vermont", "Washington"}, 1609, 1620,
+		"GAO: “13 states had laws that generally require QHP coverage of non-excepted abortion services”; and “Consistent with federal law, QHPs may opt out of providing coverage for abortion services in certain circumstances.” For example, “Oregon granted a religious exemption from providing abortion services coverage to an issuer offering 11 QHPs in 2026, according to CMS officials.”"},
+	{"No laws regarding coverage", []string{"Alaska", "Connecticut", "District of Columbia", "Hawaii", "Iowa", "Michigan", "Nevada",
+		"New Hampshire", "New Mexico", "Rhode Island", "Virginia", "West Virginia", "Wyoming"}, 110, 691,
+		"GAO: “13 states did not have laws regarding QHP coverage of non-excepted abortion services.” They take in the District of Columbia, of which GAO's Table 2 says: “D.C. Code § 31–3834.03a requires individual and small group plans to cover abortion services. However, Washington, D.C., officials told us in July 2026 that they had not applied that requirement to QHPs.”"},
+}
+
+// moralsGAOTotal is the states GAO's Table 2 counts, the District of
+// Columbia among them: its total row prints 14, 11, 13 and 13. Of the
+// plans, its highlights print “1,719 of 6,655” covering these abortions.
+const (
+	moralsGAOTotal    = 51
+	moralsGAOQHPs     = 6655
+	moralsGAOCovering = 1719
+)
+
+func moralsGAOPie(parent string) *Node {
+	n := &Node{ID: parent + "/insurance-law-2026", Name: "Insurance law, 2026", Unit: "states",
+		Figure: fmt.Sprintf("%s prohibit the plans' coverage, %d generally require it", states(len(moralsGAOCoverage[0].States)), len(moralsGAOCoverage[2].States)),
+		Title:  "The states' laws of 2026 on whether the plans sold on the health insurance exchanges may cover abortion beyond the federal exceptions, as GAO counts them: insurance law, not a count of the states' abortion laws",
+		About:  "GAO, in Health Insurance Exchanges: Coverage of Non-Excepted Abortion Services by Qualified Health Plans in 2026, of 15 September 2026: “we reviewed relevant laws from every state and the District of Columbia regarding QHP coverage of these services.” QHPs, qualified health plans, are the plans sold on the health insurance exchanges. Federal law “prohibits the use of federal funds made available to offset the cost of QHP coverage—that is, any income-based tax credits and subsidies—to pay for certain abortion services”, and “For 2026, non-excepted abortion services are those abortion services performed except where the pregnancy is the result of an act of rape or incest, or the life of the pregnant woman would be endangered unless an abortion is performed.” So these are laws on insurance, not on abortion itself. GAO: “We did not review state laws related to the provision of abortion services, such as abortion bans or restrictions based on gestational duration.”",
+		Note:   "GAO counts the District of Columbia among the states, so its four counts make 51: its Table 1 lists it among the “13 States with No Laws About Such Coverage”. Each slice is named as the report's highlights name it, lists the states as its Table 2 marks them, and counts the plans as the highlights count them; its Table 3, of the plans in each state, adds up to the same counts. Of all the plans, GAO: “of the 6,655 QHPs in the individual market in the U.S. in 2026, about 26 percent covered non-excepted abortion services and about 74 percent did not.”",
+		Source: "morals-gao-2026", Where: "pages 1–5, and Table 2, pages 19–21", More: []string{"morals-gao-2026-page", "morals-gao-2026-accessible"}}
+	for _, k := range moralsGAOCoverage {
+		about := fmt.Sprintf("%s Plans covering these abortions in them in 2026, as GAO's highlights count them: %s of %s.", k.About, num(k.Covering), num(k.QHPs))
+		n.Parts = append(n.Parts, moralsSlice(n.ID, k.Name, k.States, about))
 	}
 	return n
 }
@@ -1274,6 +1323,15 @@ var moralsSources = []Source{
 	{ID: "morals-crs-state-laws", Title: "State Laws Restricting or Prohibiting Abortion (R47595), updated 1 September 2026",
 		By:  "Congressional Research Service",
 		URL: "https://www.congress.gov/crs_external_products/R/PDF/R47595/R47595.20.pdf", Read: "2026-12-02"},
+	{ID: "morals-gao-2026", Title: "Health Insurance Exchanges: Coverage of Non-Excepted Abortion Services by Qualified Health Plans in 2026 (GAO-26-108995), 15 September 2026",
+		By:  "U.S. Government Accountability Office",
+		URL: "https://www.gao.gov/assets/gao-26-108995.pdf", Read: "2026-12-02"},
+	{ID: "morals-gao-2026-page", Title: "GAO-26-108995: the report's page, with its highlights and their table of the states' laws and the plans",
+		By:  "U.S. Government Accountability Office",
+		URL: "https://www.gao.gov/products/gao-26-108995", Read: "2026-12-02"},
+	{ID: "morals-gao-2026-accessible", Title: "GAO-26-108995, the report's accessible version, read as a second copy",
+		By:  "U.S. Government Accountability Office",
+		URL: "https://www.gao.gov/assets/900/890046.pdf", Read: "2026-12-02"},
 	{ID: "morals-cdc-2022", Title: "Abortion Surveillance — United States, 2022 (MMWR Surveillance Summaries, vol. 73, no. 7, 28 November 2024)",
 		By:  "Centers for Disease Control and Prevention",
 		URL: "https://www.cdc.gov/mmwr/volumes/73/ss/ss7307a1.htm", Read: "2026-12-02"},
