@@ -2,20 +2,28 @@ package schools
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf16"
+
+	"github.com/irie-people/irie/internal/brand"
+	"github.com/irie-people/irie/internal/founding"
 )
 
 // Historical life-changing events (docs/proposals/american-pie.md), in
-// four pies, each counted from its official record: the servicemembers
+// five pies, each counted from its official record: the servicemembers
 // who died in the nation's wars, by the Department of Veterans Affairs'
 // fact sheet and the Defense Department's casualty report; the deaths in
 // five pandemics since 1918, by CDC's estimates and the National Center
 // for Health Statistics' count; the Great Depression's unemployment, by
-// the Bureau of Labor Statistics' estimates for 1929–1939; and the
+// the Bureau of Labor Statistics' estimates for 1929–1939; the
 // Constitution's 27 amendments, by when they were ratified, quoted from
-// the charters' copy. The tests hold every figure to its source's
-// printed totals.
+// the charters' copy; and the rights and ideas the charters name, by when
+// each first appears in them, read from the charters' own graph
+// (internal/founding). The tests hold every figure to its source's
+// printed totals, and every idea to the texts.
 
 func init() {
 	built["Historical life-changing events"] = events
@@ -24,11 +32,11 @@ func init() {
 
 func events() *Node {
 	n := &Node{ID: slug("Historical life-changing events"), Name: "Historical life-changing events", Unit: "subjects",
-		Figure: "Wars, pandemics, the Depression, 27 amendments",
-		Title:  "Historical life-changing events: wars, pandemics, the Depression and the amendments",
-		About:  "Four kinds of event that changed Americans' lives, each counted from its official record: the servicemembers who died in the nation's wars, from the Revolution to the operations since 2001; the deaths in five pandemics, from the influenza of 1918 to COVID-19; the Great Depression, by the share of the labor force out of work; and the Constitution's 27 amendments, by when each was ratified.",
+		Figure: "Wars, pandemics, the Depression, the amendments, the charters' ideas",
+		Title:  "Historical life-changing events: wars, pandemics, the Depression, the amendments and the charters' ideas",
+		About:  "Five kinds of event that changed Americans' lives, each counted from its record: the servicemembers who died in the nation's wars, from the Revolution to the operations since 2001; the deaths in five pandemics, from the influenza of 1918 to COVID-19; the Great Depression, by the share of the labor force out of work; the Constitution's 27 amendments, by when each was ratified; and the rights and ideas the charters name, by when each first appears in them.",
 	}
-	n.Parts = []*Node{eventsWarsPie(n.ID), eventsPandemicsPie(n.ID), eventsDepressionPie(n.ID), eventsAmendmentsPie(n.ID)}
+	n.Parts = []*Node{eventsWarsPie(n.ID), eventsPandemicsPie(n.ID), eventsDepressionPie(n.ID), eventsAmendmentsPie(n.ID), eventsIdeasPie(n.ID)}
 	for _, p := range n.Parts {
 		p.Value = 1
 	}
@@ -549,6 +557,177 @@ func eventsAmendmentIndex(number string) int {
 	return -1
 }
 
+// ---- The charters' ideas ----------------------------------------------------
+
+// eventsIdea is where one of the rights and ideas the charters name
+// (internal/founding, ideas.go) first appears in them: the first text, by
+// its date, in whose own words the charters' graph finds the idea, each
+// of the Constitution's amendments dated by the day it was ratified, and
+// the words found there, as the text has them.
+type eventsIdea struct {
+	Idea  founding.Idea
+	Doc   string // the text's id
+	Title string // the text's title
+	Lane  string // where the text was made, as the graph's lanes name it
+	Date  string // the text's date, or its amendment's
+	Part  string // the amendment, where the words are in one
+	Words []string
+}
+
+// eventsIdeas are the charters' ideas, each where it first appears, in the
+// order the charters list them, read once from the charters' graph: its
+// texts are built into the program and never change while it runs.
+var eventsIdeas = sync.OnceValues(eventsFindIdeas)
+
+func eventsFindIdeas() ([]eventsIdea, error) {
+	docs, err := founding.Load()
+	if err != nil {
+		return nil, err
+	}
+	g, err := founding.BuildGraph(docs)
+	if err != nil {
+		return nil, err
+	}
+	nodes := map[string]founding.GraphNode{}
+	for _, n := range g.Nodes {
+		nodes[n.ID] = n
+	}
+	// at is each text's place among the texts, which Load gives by date.
+	at := map[string]int{}
+	for i, d := range docs {
+		at[d.ID] = i
+	}
+	lanes := map[string]string{}
+	for _, l := range founding.Lanes {
+		lanes[l.ID] = l.Name
+	}
+	first := map[string]eventsIdea{}
+	for _, tie := range g.Ties {
+		if tie.How != "names" {
+			continue
+		}
+		from := nodes[tie.From]
+		doc := from.ID
+		if from.Kind == "part" {
+			doc = from.Doc
+		}
+		i, ok := at[doc]
+		if !ok {
+			return nil, fmt.Errorf("the tie %s → %s names no text", tie.From, tie.To)
+		}
+		d := docs[i]
+		e := eventsIdea{Doc: doc, Title: d.Title, Lane: lanes[nodes[doc].Lane], Date: d.When}
+		if doc == "constitution" {
+			for p := from; p.Kind == "part"; p = nodes[p.Up] {
+				if a := eventsAmendmentIndex(strings.TrimPrefix(p.Name, "Amendment ")); p.Up == "constitution/amendments" && a >= 0 {
+					e.Date, e.Part = eventsAmendments[a].Ratified, p.Name
+				}
+			}
+		}
+		if was, seen := first[tie.To]; seen && (was.Date < e.Date || was.Date == e.Date && at[was.Doc] <= i) {
+			continue
+		}
+		for _, m := range tie.Marks {
+			text := utf16.Encode([]rune(d.Blocks[m[0]].Text))
+			w := string(utf16.Decode(text[m[1]:m[2]]))
+			if !slices.ContainsFunc(e.Words, func(x string) bool { return strings.EqualFold(x, w) }) {
+				e.Words = append(e.Words, w)
+			}
+		}
+		first[tie.To] = e
+	}
+	var out []eventsIdea
+	for _, idea := range founding.Ideas {
+		e, ok := first[idea.ID]
+		if !ok {
+			return nil, fmt.Errorf("no text names %s", idea.ID)
+		}
+		e.Idea = idea
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// eventsIdeasPie is the charters' rights and ideas by the century each
+// first appears in them, and, another way to count them, by where the
+// text it first appears in was made.
+func eventsIdeasPie(parent string) *Node {
+	ideas, err := eventsIdeas()
+	if err != nil {
+		panic(err)
+	}
+	ideas = slices.Clone(ideas)
+	slices.SortStableFunc(ideas, func(a, b eventsIdea) int { return strings.Compare(a.Date, b.Date) })
+	from, to := ideas[0].Date[:4], ideas[len(ideas)-1].Date[:4]
+	n := &Node{ID: parent + "/the-charters-ideas", Name: "The charters' ideas", Unit: "ideas",
+		Figure: fmt.Sprintf("%d rights and ideas, first named %s–%s", len(ideas), from, to),
+		Title:  fmt.Sprintf("The %d rights and ideas the charters name, by the century each first appears in them", len(ideas)),
+		About:  fmt.Sprintf("The charters are the %d texts of rights, from Magna Carta to the Convention on the Rights of Persons with Disabilities, kept word for word from the bodies that keep them, and their graph names %d rights and ideas in them, from freedom of speech to the right to alter or abolish a government, each where its words are in a text's own passages. Each idea is dated here by the first text, in the order of their dates, in which the graph finds it: a text by its date, and each of the Constitution's amendments by the day it was ratified. Each slice lists its ideas, with the text, its date and the words found.", len(founding.Documents), len(ideas)),
+		Note:   "An idea is dated where its words first appear, which is not always where a right was first granted or guarded: the first passage on women is Magna Carta's “No one shall be arrested or imprisoned upon the appeal of a woman, for the death of any other than her husband.” The words for each idea are the graph's, chosen from the texts to find the passages that grant, guard or name it. The charters hold no text between Magna Carta's issue of 1297 and the Mayflower Compact of 1620.",
+		Source: "events-charters"}
+	n.Parts = eventsIdeasBy(n.ID, ideas, func(e eventsIdea) string { return fmt.Sprintf("The %s00s", e.Date[:2]) })
+	where := &Node{ID: n.ID + "/where", Name: "Where the texts were made", Unit: "ideas", Value: float64(len(ideas)),
+		Figure: fmt.Sprintf("%d rights and ideas", len(ideas)),
+		Title:  fmt.Sprintf("The %d rights and ideas the charters name, by where the text each first appears in was made", len(ideas)),
+		About:  "The places are the charters' graph's: each text is in the row of its timeline where it was made.",
+		Source: "events-charters"}
+	where.Parts = eventsIdeasBy(where.ID, ideas, func(e eventsIdea) string { return e.Lane })
+	n.Also = []*Node{where}
+	return n
+}
+
+// eventsIdeasBy groups ideas, in the order of their dates, each group a
+// slice listing its ideas, in the order of the first idea of each.
+func eventsIdeasBy(parent string, ideas []eventsIdea, group func(eventsIdea) string) []*Node {
+	var out []*Node
+	slice := map[string]*Node{}
+	texts := map[string][]string{}
+	count := map[string]int{}
+	for _, e := range ideas {
+		name := group(e)
+		s, ok := slice[name]
+		if !ok {
+			s = &Node{ID: parent + "/" + slug(name), Name: name}
+			slice[name] = s
+			out = append(out, s)
+		}
+		s.Value++
+		var quotes []string
+		for _, w := range e.Words {
+			quotes = append(quotes, "“"+w+"”")
+		}
+		at := e.Title + ", " + eventsDay(e.Date)
+		if e.Part != "" {
+			at = e.Title + ", " + e.Part + ", ratified " + eventsDay(e.Date)
+		}
+		s.List = append(s.List, e.Idea.Name+": "+eventsThe(at)+": "+strings.Join(quotes, ", "))
+		if count[name+"|"+e.Title]++; count[name+"|"+e.Title] == 1 {
+			texts[name] = append(texts[name], e.Title)
+		}
+	}
+	for _, s := range out {
+		s.Figure = fmt.Sprintf("%d %s", int(s.Value), map[bool]string{true: "idea", false: "ideas"}[s.Value == 1])
+		var says []string
+		for _, t := range texts[s.Name] {
+			says = append(says, fmt.Sprintf("%s (%d)", eventsThe(t), count[s.Name+"|"+t]))
+		}
+		if k := len(says) - 1; k > 0 {
+			says = append(says[:k-1], says[k-1]+" and "+says[k])
+		}
+		s.About = "First in " + strings.Join(says, ", ") + "."
+	}
+	return out
+}
+
+// eventsThe writes a title as a sentence has it, "The Mayflower Compact" as
+// "the Mayflower Compact".
+func eventsThe(s string) string {
+	if t, ok := strings.CutPrefix(s, "The "); ok {
+		return "the " + t
+	}
+	return s
+}
+
 // eventsSources are the sources of Historical life-changing events.
 var eventsSources = []Source{
 	{ID: "events-va-wars", Title: "America's Wars",
@@ -590,4 +769,7 @@ var eventsSources = []Source{
 	{ID: "events-nara-bill-of-rights", Title: "The Bill of Rights: A Transcription",
 		By:  "National Archives",
 		URL: "https://www.archives.gov/founding-docs/bill-of-rights-transcript", Read: "2026-12-02"},
+	{ID: "events-charters", Title: "The charters: the texts of rights word for word, and their graph of the rights and ideas they name",
+		By:  brand.Name + " People",
+		URL: "https://irie-people.github.io/charters/", Read: "2026-12-02"},
 }

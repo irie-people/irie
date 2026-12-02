@@ -171,13 +171,141 @@ func TestEventsAmendmentsAreTheConstitutions(t *testing.T) {
 	}
 }
 
+// TestEventsIdeasFirstAppear: each of the charters' ideas is dated by the
+// earliest text whose words the graph finds it in, an amendment of the
+// Constitution by the day it was ratified; the words are in that text
+// word for word; and both of the pie's ways of counting hold every idea
+// once, in the slice its date or its text's place says.
+func TestEventsIdeasFirstAppear(t *testing.T) {
+	ideas, err := eventsIdeas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ideas) != len(founding.Ideas) || len(ideas) != 42 {
+		t.Fatalf("%d ideas dated, of %d; the doc counts 42", len(ideas), len(founding.Ideas))
+	}
+	docs, err := founding.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := founding.BuildGraph(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	when, file, all := map[string]string{}, map[string]string{}, ""
+	fs := files(t, founding.Skill)
+	for _, d := range founding.Documents {
+		when[d.ID], file[d.ID] = d.When, string(fs[d.File])
+		all += file[d.ID] + "\n"
+	}
+	doc := map[string]string{}
+	for _, n := range g.Nodes {
+		doc[n.ID] = n.Doc
+		if n.Kind == "text" {
+			doc[n.ID] = n.ID
+		}
+	}
+	// The day each tie's words are of, the amendments' found by their ids.
+	day := func(from string) string {
+		if rest, ok := strings.CutPrefix(from, "constitution/amendments/amendment-"); ok {
+			number, _, _ := strings.Cut(rest, "/")
+			return eventsAmendments[eventsAmendmentIndex(strings.ToUpper(number))].Ratified
+		}
+		return when[doc[from]]
+	}
+	first := map[string]eventsIdea{}
+	for i, e := range ideas {
+		first[e.Idea.ID] = e
+		if e.Idea.ID != founding.Ideas[i].ID {
+			t.Errorf("idea %d is %s, not %s", i, e.Idea.ID, founding.Ideas[i].ID)
+		}
+		if len(e.Words) == 0 {
+			t.Errorf("%s: no words", e.Idea.ID)
+		}
+		for _, w := range e.Words {
+			if !strings.Contains(file[e.Doc], w) {
+				t.Errorf("%s: %q isn't in %s", e.Idea.ID, w, e.Doc)
+			}
+		}
+		if want := when[e.Doc]; e.Part == "" && e.Date != want || e.Part != "" && e.Date != eventsAmendments[eventsAmendmentIndex(strings.TrimPrefix(e.Part, "Amendment "))].Ratified {
+			t.Errorf("%s: dated %s, in %s %s", e.Idea.ID, e.Date, e.Doc, e.Part)
+		}
+	}
+	named, met := 0, map[string]bool{}
+	for _, tie := range g.Ties {
+		if tie.How != "names" {
+			continue
+		}
+		named++
+		e := first[tie.To]
+		if day(tie.From) < e.Date {
+			t.Errorf("%s: %s names it on %s, before %s's %s", tie.To, tie.From, day(tie.From), e.Doc, e.Date)
+		}
+		if day(tie.From) == e.Date && doc[tie.From] == e.Doc {
+			met[tie.To] = true
+		}
+	}
+	if named < len(ideas) {
+		t.Fatalf("%d ties name an idea", named)
+	}
+	for _, e := range ideas {
+		if !met[e.Idea.ID] {
+			t.Errorf("%s: no tie from %s names it on %s", e.Idea.ID, e.Doc, e.Date)
+		}
+	}
+	// Anchors: the oldest text, and the one idea an amendment dates.
+	if e := first["idea/due-process"]; e.Doc != "magna-carta" || e.Date != "1215-06-15" {
+		t.Errorf("due process: %s, %s", e.Doc, e.Date)
+	}
+	if e := first["idea/discrimination"]; e.Doc != "constitution" || e.Part != "Amendment XV" || e.Date != "1870-02-03" {
+		t.Errorf("against discrimination: %s, %s, %s", e.Doc, e.Part, e.Date)
+	}
+	pie := eventsIdeasPie("historical-life-changing-events")
+	for _, quote := range quoted(pie.About + pie.Note) {
+		if !strings.Contains(all, quote) {
+			t.Errorf("%q isn't in the charters", quote)
+		}
+	}
+	if e := first["idea/women"]; e.Doc != "magna-carta" || !strings.Contains(pie.Note, "Magna Carta") {
+		t.Errorf("the note names Magna Carta's chapter on women; women first appear in %s", e.Doc)
+	}
+	for _, p := range []*Node{pie, pie.Also[0]} {
+		listed := map[string]int{}
+		for _, s := range p.Parts {
+			if len(s.List) != int(s.Value) {
+				t.Errorf("%s: %d listed of %v", s.ID, len(s.List), s.Value)
+			}
+			for _, l := range s.List {
+				name, _, _ := strings.Cut(l, ": ")
+				listed[name]++
+				for _, e := range ideas {
+					if e.Idea.Name != name {
+						continue
+					}
+					if want := fmt.Sprintf("The %s00s", e.Date[:2]); p == pie && s.Name != want {
+						t.Errorf("%s: in %s, dated %s", name, s.Name, e.Date)
+					}
+					if p != pie && s.Name != e.Lane {
+						t.Errorf("%s: in %s, its text in %s", name, s.Name, e.Lane)
+					}
+				}
+			}
+		}
+		for _, e := range ideas {
+			if listed[e.Idea.Name] != 1 {
+				t.Errorf("%s: %s lists %s %d times", p.ID, p.Name, e.Idea.Name, listed[e.Idea.Name])
+			}
+		}
+	}
+}
+
 // TestEventsQuoteTheirTexts: every quotation on a card that names its
-// texts is in one of them word for word, and the slice's four pies are
+// texts is in one of them word for word, and the slice's five pies are
 // each in its parent's unit, adding up wherever a pie counts what its
 // parent counts.
 func TestEventsQuoteTheirTexts(t *testing.T) {
 	root := events()
-	if len(root.Parts) != 4 {
+	if len(root.Parts) != 5 {
 		t.Fatalf("%d pies", len(root.Parts))
 	}
 	walk(root, nil, func(n, parent *Node) {
