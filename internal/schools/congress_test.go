@@ -121,6 +121,32 @@ func TestTheLegislativeBranch(t *testing.T) {
 			t.Errorf("%s: %d states, %v people of %v", f.ID, len(f.Parts), sum(f.Parts), f.Value)
 		}
 	}
+	// Every seat is named on its state's card, or on its holder's, and
+	// every senator on their state's.
+	for _, d := range h.Parts {
+		for _, st := range d.Parts {
+			named := len(st.List)
+			for _, p := range st.Parts {
+				if float64(len(p.List)) != p.Value {
+					t.Errorf("%s: %d named of %v seats", p.ID, len(p.List), p.Value)
+				}
+				named += len(p.List)
+			}
+			if float64(named) != st.Value {
+				t.Errorf("%s: %d named of %v seats", st.ID, named, st.Value)
+			}
+		}
+	}
+	if len(h.List) != Delegates {
+		t.Errorf("the House's card names %d delegates of %d", len(h.List), Delegates)
+	}
+	for _, f := range s.Parts {
+		for _, st := range f.Parts {
+			if len(st.List) != 2 {
+				t.Errorf("%s: %d senators named", st.ID, len(st.List))
+			}
+		}
+	}
 	// The shares the research found: the 10 largest states, the 10
 	// smallest and the 25 smallest.
 	for _, want := range []string{"hold 54.2% of the people", "hold 2.9%", "hold 16.2%"} {
@@ -142,5 +168,64 @@ func TestTheLegislativeBranch(t *testing.T) {
 	}
 	if sum(h.Also[0].Parts) != HouseSeats || sum(s.Also[0].Parts) != SenateSeats {
 		t.Errorf("by party: House %v, Senate %v", sum(h.Also[0].Parts), sum(s.Also[0].Parts))
+	}
+}
+
+// TestTheMembersFillTheSeats holds the members named to the seats: each
+// state's members by party are its seats by who holds them, its vacancies
+// its vacant seats, and every seat is named once.
+func TestTheMembersFillTheSeats(t *testing.T) {
+	type key struct {
+		state string
+		party byte
+	}
+	house, senate, vacant := map[key]int{}, map[key]int{}, map[string]int{}
+	seen := map[string]bool{}
+	for _, ms := range [][]Member{Representatives, HouseVacancies} {
+		for _, m := range ms {
+			seat := m.State + " " + m.District
+			if seen[seat] || m.District == "" {
+				t.Errorf("the House's %q is named twice, or has no district", seat)
+			}
+			seen[seat] = true
+			if m.Name == "" {
+				vacant[m.State]++
+			} else {
+				house[key{m.State, m.Party}]++
+			}
+		}
+	}
+	names := map[string]bool{}
+	for _, m := range append(append([]Member(nil), Senators...), DelegateMembers...) {
+		if m.Name == "" || names[m.Name] {
+			t.Errorf("%q in %s is empty, or named twice", m.Name, m.State)
+		}
+		names[m.Name] = true
+		partyOf(m)
+	}
+	for _, m := range Senators {
+		senate[key{m.State, m.Party}]++
+	}
+	for _, s := range States {
+		for _, p := range []struct {
+			party      byte
+			house, sen int
+		}{{'R', s.House.R, s.Senate.R}, {'D', s.House.D, s.Senate.D}, {'I', s.House.I, s.Senate.I}} {
+			if got := house[key{s.State, p.party}]; got != p.house {
+				t.Errorf("%s: %d of the House's members named with party %c, %d seats", s.State, got, p.party, p.house)
+			}
+			if got := senate[key{s.State, p.party}]; got != p.sen {
+				t.Errorf("%s: %d senators named with party %c, %d seats", s.State, got, p.party, p.sen)
+			}
+		}
+		if vacant[s.State] != s.House.Vacant {
+			t.Errorf("%s: %d vacancies named, %d seats vacant", s.State, vacant[s.State], s.House.Vacant)
+		}
+	}
+	if n := len(Representatives) + len(HouseVacancies); n != HouseSeats {
+		t.Errorf("the House: %d seats named of %d", n, HouseSeats)
+	}
+	if len(Senators) != SenateSeats || len(DelegateMembers) != Delegates {
+		t.Errorf("%d senators named of %d, %d delegates of %d", len(Senators), SenateSeats, len(DelegateMembers), Delegates)
 	}
 }

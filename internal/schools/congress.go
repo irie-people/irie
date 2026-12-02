@@ -4,9 +4,9 @@ package schools
 // (docs/proposals/american-pie.md): the states' people and House seats by
 // the 2020 census, who held the seats on the House's and the Senate's own
 // lists, and what became of the 118th Congress's bills. The tests hold
-// them to the census table's printed totals and to each other. Members
-// stay unnamed, as everyone does in the repository (AGENTS.md); the
-// lists the cards link to name them.
+// them to the census table's printed totals and to each other. The
+// members are named in congressmembers.go, as AGENTS.md allows for public
+// officials.
 
 // Party is seats by who holds them: Republicans, Democrats, independents,
 // and seats vacant.

@@ -40,6 +40,13 @@ func house(parent string) *Node {
 		Source: "census-apportionment-2020", Where: "Table 1 and its footnote 2",
 		More: []string{"census-divisions", "clerk-members"},
 	}
+	for _, m := range DelegateMembers {
+		role := m.District
+		if role == "Delegate" {
+			role = "delegate"
+		}
+		n.List = append(n.List, fmt.Sprintf("%s (%s): %s, %s", m.State, role, m.Name, partyOf(m).one))
+	}
 	for _, d := range Divisions {
 		var ss []StateSeats
 		for _, s := range States {
@@ -82,12 +89,13 @@ func houseState(parent string, s StateSeats) *Node {
 	hs := holders(s.House)
 	if len(hs) < 2 {
 		n.About = join(n.About, seatNotes("House", s.State, ""))
+		n.List = houseSeats(s.State, "")
 		return n
 	}
 	n.Unit, n.Title = "seats", s.State+"'s "+seats(s.Seats)+" in the House, by who holds them"
 	for _, h := range hs {
 		n.Parts = append(n.Parts, &Node{ID: n.ID + "/" + h.id, Name: h.name, Value: float64(h.n), Figure: seats(h.n),
-			About: seatNotes("House", s.State, h.id), Source: "clerk-members"})
+			About: seatNotes("House", s.State, h.id), List: houseSeats(s.State, h.id), Source: "clerk-members"})
 	}
 	return n
 }
@@ -134,6 +142,7 @@ func senate(parent string) *Node {
 				Figure: num(s.People) + " people; 2 senators: " + partyText(s.Senate),
 				About: join(fmt.Sprintf("%s: %s people by the 2020 census, %s of the 50 states', with 2 of the Senate's 100 seats and %d of the House's 435. Its senators on the Senate's list: %s.",
 					s.State, num(s.People), pct(s.People, ApportionmentPopulation), s.Seats, partyText(s.Senate)), seatNotes("Senate", s.State, "")),
+				List:   senators(s.State),
 				Source: "census-apportionment-2020", Where: "Table 1", More: []string{"senate-members"}})
 		}
 		n.Parts = append(n.Parts, fn)
@@ -295,6 +304,53 @@ func seatNotes(chamber, state, holder string) string {
 		}
 	}
 	return strings.Join(out, " ")
+}
+
+// partyOf is the holder a member counts under: their party, or vacant
+// for a vacant seat.
+func partyOf(m Member) holder {
+	id := map[byte]string{'R': "republicans", 'D': "democrats", 'I': "independents", 0: "vacant"}[m.Party]
+	for _, h := range holderKinds {
+		if h.id == id {
+			return h
+		}
+	}
+	panic(fmt.Sprintf("no holder for %s's party %q", m.Name, m.Party))
+}
+
+// houseSeats names a state's House seats held by the holder id, or all
+// of them for "", in the Clerk's order: "1st district: Barry Moore",
+// "At large: …", "20th district: vacant".
+func houseSeats(state, id string) []string {
+	var out []string
+	for _, ms := range [][]Member{Representatives, HouseVacancies} {
+		for _, m := range ms {
+			if m.State != state || (id != "" && partyOf(m).id != id) {
+				continue
+			}
+			d := m.District + " district"
+			if m.District == "At Large" {
+				d = "At large"
+			}
+			who := m.Name
+			if who == "" {
+				who = "vacant"
+			}
+			out = append(out, d+": "+who)
+		}
+	}
+	return out
+}
+
+// senators names a state's senators: "Angus S. King, Jr., independent".
+func senators(state string) []string {
+	var out []string
+	for _, m := range Senators {
+		if m.State == state {
+			out = append(out, m.Name+", "+partyOf(m).one)
+		}
+	}
+	return out
 }
 
 // seats says n seats: "1 seat", "52 seats".
