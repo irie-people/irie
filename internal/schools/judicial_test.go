@@ -2,6 +2,7 @@ package schools
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -263,9 +264,9 @@ func TestTheTermAddsUp(t *testing.T) {
 }
 
 // TestTheJudgesAreNamed: the justices are the nine the Court lists; every
-// judge named is named once; the named judges of each court of appeals and
-// the Court of International Trade, the justices, and the district courts'
-// judges by president make each court's count by party; and every list of
+// judge in active service is named, once; the named judges of each court
+// of appeals, and of each kind of court, make its count by party; and
+// every list of
 // presidents under a party's slice holds as many judges as the slice,
 // each appointed by a president of that party, with a name for each where
 // it names them.
@@ -304,7 +305,7 @@ func TestTheJudgesAreNamed(t *testing.T) {
 			t.Errorf("%s: no party for %s", j.Name, j.President)
 		}
 	}
-	if len(seen) != judicialSupreme+judicialRegional+judicialFederal+judicialTrade {
+	if len(seen) != judicialSupreme+judicialRegional+judicialFederal+judicialTrade+judicialDistrict-judicialVacant {
 		t.Errorf("%d judges named", len(seen))
 	}
 	for _, c := range judicialCircuits {
@@ -397,5 +398,139 @@ func TestTheJudgesAreNamed(t *testing.T) {
 	// International Trade's 4, and the judges' pie's 2 and 8.
 	if lists != 26+4+2+8 {
 		t.Errorf("%d lists of presidents", lists)
+	}
+}
+
+// TestTheDistrictJudgesAreNamed: the district courts' judges are named
+// under the rows of the Administrative Office's table, as many in each as
+// its judgeships less its vacancies, but in the four districts where the
+// directory lists one more or one fewer, which net to none; 649 in all,
+// the 673 judgeships less the 24 vacant, as many by each president as the
+// directory's export counts. Each district's card lists its judges, one to
+// a line with the president who appointed them, as many by each president
+// and party as its card says, and only the four have a note on why.
+func TestTheDistrictJudgesAreNamed(t *testing.T) {
+	rows := map[string]judicialDistrictCourt{}
+	for _, d := range judicialDistricts {
+		rows[d.Name] = d
+	}
+	extra := map[string]int{}
+	net := 0
+	for _, x := range judicialDiffer {
+		d, ok := rows[x.District]
+		if !ok || d.Territorial || x.Extra != 1 && x.Extra != -1 || x.Why == "" || len(x.Sources) == 0 || extra[x.District] != 0 {
+			t.Errorf("%+v", x)
+		}
+		extra[x.District] = x.Extra
+		net += x.Extra
+	}
+	if len(judicialDiffer) != 4 || net != 0 {
+		t.Errorf("%d districts differ, by %d", len(judicialDiffer), net)
+	}
+	in := map[string][]judicialJudge{}
+	by := map[string]int{}
+	for _, j := range judicialDistrictNamed {
+		if d, ok := rows[j.Court]; !ok || d.Territorial || j.Name == "" || judicialParty(j.President) == "" || j.kind() != "District courts" {
+			t.Errorf("%+v", j)
+		}
+		in[j.Court] = append(in[j.Court], j)
+		by[j.President]++
+	}
+	for _, d := range judicialDistricts {
+		if d.Territorial {
+			continue
+		}
+		if want := d.Judgeships - d.Vacant + extra[d.Name]; len(in[d.Name]) != want {
+			t.Errorf("%s: %d named; %d judgeships, %d vacant, %+d on the directory", d.Name, len(in[d.Name]), d.Judgeships, d.Vacant, extra[d.Name])
+		}
+	}
+	if len(judicialDistrictNamed) != judicialDistrict-judicialVacant {
+		t.Errorf("%d district judges named, of %d judgeships less %d vacant", len(judicialDistrictNamed), judicialDistrict, judicialVacant)
+	}
+	// The export's district judges in active service by the president who
+	// appointed them, each counted once.
+	export := map[string]int{"Ronald Reagan": 5, "George H.W. Bush": 2, "William J. Clinton": 17, "George W. Bush": 58, "Barack Obama": 172, "Donald J. Trump": 212, "Joseph R. Biden": 183}
+	if !maps.Equal(by, export) {
+		t.Errorf("by president: %v, the export %v", by, export)
+	}
+
+	slugs := map[string]judicialDistrictCourt{}
+	for _, d := range judicialDistricts {
+		slugs[slug(d.Name)] = d
+	}
+	named := regexp.MustCompile(`^(.+) \(([^()]+)\)$`)
+	clause := regexp.MustCompile(`(\d+) (?:appointed )?by (?:a )?(Democratic|Republican) presidents? \(([^()]+)\)`)
+	cards := 0
+	walk(judicial(), nil, func(c, _ *Node) {
+		if !strings.HasPrefix(c.ID, "judicial-branch/courts/district-courts/") || len(c.Parts) > 0 {
+			return
+		}
+		d, ok := slugs[c.ID[strings.LastIndex(c.ID, "/")+1:]]
+		if !ok {
+			t.Errorf("%s: no district", c.ID)
+			return
+		}
+		cards++
+		judges := in[d.Name]
+		want := map[string]int{}
+		for _, j := range judges {
+			want[j.President]++
+		}
+		listed := map[string]int{}
+		for _, item := range c.List {
+			m := named.FindStringSubmatch(item)
+			if m == nil || judicialParty(m[2]) == "" {
+				t.Errorf("%s: %q", c.ID, item)
+				continue
+			}
+			listed[m[2]]++
+		}
+		if len(c.List) != len(judges) || !maps.Equal(listed, want) {
+			t.Errorf("%s lists %d, %v; named %d, %v", c.ID, len(c.List), listed, len(judges), want)
+		}
+		// "20 appointed by Democratic presidents (11 by Barack Obama, 7 by
+		// Joseph R. Biden, 2 by William J. Clinton) and 1 by a Republican
+		// president (George W. Bush)".
+		switch len(judges) {
+		case 0:
+		case 1:
+			j := judges[0]
+			if !strings.Contains(c.About, fmt.Sprintf("was appointed by a %s president, %s.", judicialParty(j.President), j.President)) {
+				t.Errorf("%s: %s", c.ID, c.About)
+			}
+		default:
+			told, total := map[string]int{}, 0
+			for _, m := range clause.FindAllStringSubmatch(c.About, -1) {
+				k, _ := strconv.Atoi(m[1])
+				total += k
+				if k == 1 {
+					told[m[3]]++
+					continue
+				}
+				sub := 0
+				for _, part := range strings.Split(m[3], ", ") {
+					n, president, _ := strings.Cut(part, " by ")
+					x, err := strconv.Atoi(n)
+					if err != nil || judicialParty(president) != m[2] {
+						t.Errorf("%s: %q", c.ID, part)
+					}
+					told[president] += x
+					sub += x
+				}
+				if sub != k {
+					t.Errorf("%s: %q adds to %d", c.ID, m[0], sub)
+				}
+			}
+			if total != len(judges) || !maps.Equal(told, want) {
+				t.Errorf("%s: its card counts %d, %v; named %v", c.ID, total, told, want)
+			}
+		}
+		if (extra[d.Name] != 0) != (c.Note != "") {
+			t.Errorf("%s: note %q", c.ID, c.Note)
+		}
+	})
+	// The 91 district courts and the 3 judgeships shared.
+	if cards != 94 {
+		t.Errorf("%d district cards", cards)
 	}
 }
