@@ -355,3 +355,65 @@ func TestMoralsCDCAddsUp(t *testing.T) {
 		t.Errorf("CDC's pie: %q, %d slices", p.Figure, len(p.Parts))
 	}
 }
+
+// TestMoralsGAOCountsTheStates: GAO's four kinds hold the 50 states and the
+// District of Columbia once each, 14, 11 and 13 and 13, as the total row of
+// its Table 2 prints them, 51 in all; the five states it names as more
+// restrictive than federal law are among the 14 that prohibit coverage.
+func TestMoralsGAOCountsTheStates(t *testing.T) {
+	printed := []int{14, 11, 13, 13}
+	seen, total := map[string]int{}, 0
+	for i, k := range moralsGAOCoverage {
+		if len(k.States) != printed[i] {
+			t.Errorf("GAO, %s: %d states, printed %d", k.Name, len(k.States), printed[i])
+		}
+		for _, s := range k.States {
+			seen[s]++
+		}
+		total += len(k.States)
+	}
+	if len(moralsGAOCoverage) != len(printed) || total != moralsGAOTotal {
+		t.Errorf("GAO: %d kinds make %d, printed %d", len(moralsGAOCoverage), total, moralsGAOTotal)
+	}
+	for _, s := range append(moralsStates(2026), "District of Columbia") {
+		if seen[s] != 1 {
+			t.Errorf("GAO: %s %d times", s, seen[s])
+		}
+		delete(seen, s)
+	}
+	for s := range seen {
+		t.Errorf("GAO: %s is neither a state nor the District of Columbia", s)
+	}
+	for _, s := range []string{"Kansas", "Kentucky", "Missouri", "North Dakota", "Oklahoma"} {
+		if !slices.Contains(moralsGAOCoverage[0].States, s) {
+			t.Errorf("GAO: %s, more restrictive than federal law, isn't among those prohibiting coverage", s)
+		}
+	}
+	qhps, covering := 0, 0
+	for _, k := range moralsGAOCoverage {
+		if k.Covering > k.QHPs {
+			t.Errorf("GAO, %s: %d of %d plans", k.Name, k.Covering, k.QHPs)
+		}
+		qhps += k.QHPs
+		covering += k.Covering
+	}
+	if qhps != moralsGAOQHPs || covering != moralsGAOCovering {
+		t.Errorf("GAO's plans: %d of %d, printed %d of %d", covering, qhps, moralsGAOCovering, moralsGAOQHPs)
+	}
+	pie := moralsGAOPie("x")
+	var sum float64
+	for _, p := range pie.Parts {
+		sum += p.Value
+	}
+	if sum != moralsGAOTotal || len(pie.Parts) != 4 {
+		t.Errorf("GAO's pie holds %v in %d slices, printed %d in 4", sum, len(pie.Parts), moralsGAOTotal)
+	}
+	if want := "14 states prohibit the plans' coverage, 13 generally require it"; pie.Figure != want {
+		t.Errorf("GAO's pie says %q, want %q", pie.Figure, want)
+	}
+	for _, want := range []string{"1,609 of 1,620", "110 of 691"} {
+		if !strings.Contains(pie.Parts[2].About+pie.Parts[3].About, want) {
+			t.Errorf("GAO's slices don't say %q", want)
+		}
+	}
+}
