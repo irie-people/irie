@@ -11,7 +11,7 @@ import (
 // racismAll are all the texts Manufactured racism quotes.
 func racismAll() []RacismText {
 	var all []RacismText
-	for _, xs := range [][]RacismText{RacismLines, RacismCourt, RacismChanges, RacismLater} {
+	for _, xs := range [][]RacismText{RacismLines, RacismStates, RacismCourt, RacismChanges, RacismLater} {
 		all = append(all, xs...)
 	}
 	return all
@@ -41,7 +41,7 @@ func TestTheRacismTexts(t *testing.T) {
 		if x.Name == "" || x.Cite == "" || x.Where == "" || len(x.Words) == 0 || !sources[x.Source] {
 			t.Errorf("%s: name %q, cite %q, where %q, %d passages, source %q", x.ID, x.Name, x.Cite, x.Where, len(x.Words), x.Source)
 		}
-		if !strings.Contains(" Signed Ratified Approved Passed Issued Made Decided ", " "+x.Done+" ") {
+		if !strings.Contains(" Signed Ratified Approved Passed Issued Made Decided Adopted Repealed ", " "+x.Done+" ") {
 			t.Errorf("%s: %q on its day", x.ID, x.Done)
 		}
 		for _, w := range x.Words {
@@ -108,7 +108,7 @@ func TestTheRacismTexts(t *testing.T) {
 // does, beside the later texts the record sets beside it.
 func TestManufacturedRacism(t *testing.T) {
 	n := racism()
-	if n.ID != slug(n.Name) || len(n.Parts) != 3 {
+	if n.ID != slug(n.Name) || len(n.Parts) != 4 {
 		t.Fatalf("%s: %d pies", n.ID, len(n.Parts))
 	}
 	sum := func(ps []*Node) (v float64) {
@@ -117,11 +117,11 @@ func TestManufacturedRacism(t *testing.T) {
 		}
 		return v
 	}
-	lines, court, changes := n.Parts[0], n.Parts[1], n.Parts[2]
+	lines, states, court, changes := n.Parts[0], n.Parts[1], n.Parts[2], n.Parts[3]
 	for _, c := range []struct {
 		pie   *Node
 		texts []RacismText
-	}{{lines, RacismLines}, {court, RacismCourt}, {changes, RacismChanges}} {
+	}{{lines, RacismLines}, {states, RacismStates}, {court, RacismCourt}, {changes, RacismChanges}} {
 		if sum(c.pie.Parts) != float64(len(c.texts)) {
 			t.Errorf("%s: %v slices' worth, %d texts", c.pie.ID, sum(c.pie.Parts), len(c.texts))
 		}
@@ -158,7 +158,7 @@ func TestManufacturedRacism(t *testing.T) {
 		}
 		return nil
 	}
-	for _, x := range append(append(append([]RacismText{}, RacismLines...), RacismCourt...), RacismChanges...) {
+	for _, x := range append(append(append(append([]RacismText{}, RacismLines...), RacismStates...), RacismCourt...), RacismChanges...) {
 		if card(x, false) == nil {
 			t.Errorf("%s: no card in its words, %s %s", x.ID, x.Done, x.date())
 		}
@@ -216,6 +216,17 @@ var racismRecord = map[string][3]string{
 	"nationality-1940":              {"1940-10-14", "54 Stat. 1137", "shall extend only to white persons"},
 	"housing-1953":                  {"1953-06-30", "67 Stat. 121", "shall cease to exist"},
 	"trump-v-hawaii":                {"2018-06-26", "585 U.S. 667", "Korematsu was gravely wrong the day it was decided"},
+	"kansas-72-1724":                {"1905-02-22", "Laws of 1905, chapter 414", "to organize and maintain separate schools for the education of white and colored children"},
+	"delaware-article-x-section-2":  {"1897-06-04", "Article X, section 2", "separate schools for white and colored children shall be maintained."},
+	"kansas-repeal-1957":            {"1957", "L. 1957, ch. 389", "Repealed, L. 1957, ch. 389, § 1; June 29."},
+	"delaware-amendment-1995":       {"1995-07-01", "volume 70, chapter 277", "by deleting the phrase ‘, and separate schools for white and colored children shall be maintained’."},
+}
+
+// racismNamed is how the decision that names each state's law cites it,
+// typed again from the United States Reports.
+var racismNamed = map[string][2]string{
+	"kansas-72-1724":               {"brown-v-board-of-education", "Kan. Gen. Stat. § 72–1724 (1949)"},
+	"delaware-article-x-section-2": {"brown-v-board-of-education", "Del. Const., Art. X, § 2"},
 }
 
 // TestTheRacismRecord: every text is on the day, at the citation and in
@@ -229,6 +240,41 @@ func TestTheRacismRecord(t *testing.T) {
 		r, ok := racismRecord[x.ID]
 		if !ok || x.When != r[0] || !strings.Contains(x.Cite, r[1]) || !strings.Contains(strings.Join(x.Words, " "), r[2]) {
 			t.Errorf("%s: %s, %q, against the record's %q", x.ID, x.When, x.Cite, r)
+		}
+	}
+}
+
+// TestTheRacismStates: each state's law is a state's, named by a decision
+// this pie gathers as the decision cites it, and set beside the decision
+// and a later text of its own state; the states' card says what it
+// gathers, what it leaves out, and that these are not every such law.
+func TestTheRacismStates(t *testing.T) {
+	court := map[string]bool{}
+	for _, d := range RacismCourt {
+		court[d.ID] = true
+	}
+	if len(RacismStates) != len(racismNamed) {
+		t.Errorf("%d states' laws, %d named", len(RacismStates), len(racismNamed))
+	}
+	for _, x := range RacismStates {
+		if strings.Contains(" The Constitution Amendments Congress The executive branch The Supreme Court ", " "+x.Maker+" ") || x.Maker == "" {
+			t.Errorf("%s: made by %q", x.ID, x.Maker)
+		}
+		if r := racismNamed[x.ID]; !court[x.NamedIn] || x.NamedIn != r[0] || x.Named != r[1] {
+			t.Errorf("%s: named in %q as %q, against %q", x.ID, x.NamedIn, x.Named, r)
+		}
+		if len(x.Then) < 2 || x.Then[0].ID != x.NamedIn {
+			t.Errorf("%s: then %+v", x.ID, x.Then)
+			continue
+		}
+		if own, ok := racismFind(x.Then[len(x.Then)-1].ID); !ok || own.Maker != x.Maker {
+			t.Errorf("%s: its last later text is %+v", x.ID, own)
+		}
+	}
+	states := racism().Parts[1]
+	for _, w := range []string{"this pie gathers", "not gathered here", "These are not every such law", "Louisiana", "South Carolina", "Virginia", "§ 2631", "Loving v. Virginia"} {
+		if !strings.Contains(states.About, w) {
+			t.Errorf("the states' card doesn't say %q: %s", w, states.About)
 		}
 	}
 }

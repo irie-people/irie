@@ -10,8 +10,9 @@ import (
 
 // Manufactured racism's pies (docs/proposals/american-pie.md): the
 // owner's term, built from the record alone. The federal laws and official
-// orders it gathers on slavery, race, ancestry and Indians, the Supreme
-// Court's decisions on them and on states' laws, and the later
+// orders it gathers on slavery, race, ancestry and Indians, the states'
+// laws at issue in the Supreme Court's decisions it gathers that can be
+// read in the state's own print, the Court's decisions, and the later
 // amendments, acts and proclamation that ended or changed them, each in
 // its own words from its official print, or from the copy Irie keeps, and
 // dated. A card says one text repealed, superseded, modified or terminated
@@ -31,13 +32,14 @@ type RacismText struct {
 	// Name is its name as cited.
 	Name string
 	// Maker is who made it: "The Constitution", "Amendments", "Congress",
-	// "The executive branch" or "The Supreme Court".
+	// "The executive branch", "The Supreme Court" or a state, by name.
 	Maker string
 	// Governed is what a later text governed, in the words of the texts
 	// so grouped, which the pie of later texts is cut by.
 	Governed string
 	// Done is what was done on When: "Signed", "Ratified", "Approved",
-	// "Passed", "Issued", "Made" or "Decided".
+	// "Passed", "Issued", "Made", "Decided", "Adopted" or, where the
+	// record gives no more than a repeal and its year, "Repealed".
 	Done string
 	// When is the day, as RFC 3339 writes a date, or the year a text made
 	// over years began; Span, if set, is what the card prints instead.
@@ -57,6 +59,9 @@ type RacismText struct {
 	// are its other sources.
 	Context string
 	More    []string
+	// NamedIn is the decision, by ID, that names a state's law, and Named
+	// how it cites or names it, in its words.
+	NamedIn, Named string
 	// Then are the later texts set beside it.
 	Then []RacismThen
 }
@@ -96,7 +101,7 @@ func (x RacismText) quote() string {
 
 // racismFind is the text with the id, among all of them.
 func racismFind(id string) (RacismText, bool) {
-	for _, xs := range [][]RacismText{RacismLines, RacismCourt, RacismChanges, RacismLater} {
+	for _, xs := range [][]RacismText{RacismLines, RacismStates, RacismCourt, RacismChanges, RacismLater} {
 		for _, x := range xs {
 			if x.ID == id {
 				return x, true
@@ -148,6 +153,10 @@ func racismWords(id, name string, x RacismText) *Node {
 		More: append([]string(nil), x.More...)}
 	if x.Context != "" {
 		n.About += " " + x.Context
+	}
+	if d, ok := racismFind(x.NamedIn); ok {
+		n.About += " " + d.Name + " names it: “" + x.Named + "”."
+		n.More = append(n.More, d.Source)
 	}
 	if x.Kept == "constitution.md" {
 		n.Texts = []string{"constitution"}
@@ -279,24 +288,24 @@ func racismOf(xs []RacismText, maker string) int {
 
 func racism() *Node {
 	n := &Node{ID: "manufactured-racism", Name: "Manufactured racism", Unit: "subjects"}
-	n.Parts = []*Node{racismLinesPie(n.ID), racismCourtPie(n.ID), racismChangesPie(n.ID)}
+	n.Parts = []*Node{racismLinesPie(n.ID), racismStatesPie(n.ID), racismCourtPie(n.ID), racismChangesPie(n.ID)}
 	for _, p := range n.Parts {
 		p.Value = 1
 	}
-	all := append(append(append([]RacismText{}, RacismLines...), RacismCourt...), RacismChanges...)
-	n.Figure = fmt.Sprintf("%d laws and orders, %d decisions, %d later texts", len(RacismLines), len(RacismCourt), len(RacismChanges))
-	n.Title = "Laws and orders on slavery, race, ancestry and Indians, the Supreme Court, and what ended or changed them, " + racismSpan(all)
-	n.About = fmt.Sprintf("The federal laws and official orders this pie gathers on slavery, race, ancestry and Indians, %s; the Supreme Court's decisions on them and on states' laws, %s; and the later amendments, acts and proclamation set beside them, %s, in the pie What ended or changed them. Each is quoted word for word from its official print, or from the copy "+brand.Name+" keeps, and dated; the states' laws are as the Court's decisions quote or describe them. A card says that one text repealed, superseded, modified or terminated another only where the record says so, in the record's words; otherwise it gives the later text as later. The pies count only what they gather: the laws and orders this pie gathers are %d, not every law that drew a line by race. The census's racial categories over time are Race's, in its pie The question, 1790–2020.",
-		racismSpan(RacismLines), racismSpan(RacismCourt), racismSpan(RacismChanges), len(RacismLines))
+	all := append(append(append(append([]RacismText{}, RacismLines...), RacismStates...), RacismCourt...), RacismChanges...)
+	n.Figure = fmt.Sprintf("%d federal laws and orders, %s, %d decisions, %d later texts", len(RacismLines), racismCount(len(RacismStates), "states' laws"), len(RacismCourt), len(RacismChanges))
+	n.Title = "Laws and orders on slavery, race, ancestry and Indians, the states' laws, the Supreme Court, and what ended or changed them, " + racismSpan(all)
+	n.About = fmt.Sprintf("The federal laws and official orders this pie gathers on slavery, race, ancestry and Indians, %s; %d of the states' laws at issue in the Supreme Court's decisions it gathers, %s, each read in the state's own print, beside the state's later text that repealed or amended it; the Court's decisions, %s; and the later federal amendments, acts and proclamation in the pie What ended or changed them, %s. Each is quoted word for word from its official print, or from the copy "+brand.Name+" keeps, and dated; the other states' laws are as the Court's decisions quote or describe them. A card says that one text repealed, superseded, modified or terminated another only where the record says so, in the record's words; otherwise it gives the later text as later. The pies count only what they gather: the laws and orders this pie gathers are %d federal and %d of the states', not every law that drew a line by race. The census's racial categories over time are Race's, in its pie The question, 1790–2020.",
+		racismSpan(RacismLines), len(RacismStates), racismSpan(RacismStates), racismSpan(RacismCourt), racismSpan(RacismChanges), len(RacismLines), len(RacismStates))
 	n.Source = "racism-constitution"
 	return n
 }
 
 func racismLinesPie(parent string) *Node {
 	id := parent + "/the-laws"
-	n := &Node{ID: id, Name: "The laws and orders", Unit: "texts",
+	n := &Node{ID: id, Name: "The federal laws and orders", Unit: "texts",
 		Figure: fmt.Sprintf("%d laws and orders, %s", len(RacismLines), racismSpan(RacismLines)),
-		Title:  "The laws and orders this pie gathers, " + racismSpan(RacismLines) + ", by who made them",
+		Title:  "The federal laws and orders this pie gathers, " + racismSpan(RacismLines) + ", by who made them",
 		Source: RacismLines[0].Source}
 	var alone []string
 	for _, x := range RacismLines {
@@ -328,6 +337,69 @@ func racismCourtPie(parent string) *Node {
 		n.Parts = append(n.Parts, racismText(id+"/"+x.ID, x))
 	}
 	return n
+}
+
+// racismStatesPie is the states' laws this pie gathers, by state: those
+// at issue in the Supreme Court's decisions it gathers that can be read in
+// the state's own print. Its card names the others, which it doesn't.
+func racismStatesPie(parent string) *Node {
+	id := parent + "/the-states"
+	xs := RacismStates
+	maker := func(x RacismText) string { return x.Maker }
+	states := racismKeys(xs, maker)
+	var by []string
+	for _, d := range racismByDate(RacismCourt) {
+		k := 0
+		for _, x := range xs {
+			if x.NamedIn == d.ID {
+				k++
+			}
+		}
+		if k > 0 {
+			by = append(by, d.Name)
+		}
+	}
+	n := &Node{ID: id, Name: "The states' laws", Unit: "subjects",
+		Figure: fmt.Sprintf("%s of %s, %s", racismCount(len(xs), "laws"), racismList(states), racismSpan(xs)),
+		Title:  "The states' laws this pie gathers, " + racismSpan(xs) + ", by state",
+		About: fmt.Sprintf("The states' laws this pie gathers: %d, of %s, %s, each at issue in %s, which names it. Each is quoted word for word from the state's own print, its session laws or its constitution, and dated, beside the decision's words and the state's later text that repealed or amended it. ",
+			len(xs), racismList(states), racismSpan(xs), racismList(by)) + racismStatesLeft,
+		Source: xs[0].Source}
+	n.Parts = racismBy(id, xs, maker)
+	// A state's one law opens into a pie titled, as its slice is named,
+	// with its state.
+	const beside = " and the later texts set beside it"
+	for _, p := range n.Parts {
+		if strings.HasSuffix(p.Title, beside) {
+			p.Title = p.Name + beside
+		}
+	}
+	return n
+}
+
+// racismStatesLeft is what the states' card says of the states' laws at
+// issue in the decisions that it doesn't gather, and of the rest.
+const racismStatesLeft = "The other states' laws at issue in the decisions this pie gathers are not gathered here: Louisiana's act of 1890, in Plessy v. Ferguson, whose card quotes words of its first section as the opinion prints them; South Carolina's and Virginia's, and Delaware's Revised Code, § 2631, in the first footnote of Brown v. Board of Education; and Virginia's, in Loving v. Virginia, whose card quotes section 20-59 as the opinion prints it. These are not every such law: Loving says “Virginia is now one of 16 States which prohibit and punish marriages on the basis of racial classifications.”"
+
+// racismKeys are texts' keys, each once, in the order they first come.
+func racismKeys(xs []RacismText, key func(RacismText) string) []string {
+	var keys []string
+	seen := map[string]bool{}
+	for _, x := range xs {
+		if k := key(x); !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// racismList is names in a list: "A", "A and B", "A, B and C".
+func racismList(xs []string) string {
+	if len(xs) < 2 {
+		return strings.Join(xs, "")
+	}
+	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
 }
 
 func racismChangesPie(parent string) *Node {
@@ -618,6 +690,20 @@ var RacismLater = []RacismText{
 		Cite:   "585 U.S. 667",
 		Words:  []string{"Korematsu was gravely wrong the day it was decided, has been overruled in the court of history, and—to be clear—‘has no place in law under the Constitution.’"},
 		Source: "racism-usrep-585", Where: "585 U.S., at 710, the opinion of the Court"},
+	{ID: "kansas-repeal-1957", Name: "Laws of 1957, chapter 389", Maker: "Kansas", Done: "Repealed", When: "1957", Span: "1957",
+		Cite:   "L. 1957, ch. 389, § 1",
+		Words:  []string{"Repealed, L. 1957, ch. 389, § 1; June 29."},
+		Source: "racism-ks-revisor-72-1724", Where: "the history of section 72-1724",
+		Context: "So the Revisor of Statutes ends the history of section 72-1724; the act of 1957 itself isn't quoted here."},
+	{ID: "delaware-amendment-1995", Name: "70 Del. Laws, c.\u00a0277", Maker: "Delaware", Done: "Approved", When: "1995-07-01",
+		Cite: "Laws of Delaware, volume 70, chapter 277",
+		Words: []string{
+			"AN ACT CONCURRING IN A PROPOSED AMENDMENT TO §2, ARTICLE X OF THE DELAWARE CONSTITUTION RELATING TO ELIMINATING THE UNCONSTITUTIONAL REQUIREMENT OF RACIALLY SEGREGATED SCHOOLS.",
+			"Amend §2, Article X of the Delaware Constitution by deleting the phrase ‘, and separate schools for white and colored children shall be maintained’.",
+		},
+		Source: "racism-de-laws-70", Where: "page 674 (PDF page 762): its title and section 1",
+		Context: "It concurs in the amendment that 69 Del. Laws, c. 431, approved 1 July 1994, proposed in the same words. The Delaware Code's notes to Article X, section 2 list both acts, and the section as the Code prints it now reads “provided, however, that in such apportionment, no distinction shall be made on account of race or color.”",
+		More:    []string{"racism-de-laws-69", "racism-de-code-article-x"}},
 }
 
 // racismStat is the Library of Congress's print of the Statutes at Large
@@ -715,6 +801,53 @@ var racismSources = []Source{
 		By: racismLOC, URL: racismUSReports("347", "usrep347483"), Read: "2026-12-02"},
 	{ID: "racism-usrep-388", Title: "United States Reports, volume 388: Loving v. Virginia, 388 U.S. 1",
 		By: racismLOC, URL: racismUSReports("388", "usrep388001"), Read: "2026-12-02"},
+	{ID: "racism-ks-laws-1905", Title: "State of Kansas, Session Laws, 1905 (Topeka: Geo. A. Clark, State Printer, 1905), chapter 414, a scan of a library copy",
+		By: "Internet Archive", URL: "https://archive.org/details/generallawsstat03kansgoog/page/n751/mode/1up", Read: "2026-12-02"},
+	{ID: "racism-ks-revisor-72-1724", Title: "Kansas Statutes, 72-1724, its history (repealed)",
+		By: "Kansas Office of Revisor of Statutes", URL: "https://ksrevisor.gov/statutes/chapters/ch72/072_017_0024.html", Read: "2026-12-02"},
+	{ID: "racism-de-convention-1897", Title: "Journal of the Constitutional Convention of the State of Delaware, convened and held at Dover, on Tuesday, the first day of December, A. D. 1896 (Georgetown, Del.: Sussex Journal Print, 1897), a scan of the Library of Congress's copy",
+		By: "Internet Archive", URL: "https://archive.org/details/journalofconstit00dela/page/n573/mode/1up", Read: "2026-12-02"},
+	{ID: "racism-de-laws-70", Title: "Laws of the State of Delaware, volume 70, part 1, chapter 277",
+		By: "Delaware Public Archives", URL: "https://archivesfiles.delaware.gov/laws-of-de/vol_70_pt_1.pdf", Read: "2026-12-02"},
+	{ID: "racism-de-laws-69", Title: "Laws of the State of Delaware, volume 69, part 2, chapter 431, page 901 (PDF page 470)",
+		By: "Delaware Public Archives", URL: "https://archivesfiles.delaware.gov/laws-of-de/vol_69_pt_2.pdf", Read: "2026-12-02"},
+	{ID: "racism-de-code-article-x", Title: "Delaware Constitution, Article X, Education, § 2, with its notes, as the Delaware Code prints it",
+		By: "Delaware Code Online", URL: "https://delcode.delaware.gov/constitution/constitution-11.html", Read: "2026-12-02"},
 	{ID: "racism-usrep-585", Title: "United States Reports, volume 585 (October Term 2017), bound volume: Trump v. Hawaii, 585 U.S. 667",
 		By: "Supreme Court of the United States", URL: "https://www.supremecourt.gov/opinions/boundvolumes/585bv.pdf", Read: "2026-12-02"},
+}
+
+// RacismStates are the states' laws this pie gathers: those at issue in
+// the Supreme Court's decisions it gathers, as the decisions name them,
+// that can be read in the state's own print.
+var RacismStates = []RacismText{
+	{ID: "kansas-72-1724", Name: "General Statutes, §\u00a072\u20111724", Maker: "Kansas", Done: "Approved", When: "1905-02-22",
+		Cite: "Laws of 1905, chapter 414, section 1",
+		Words: []string{
+			"AN ACT relating to the government of schools in Kansas City, Kan., and to amend section 6290 of General Statutes of 1901.",
+			"The board of education shall have power",
+			"to organize and maintain separate schools for the education of white and colored children, including the high schools in Kansas City",
+			"no discrimination on account of color shall be made in high schools, except as provided herein",
+		},
+		Source: "racism-ks-laws-1905", Where: "pages 676–677: its title and section 1",
+		Context: "The words after its title are of section 6290 of the General Statutes of 1901 as the act's section 1 amends it to “read and be as follows”. The Revisor of Statutes gives the history of section 72-1724 as “G.S. 1868, ch. 18, § 75; L. 1879, ch. 81, § 1; L. 1905, ch. 414, § 1; R.S. 1923, 72-1724”.",
+		More:    []string{"racism-ks-revisor-72-1724"},
+		NamedIn: "brown-v-board-of-education", Named: "Kan. Gen. Stat. § 72–1724 (1949)",
+		Then: []RacismThen{
+			{ID: "brown-v-board-of-education", Word: 2, How: "Its first footnote names the Kansas case's law: “a Kansas statute which permits, but does not require, cities of more than 15,000 population to maintain separate school facilities for Negro and white students”."},
+			{ID: "kansas-repeal-1957"},
+		}},
+	{ID: "delaware-article-x-section-2", Name: "Constitution, Article X, section 2", Maker: "Delaware", Done: "Adopted", When: "1897-06-04",
+		Cite: "Constitution of the State of Delaware of 1897, Article X, section 2",
+		Words: []string{
+			"the General Assembly shall make provision for the annual payment of not less than one hundred thousand dollars for the benefit of the free public schools",
+			"provided, however, that in such apportionment, no distinction shall be made on account of race or color, and separate schools for white and colored children shall be maintained.",
+		},
+		Source: "racism-de-convention-1897", Where: "pages 522 and 566: the adoption, and Article X, section 2",
+		Context: "The Convention's Journal records the Constitution and Schedule “adopted, as follows:” on 4 June 1897, and the Constitution closes “Done in Convention, the fourth day of June in the year of our Lord one thousand eight hundred and ninety-seven”.",
+		NamedIn: "brown-v-board-of-education", Named: "Del. Const., Art. X, § 2",
+		Then: []RacismThen{
+			{ID: "brown-v-board-of-education", Word: 2, How: "Its first footnote names the Delaware case's laws: “provisions in the state constitution and statutory code which require the segregation of Negroes and whites in public schools”."},
+			{ID: "delaware-amendment-1995", Word: 1},
+		}},
 }
