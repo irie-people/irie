@@ -138,7 +138,7 @@ States' own Jim Crow statutes, read in their own prints; abortion, among the mor
 
 ## On the web
 
-At the owner's word, as Common Schools went: the site's copy, `site/american-pie/index.html`, and a site of its own. Nothing is published before they say so.
+Published on 2 December 2026 at the owner's word, as Common Schools went: the site's copy, `site/american-pie/index.html`, at https://irie-people.github.io/irie/american-pie/, and a site of its own, irie-people/american-pie, at https://irie-people.github.io/american-pie/, whose page `go run ./tools/schools -book american-pie DIR` writes again from a checkout of it.
 
 ## Sources
 
