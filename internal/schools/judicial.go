@@ -14,12 +14,11 @@ import (
 // judicial_test.go holds each to its source's printed totals. Public
 // officials are named in their public roles, the one exception AGENTS.md
 // makes to "No personal data": the justices as the Court's list of its
-// members prints them, and the judges of the courts of appeals and the
-// Court of International Trade and the presidents who appointed every
-// judge as the Federal Judicial Center's directory does. The district
-// courts' judges are counted by president, not named, since the directory
-// and the Administrative Office's list differ by a judge in four districts;
-// the cards link to both.
+// members prints them, and every other judge in active service and the
+// presidents who appointed them as the Federal Judicial Center's directory
+// does, the district courts' judges each on their district's card. In four
+// districts the directory and the Administrative Office's lists differ by
+// a judge; those cards say why, from both.
 
 func init() {
 	built["Judicial branch"] = judicial
@@ -52,6 +51,21 @@ var judicialSources = []Source{
 	{ID: "judicial-justices", Title: "Current Members",
 		By:  "Supreme Court of the United States: its justices, each with the president who nominated them and when they took their seat",
 		URL: "https://www.supremecourt.gov/about/biographies.aspx", Read: "2026-12-02"},
+	{ID: "judicial-fjc-careers", Title: "Biographical Directory of Article III Federal Judges, 1789–present: its export of professional careers",
+		By:  "Federal Judicial Center, its nightly export of 2 December 2026",
+		URL: "https://www.fjc.gov/sites/default/files/history/professional-career.csv", Read: "2026-12-02"},
+	{ID: "judicial-confirmations", Title: "Confirmation Listing, update as of 12/02/2026",
+		By:  "Administrative Office of the U.S. Courts",
+		URL: "https://www.uscourts.gov/data-news/judicial-vacancies/confirmation-listing", Read: "2026-12-02"},
+	{ID: "judicial-confirmations-2023", Title: "Judicial Confirmations for December 2023, update as of 12/01/2023",
+		By:  "Administrative Office of the U.S. Courts, its archive of judicial vacancies",
+		URL: "https://www.uscourts.gov/judges-judgeships/judicial-vacancies/archive-judicial-vacancies/2023/12/confirmations", Read: "2026-12-02"},
+	{ID: "judicial-usc-133", Title: "28 U.S.C. § 133, Appointment and number of district judges",
+		By:  "United States Code, 2024 edition, on govinfo; subsection (b) as Pub. L. 101-650, § 303 (104 Stat. 5105) enacted it and Pub. L. 110-402 amended it",
+		URL: "https://www.govinfo.gov/content/pkg/USCODE-2024-title28/html/USCODE-2024-title28-partI-chap5-sec133.htm", Read: "2026-12-02"},
+	{ID: "judicial-stat-101-650", Title: "Public Law 101-650, the Judicial Improvements Act of 1990",
+		By:  "United States Statutes at Large, volume 104, from page 5089, on govinfo: its § 303, on page 5105, added § 133(b) to title 28",
+		URL: "https://www.govinfo.gov/content/pkg/STATUTE-104/pdf/STATUTE-104-Pg5089.pdf", Read: "2026-12-02"},
 	{ID: "judicial-business-2025", Title: "Judicial Business 2025",
 		By:  "Administrative Office of the U.S. Courts",
 		URL: "https://www.uscourts.gov/data-news/reports/statistical-reports/judicial-business-united-states-courts/judicial-business-2025", Read: "2026-12-02"},
@@ -515,19 +529,686 @@ var judicialNamed = []judicialJudge{
 	{"Court of International Trade", "Westercamp, Kara Marie", "Donald J. Trump"},
 }
 
-// judicialDistrictJudges are the district courts' judges in active
-// service by the president who appointed them, each counted once.
-var judicialDistrictJudges = []struct {
-	President string
-	Judges    int
+// judicialDistrictNamed are the district courts' judges in active service
+// on the directory, by the row of the Administrative Office's table their
+// seat is in, in its order, each row's in the order of their commissions.
+// The directory lists a judge who serves two or three districts of one
+// state once for each; they are named once here, under the judgeship those
+// districts share.
+var judicialDistrictNamed = []judicialJudge{
+	{"District of Columbia", "Boasberg, James Emanuel", "Barack Obama"},
+	{"District of Columbia", "Contreras, Rudolph", "Barack Obama"},
+	{"District of Columbia", "Cooper, Christopher Reid", "Barack Obama"},
+	{"District of Columbia", "Chutkan, Tanya Sue", "Barack Obama"},
+	{"District of Columbia", "Moss, Randolph Daniel", "Barack Obama"},
+	{"District of Columbia", "Mehta, Amit Priyavadan", "Barack Obama"},
+	{"District of Columbia", "Kelly, Timothy James", "Donald J. Trump"},
+	{"District of Columbia", "McFadden, Trevor Neil", "Donald J. Trump"},
+	{"District of Columbia", "Friedrich, Dabney Langhorne", "Donald J. Trump"},
+	{"District of Columbia", "Nichols, Carl John", "Donald J. Trump"},
+	{"District of Columbia", "Cobb, Jia Michelle", "Joseph R. Biden"},
+	{"District of Columbia", "Reyes, Ana Cecilia", "Joseph R. Biden"},
+	{"District of Columbia", "AliKhan, Loren Linn", "Joseph R. Biden"},
+	{"District of Columbia", "Ali, Amir Hatem Mahdy", "Joseph R. Biden"},
+	{"District of Columbia", "Sooknanan, Sparkle Leah", "Joseph R. Biden"},
+	{"Maine", "Walker, Lance Edward", "Donald J. Trump"},
+	{"Maine", "Neumann, Stacey Diane", "Joseph R. Biden"},
+	{"Massachusetts", "Stearns, Richard Gaylore", "William J. Clinton"},
+	{"Massachusetts", "Casper, Denise Jefferson", "Barack Obama"},
+	{"Massachusetts", "Talwani, Indira", "Barack Obama"},
+	{"Massachusetts", "Mastroianni, Mark Gerald", "Barack Obama"},
+	{"Massachusetts", "Sorokin, Leo Theodore", "Barack Obama"},
+	{"Massachusetts", "Burroughs, Allison Dale", "Barack Obama"},
+	{"Massachusetts", "Kelley, Angel", "Joseph R. Biden"},
+	{"Massachusetts", "Guzman, Margaret Rose", "Joseph R. Biden"},
+	{"Massachusetts", "Joun, Myong Jin", "Joseph R. Biden"},
+	{"Massachusetts", "Kobick, Julia Eleanor", "Joseph R. Biden"},
+	{"Massachusetts", "Murphy, Brian Edward", "Joseph R. Biden"},
+	{"New Hampshire", "Laplante, Joseph Normand", "George W. Bush"},
+	{"New Hampshire", "McCafferty, Landya B.", "Barack Obama"},
+	{"New Hampshire", "Elliott, Samantha Dowd", "Joseph R. Biden"},
+	{"Rhode Island", "McConnell, John James, Jr.", "Barack Obama"},
+	{"Rhode Island", "McElroy, Mary Susan", "Donald J. Trump"},
+	{"Rhode Island", "DuBose, Melissa Raye", "Joseph R. Biden"},
+	{"Puerto Rico", "Delgado-Colón, Aida M.", "George W. Bush"},
+	{"Puerto Rico", "Delgado Hernández, Pedro Alberto", "Barack Obama"},
+	{"Puerto Rico", "Arias-Marxuach, Raúl Manuel", "Donald J. Trump"},
+	{"Puerto Rico", "Carreño-Coll, Silvia Luisa", "Donald J. Trump"},
+	{"Puerto Rico", "Antongiorgi-Jordán, María del R.", "Joseph R. Biden"},
+	{"Puerto Rico", "Vélez-Rivé, Camille Lizette", "Joseph R. Biden"},
+	{"Puerto Rico", "Méndez-Miró, Gina Raquel", "Joseph R. Biden"},
+	{"Connecticut", "Shea, Michael P.", "Barack Obama"},
+	{"Connecticut", "Bolden, Victor Allen", "Barack Obama"},
+	{"Connecticut", "Dooley, Kari Anne", "Donald J. Trump"},
+	{"Connecticut", "Nagala, Sarala Vidya", "Joseph R. Biden"},
+	{"Connecticut", "Williams, Omar Antonio", "Joseph R. Biden"},
+	{"Connecticut", "Oliver, Vernon Dion", "Joseph R. Biden"},
+	{"Connecticut", "Russell, Sarah French", "Joseph R. Biden"},
+	{"New York, Northern", "D'Agostino, Mae Avila", "Barack Obama"},
+	{"New York, Northern", "Sannes, Brenda Kay", "Barack Obama"},
+	{"New York, Northern", "Nardacci, Anne Marie", "Joseph R. Biden"},
+	{"New York, Northern", "Brindisi, Anthony Joseph", "Joseph R. Biden"},
+	{"New York, Northern", "Coombe, Elizabeth Cheryl", "Joseph R. Biden"},
+	{"New York, Eastern", "Brodie, Margo Kitsy", "Barack Obama"},
+	{"New York, Eastern", "Chen, Pamela Ki Mai", "Barack Obama"},
+	{"New York, Eastern", "Donnelly, Ann Marie", "Barack Obama"},
+	{"New York, Eastern", "DeArcy Hall, LaShann Moutique", "Barack Obama"},
+	{"New York, Eastern", "Kovner, Rachel Peter", "Donald J. Trump"},
+	{"New York, Eastern", "Komitee, Eric Ross", "Donald J. Trump"},
+	{"New York, Eastern", "Brown, Gary Richard", "Donald J. Trump"},
+	{"New York, Eastern", "Gujarati, Diane", "Donald J. Trump"},
+	{"New York, Eastern", "Gonzalez, Hector", "Joseph R. Biden"},
+	{"New York, Eastern", "Morrison, Nina Rauh", "Joseph R. Biden"},
+	{"New York, Eastern", "Merchant, Orelia Eleta", "Joseph R. Biden"},
+	{"New York, Eastern", "Choudhury, Nusrat Jahan", "Joseph R. Biden"},
+	{"New York, Eastern", "Merle, Natasha Clarise", "Joseph R. Biden"},
+	{"New York, Eastern", "Reyes, Ramon Ernesto, Jr.", "Joseph R. Biden"},
+	{"New York, Eastern", "Bulsara, Sanket Jayshukh", "Joseph R. Biden"},
+	{"New York, Southern", "Koeltl, John George", "William J. Clinton"},
+	{"New York, Southern", "Swain, Laura Taylor", "William J. Clinton"},
+	{"New York, Southern", "Karas, Kenneth M.", "George W. Bush"},
+	{"New York, Southern", "Oetken, James Paul", "Barack Obama"},
+	{"New York, Southern", "Engelmayer, Paul Adam", "Barack Obama"},
+	{"New York, Southern", "Ramos, Edgardo", "Barack Obama"},
+	{"New York, Southern", "Carter, Andrew Lamar, Jr.", "Barack Obama"},
+	{"New York, Southern", "Furman, Jesse Matthew", "Barack Obama"},
+	{"New York, Southern", "Abrams, Ronnie", "Barack Obama"},
+	{"New York, Southern", "Failla, Katherine Polk", "Barack Obama"},
+	{"New York, Southern", "Torres, Analisa Nadine", "Barack Obama"},
+	{"New York, Southern", "Román, Nelson Stephen", "Barack Obama"},
+	{"New York, Southern", "Broderick, Vernon Speede", "Barack Obama"},
+	{"New York, Southern", "Woods, Gregory Howard III", "Barack Obama"},
+	{"New York, Southern", "Vyskocil, Mary Kay", "Donald J. Trump"},
+	{"New York, Southern", "Liman, Lewis Jeffrey", "Donald J. Trump"},
+	{"New York, Southern", "Halpern, Philip Morgan", "Donald J. Trump"},
+	{"New York, Southern", "Cronan, John Peter", "Donald J. Trump"},
+	{"New York, Southern", "Rochon, Jennifer Louise", "Joseph R. Biden"},
+	{"New York, Southern", "Rearden, Jennifer Hutchison", "Joseph R. Biden"},
+	{"New York, Southern", "Subramanian, Arun Srinivas", "Joseph R. Biden"},
+	{"New York, Southern", "Clarke, Jessica Gloria Lynn", "Joseph R. Biden"},
+	{"New York, Southern", "Ho, Dale Edwin", "Joseph R. Biden"},
+	{"New York, Southern", "Garnett, Margaret M.", "Joseph R. Biden"},
+	{"New York, Southern", "Vargas, Jeannette Anne", "Joseph R. Biden"},
+	{"New York, Western", "Wolford, Elizabeth Ann", "Barack Obama"},
+	{"New York, Western", "Vilardo, Lawrence Joseph", "Barack Obama"},
+	{"New York, Western", "Sinatra, John Leonard, Jr.", "Donald J. Trump"},
+	{"New York, Western", "Vacca, Meredith Anne", "Joseph R. Biden"},
+	{"Vermont", "Reiss, Christina Clair", "Barack Obama"},
+	{"Vermont", "Lanthier, Mary Kay", "Joseph R. Biden"},
+	{"Delaware", "Connolly, Colm Felix", "Donald J. Trump"},
+	{"Delaware", "Noreika, Maryellen", "Donald J. Trump"},
+	{"Delaware", "Williams, Gregory Brian", "Joseph R. Biden"},
+	{"Delaware", "Hall, Jennifer Lynne", "Joseph R. Biden"},
+	{"New Jersey", "Bumb, Renée Marie", "George W. Bush"},
+	{"New Jersey", "Wigenton, Susan Davis", "George W. Bush"},
+	{"New Jersey", "Cecchi, Claire Claudia", "Barack Obama"},
+	{"New Jersey", "Salas, Esther", "Barack Obama"},
+	{"New Jersey", "Shipp, Michael Andre", "Barack Obama"},
+	{"New Jersey", "Arleo, Madeline Cox", "Barack Obama"},
+	{"New Jersey", "Martinotti, Brian R.", "Barack Obama"},
+	{"New Jersey", "Neals, Julien Xavier", "Joseph R. Biden"},
+	{"New Jersey", "Quraishi, Zahid Nisar", "Joseph R. Biden"},
+	{"New Jersey", "O'Hearn, Christine Patricia", "Joseph R. Biden"},
+	{"New Jersey", "Williams, Karen McGlashan", "Joseph R. Biden"},
+	{"New Jersey", "Castner, Georgette", "Joseph R. Biden"},
+	{"New Jersey", "Padin, Evelyn", "Joseph R. Biden"},
+	{"New Jersey", "Farbiarz, Michael Etan", "Joseph R. Biden"},
+	{"New Jersey", "Kirsch, Robert Andrew", "Joseph R. Biden"},
+	{"New Jersey", "Semper, Jamel Ken", "Joseph R. Biden"},
+	{"New Jersey", "Kiel, Edward Sunyol", "Joseph R. Biden"},
+	{"Pennsylvania, Eastern", "Diamond, Paul Steven", "George W. Bush"},
+	{"Pennsylvania, Eastern", "Sánchez, Juan Ramon", "George W. Bush"},
+	{"Pennsylvania, Eastern", "Quiñones Alejandro, Nitza Ileana", "Barack Obama"},
+	{"Pennsylvania, Eastern", "Schmehl, Jeffrey L.", "Barack Obama"},
+	{"Pennsylvania, Eastern", "McHugh, Gerald Austin, Jr.", "Barack Obama"},
+	{"Pennsylvania, Eastern", "Beetlestone, Wendy", "Barack Obama"},
+	{"Pennsylvania, Eastern", "Kearney, Mark A.", "Barack Obama"},
+	{"Pennsylvania, Eastern", "Pappert, Gerald John", "Barack Obama"},
+	{"Pennsylvania, Eastern", "Leeson, Joseph F., Jr.", "Barack Obama"},
+	{"Pennsylvania, Eastern", "Kenney, Chad Francis, Sr.", "Donald J. Trump"},
+	{"Pennsylvania, Eastern", "Wolson, Joshua David", "Donald J. Trump"},
+	{"Pennsylvania, Eastern", "Younge, John Milton", "Donald J. Trump"},
+	{"Pennsylvania, Eastern", "Marston, Karen Spencer", "Donald J. Trump"},
+	{"Pennsylvania, Eastern", "Gallagher, John Michael", "Donald J. Trump"},
+	{"Pennsylvania, Eastern", "Perez, Mia Roberts", "Joseph R. Biden"},
+	{"Pennsylvania, Eastern", "Hodge, Kelley Brisbon", "Joseph R. Biden"},
+	{"Pennsylvania, Eastern", "Murphy, John Frank", "Joseph R. Biden"},
+	{"Pennsylvania, Eastern", "Scott, Kai Niambi", "Joseph R. Biden"},
+	{"Pennsylvania, Eastern", "Costello, Mary Kathleen", "Joseph R. Biden"},
+	{"Pennsylvania, Eastern", "Henry, Catherine", "Joseph R. Biden"},
+	{"Pennsylvania, Eastern", "Weilheimer, Gail Allison", "Joseph R. Biden"},
+	{"Pennsylvania, Eastern", "Pozos, Antonio Miguel", "Donald J. Trump"},
+	{"Pennsylvania, Middle", "Brann, Matthew William", "Barack Obama"},
+	{"Pennsylvania, Middle", "Wilson, Jennifer Philpott", "Donald J. Trump"},
+	{"Pennsylvania, Middle", "Munley, Julia Kathleen", "Joseph R. Biden"},
+	{"Pennsylvania, Middle", "Mehalchick, Karoline", "Joseph R. Biden"},
+	{"Pennsylvania, Middle", "Saporito, Joseph Francis, Jr.", "Joseph R. Biden"},
+	{"Pennsylvania, Middle", "Neary, Keli Marie", "Joseph R. Biden"},
+	{"Pennsylvania, Western", "Bissoon, Cathy", "Barack Obama"},
+	{"Pennsylvania, Western", "Hornak, Mark Raymond", "Barack Obama"},
+	{"Pennsylvania, Western", "Baxter, Susan Paradise", "Donald J. Trump"},
+	{"Pennsylvania, Western", "Horan, Marilyn Jean", "Donald J. Trump"},
+	{"Pennsylvania, Western", "Ranjan, J. Nicholas", "Donald J. Trump"},
+	{"Pennsylvania, Western", "Stickman, William Shaw IV", "Donald J. Trump"},
+	{"Pennsylvania, Western", "Haines, Stephanie Lou", "Donald J. Trump"},
+	{"Pennsylvania, Western", "Colville, Robert John", "Donald J. Trump"},
+	{"Pennsylvania, Western", "Hardy, William Scott", "Donald J. Trump"},
+	{"Pennsylvania, Western", "Wiegand, Christy Criswell", "Donald J. Trump"},
+	{"Maryland", "Russell, George Levi III", "Barack Obama"},
+	{"Maryland", "Chuang, Theodore David", "Barack Obama"},
+	{"Maryland", "Xinis, Paula", "Barack Obama"},
+	{"Maryland", "Gallagher, Stephanie Agli", "Donald J. Trump"},
+	{"Maryland", "Boardman, Deborah Lynn", "Joseph R. Biden"},
+	{"Maryland", "Griggsby, Lydia Kay", "Joseph R. Biden"},
+	{"Maryland", "Rubin, Julie Rebecca", "Joseph R. Biden"},
+	{"Maryland", "Hurson, Brendan Abell", "Joseph R. Biden"},
+	{"Maryland", "Maddox, Matthew James", "Joseph R. Biden"},
+	{"Maryland", "Abelson, Adam Ben", "Joseph R. Biden"},
+	{"North Carolina, Eastern", "Boyle, Terrence William", "Ronald Reagan"},
+	{"North Carolina, Eastern", "Flanagan, Louise W.", "George W. Bush"},
+	{"North Carolina, Eastern", "Dever, James C. III", "George W. Bush"},
+	{"North Carolina, Eastern", "Myers, Richard Ernest II", "Donald J. Trump"},
+	{"North Carolina, Middle", "Osteen, William Lindsay, Jr.", "George W. Bush"},
+	{"North Carolina, Middle", "Schroeder, Thomas D.", "George W. Bush"},
+	{"North Carolina, Middle", "Bragdon, David Alan", "Donald J. Trump"},
+	{"North Carolina, Middle", "Freeman, Lindsey Ann", "Donald J. Trump"},
+	{"North Carolina, Western", "Reidinger, Martin Karl", "George W. Bush"},
+	{"North Carolina, Western", "Cogburn, Max Oliver, Jr.", "Barack Obama"},
+	{"North Carolina, Western", "Bell, Kenneth Davis, Sr.", "Donald J. Trump"},
+	{"North Carolina, Western", "Rodriguez, Susan Courtwright", "Donald J. Trump"},
+	{"North Carolina, Western", "Orso, Matthew Emile", "Donald J. Trump"},
+	{"South Carolina", "Norton, David C.", "George H.W. Bush"},
+	{"South Carolina", "Gergel, Richard Mark", "Barack Obama"},
+	{"South Carolina", "Lewis, Mary Geiger", "Barack Obama"},
+	{"South Carolina", "Hendricks, Bruce Howe", "Barack Obama"},
+	{"South Carolina", "Coggins, Donald Cecil, Jr.", "Donald J. Trump"},
+	{"South Carolina", "Lydon, Sherri Allen", "Donald J. Trump"},
+	{"South Carolina", "Dawson, Joseph III", "Donald J. Trump"},
+	{"South Carolina", "Austin, Jacquelyn Denise", "Joseph R. Biden"},
+	{"South Carolina", "Clarke, Sheria Akins", "Donald J. Trump"},
+	{"Virginia, Eastern", "Brinkema, Leonie M.", "William J. Clinton"},
+	{"Virginia, Eastern", "Davis, Mark Steven", "George W. Bush"},
+	{"Virginia, Eastern", "Lauck, M[ary] Hannah", "Barack Obama"},
+	{"Virginia, Eastern", "Alston, Rossie David, Jr.", "Donald J. Trump"},
+	{"Virginia, Eastern", "Novak, David John", "Donald J. Trump"},
+	{"Virginia, Eastern", "Young, Roderick Charles", "Donald J. Trump"},
+	{"Virginia, Eastern", "Giles, Patricia Tolliver", "Joseph R. Biden"},
+	{"Virginia, Eastern", "Nachmanoff, Michael Stefan", "Joseph R. Biden"},
+	{"Virginia, Eastern", "Hanes, Elizabeth Wilson", "Joseph R. Biden"},
+	{"Virginia, Eastern", "Walker, Jamar Kentrell", "Joseph R. Biden"},
+	{"Virginia, Western", "Dillon, Elizabeth Kay", "Barack Obama"},
+	{"Virginia, Western", "Cullen, Thomas Tullidge", "Donald J. Trump"},
+	{"Virginia, Western", "Ballou, Robert Stewart", "Joseph R. Biden"},
+	{"Virginia, Western", "Yoon, Jasmine Hyejung", "Joseph R. Biden"},
+	{"West Virginia, Northern", "Bailey, John Preston", "George W. Bush"},
+	{"West Virginia, Northern", "Groh, Gina Marie", "Barack Obama"},
+	{"West Virginia, Northern", "Kleeh, Thomas Shawn", "Donald J. Trump"},
+	{"West Virginia, Southern", "Goodwin, Joseph Robert", "William J. Clinton"},
+	{"West Virginia, Southern", "Chambers, Robert Charles", "William J. Clinton"},
+	{"West Virginia, Southern", "Johnston, Thomas E.", "George W. Bush"},
+	{"West Virginia, Southern", "Berger, Irene Cornelia", "Barack Obama"},
+	{"West Virginia, Southern", "Volk, Frank William", "Donald J. Trump"},
+	{"Louisiana, Eastern", "Zainey, Jay C.", "George W. Bush"},
+	{"Louisiana, Eastern", "Brown, Nannette Jolivette", "Barack Obama"},
+	{"Louisiana, Eastern", "Milazzo, Jane Margaret Triche", "Barack Obama"},
+	{"Louisiana, Eastern", "Morgan, Susie", "Barack Obama"},
+	{"Louisiana, Eastern", "Ashe, Barry Weldon", "Donald J. Trump"},
+	{"Louisiana, Eastern", "Vitter, Wendy Baldwin", "Donald J. Trump"},
+	{"Louisiana, Eastern", "Guidry, Greg Gerard", "Donald J. Trump"},
+	{"Louisiana, Eastern", "Papillion, Darrel James", "Joseph R. Biden"},
+	{"Louisiana, Eastern", "Long, Brandon Scott", "Joseph R. Biden"},
+	{"Louisiana, Eastern", "Crain, William Jerrol", "Donald J. Trump"},
+	{"Louisiana, Eastern", "St. John, Anna Elizabeth Wagner", "Donald J. Trump"},
+	{"Louisiana, Middle", "Jackson, Brian Anthony", "Barack Obama"},
+	{"Louisiana, Middle", "Dick, Shelly Deckert", "Barack Obama"},
+	{"Louisiana, Middle", "deGravelles, John Wheadon", "Barack Obama"},
+	{"Louisiana, Western", "Hicks, S. Maurice, Jr.", "George W. Bush"},
+	{"Louisiana, Western", "Doughty, Terry Alvin", "Donald J. Trump"},
+	{"Louisiana, Western", "Summerhays, Robert Rees", "Donald J. Trump"},
+	{"Louisiana, Western", "Cain, James David, Jr.", "Donald J. Trump"},
+	{"Louisiana, Western", "Joseph, David Cleveland", "Donald J. Trump"},
+	{"Louisiana, Western", "Edwards, Jerry, Jr.", "Joseph R. Biden"},
+	{"Louisiana, Western", "Van Hook, Alexander Coker", "Donald J. Trump"},
+	{"Mississippi, Northern", "Brown, Debra Marie", "Barack Obama"},
+	{"Mississippi, Northern", "Chamberlin, Robert Porter", "Donald J. Trump"},
+	{"Mississippi, Northern", "Maxwell, James Donald II", "Donald J. Trump"},
+	{"Mississippi, Southern", "Wingate, Henry Travillion", "Ronald Reagan"},
+	{"Mississippi, Southern", "Jordan, Daniel Porter III", "George W. Bush"},
+	{"Mississippi, Southern", "Ozerden, Halil Suleyman", "George W. Bush"},
+	{"Mississippi, Southern", "Reeves, Carlton Wayne", "Barack Obama"},
+	{"Mississippi, Southern", "Johnson, Kristi Haskins", "Donald J. Trump"},
+	{"Mississippi, Southern", "McNeel, Taylor Brantley", "Donald J. Trump"},
+	{"Texas, Northern", "Lindsay, Sam A.", "William J. Clinton"},
+	{"Texas, Northern", "Kinkeade, James E.", "George W. Bush"},
+	{"Texas, Northern", "O'Connor, Reed Charles", "George W. Bush"},
+	{"Texas, Northern", "Scholer, Karen Gren", "Donald J. Trump"},
+	{"Texas, Northern", "Kacsmaryk, Matthew Joseph", "Donald J. Trump"},
+	{"Texas, Northern", "Pittman, Mark Timothy", "Donald J. Trump"},
+	{"Texas, Northern", "Starr, Brantley David", "Donald J. Trump"},
+	{"Texas, Northern", "Hendrix, James Wesley", "Donald J. Trump"},
+	{"Texas, Northern", "Brown, Ada Elene", "Donald J. Trump"},
+	{"Texas, Northern", "Mitchell, Kasdin Miller", "Donald J. Trump"},
+	{"Texas, Northern", "Coker, Courtney Leigh", "Donald J. Trump"},
+	{"Texas, Eastern", "Crone, Marcia A.", "George W. Bush"},
+	{"Texas, Eastern", "Gilstrap, James Rodney", "Barack Obama"},
+	{"Texas, Eastern", "Mazzant, Amos Louis III", "Barack Obama"},
+	{"Texas, Eastern", "Schroeder, Robert William III", "Barack Obama"},
+	{"Texas, Eastern", "Kernodle, Jeremy Daniel", "Donald J. Trump"},
+	{"Texas, Eastern", "Barker, J. Campbell", "Donald J. Trump"},
+	{"Texas, Eastern", "Truncale, Michael Joseph", "Donald J. Trump"},
+	{"Texas, Eastern", "Jordan, Sean D.", "Donald J. Trump"},
+	{"Texas, Southern", "Ellison, Keith P.", "William J. Clinton"},
+	{"Texas, Southern", "Crane, Randy", "George W. Bush"},
+	{"Texas, Southern", "Saldaña, Diana", "Barack Obama"},
+	{"Texas, Southern", "Ramos, Nelva Gonzales", "Barack Obama"},
+	{"Texas, Southern", "Garcia Marmolejo, Marina", "Barack Obama"},
+	{"Texas, Southern", "Bennett, Alfred Homer", "Barack Obama"},
+	{"Texas, Southern", "Hanks, George Carol, Jr.", "Barack Obama"},
+	{"Texas, Southern", "Olvera, Jose Rolando, Jr.", "Barack Obama"},
+	{"Texas, Southern", "Rodriguez, Fernando, Jr.", "Donald J. Trump"},
+	{"Texas, Southern", "Morales, David Steven", "Donald J. Trump"},
+	{"Texas, Southern", "Brown, Jeffrey Vincent", "Donald J. Trump"},
+	{"Texas, Southern", "Eskridge, Charles R. III", "Donald J. Trump"},
+	{"Texas, Southern", "Tipton, Drew Barnett", "Donald J. Trump"},
+	{"Texas, Southern", "Kazen, John Andrew", "Joseph R. Biden"},
+	{"Texas, Southern", "Ganjei, Nicholas Jon", "Donald J. Trump"},
+	{"Texas, Southern", "Marck, John George Edward", "Donald J. Trump"},
+	{"Texas, Southern", "Jones, Arthur Roberts", "Donald J. Trump"},
+	{"Texas, Southern", "Colmenero, Angela Veronica", "Donald J. Trump"},
+	{"Texas, Southern", "Bennett, Richard Wesley", "Donald J. Trump"},
+	{"Texas, Western", "Biery, Samuel Frederick, Jr.", "William J. Clinton"},
+	{"Texas, Western", "Garcia, Orlando Luis", "William J. Clinton"},
+	{"Texas, Western", "Moses, Alia", "George W. Bush"},
+	{"Texas, Western", "Cardone, Kathleen", "George W. Bush"},
+	{"Texas, Western", "Rodriguez, Xavier", "George W. Bush"},
+	{"Texas, Western", "Pitman, Robert Lee", "Barack Obama"},
+	{"Texas, Western", "Counts, Walter David III", "Donald J. Trump"},
+	{"Texas, Western", "Pulliam, Jason Kenneth", "Donald J. Trump"},
+	{"Texas, Western", "Schydlower, Leon", "Joseph R. Biden"},
+	{"Texas, Western", "Gonzalez, Ernest", "Joseph R. Biden"},
+	{"Texas, Western", "Wolfe, Christopher Robert", "Donald J. Trump"},
+	{"Texas, Western", "Davis, Andrew Bray", "Donald J. Trump"},
+	{"Kentucky, Eastern", "Caldwell, Karen K.", "George W. Bush"},
+	{"Kentucky, Eastern", "Bunning, David L.", "George W. Bush"},
+	{"Kentucky, Eastern", "Wier, Robert Earl", "Donald J. Trump"},
+	{"Kentucky, Eastern", "Meredith, Stephen Chad", "Donald J. Trump"},
+	{"Kentucky, Western", "Stivers, Gregory N.", "Barack Obama"},
+	{"Kentucky, Western", "Hale, David Jason", "Barack Obama"},
+	{"Kentucky, Western", "Jennings, Rebecca Grady", "Donald J. Trump"},
+	{"Kentucky, Western", "Beaton, Benjamin Joel", "Donald J. Trump"},
+	{"Kentucky, Eastern and Western", "Boom, Claria Horn", "Donald J. Trump"},
+	{"Michigan, Eastern", "Ludington, Thomas Lamson", "George W. Bush"},
+	{"Michigan, Eastern", "Murphy, Stephen Joseph III", "George W. Bush"},
+	{"Michigan, Eastern", "Goldsmith, Mark Allan", "Barack Obama"},
+	{"Michigan, Eastern", "Berg, Terrence George", "Barack Obama"},
+	{"Michigan, Eastern", "Leitman, Matthew Frederick", "Barack Obama"},
+	{"Michigan, Eastern", "Levy, Judith Ellen", "Barack Obama"},
+	{"Michigan, Eastern", "Michelson, Laurie Jill", "Barack Obama"},
+	{"Michigan, Eastern", "Parker, Linda Vivienne", "Barack Obama"},
+	{"Michigan, Eastern", "Kumar, Shalina Deborah", "Joseph R. Biden"},
+	{"Michigan, Eastern", "Behm, Frances Kay", "Joseph R. Biden"},
+	{"Michigan, Eastern", "Grey, Jonathan James Canada", "Joseph R. Biden"},
+	{"Michigan, Eastern", "DeClercq, Susan Kim", "Joseph R. Biden"},
+	{"Michigan, Eastern", "McMillion, Brandy Renée", "Joseph R. Biden"},
+	{"Michigan, Eastern", "White, Robert Jerome", "Joseph R. Biden"},
+	{"Michigan, Eastern", "Martin, Michael Craig", "Donald J. Trump"},
+	{"Michigan, Western", "Maloney, Paul Lewis", "George W. Bush"},
+	{"Michigan, Western", "Jonker, Robert James", "George W. Bush"},
+	{"Michigan, Western", "Jarbou, Hala Yalda", "Donald J. Trump"},
+	{"Michigan, Western", "Beckering, Jane Marie", "Joseph R. Biden"},
+	{"Ohio, Northern", "Adams, John R.", "George W. Bush"},
+	{"Ohio, Northern", "Lioi, Sara Elizabeth", "George W. Bush"},
+	{"Ohio, Northern", "Pearson, Benita Yalonda", "Barack Obama"},
+	{"Ohio, Northern", "Helmick, Jeffrey James", "Barack Obama"},
+	{"Ohio, Northern", "Barker, Pamela Ann", "Donald J. Trump"},
+	{"Ohio, Northern", "Knepp, James Ray II", "Donald J. Trump"},
+	{"Ohio, Northern", "Calabrese, J. Philip", "Donald J. Trump"},
+	{"Ohio, Northern", "Brennan, Bridget Meehan", "Joseph R. Biden"},
+	{"Ohio, Northern", "Fleming, Charles Esque", "Joseph R. Biden"},
+	{"Ohio, Northern", "Ruiz, David Augustin", "Joseph R. Biden"},
+	{"Ohio, Northern", "Hendershot, Michael Jason", "Donald J. Trump"},
+	{"Ohio, Southern", "Sargus, Edmund A., Jr.", "William J. Clinton"},
+	{"Ohio, Southern", "Marbley, Algenon L.", "William J. Clinton"},
+	{"Ohio, Southern", "Morrison, Sarah Daggett", "Donald J. Trump"},
+	{"Ohio, Southern", "Cole, Douglas Russell", "Donald J. Trump"},
+	{"Ohio, Southern", "McFarland, Matthew Walden", "Donald J. Trump"},
+	{"Ohio, Southern", "Newman, Michael Jay", "Donald J. Trump"},
+	{"Ohio, Southern", "Hopkins, Jeffery Paul", "Joseph R. Biden"},
+	{"Ohio, Southern", "Byrne, Matthew Richard", "Donald J. Trump"},
+	{"Tennessee, Eastern", "McDonough, Travis Randall", "Barack Obama"},
+	{"Tennessee, Eastern", "Corker, Clifton Leland", "Donald J. Trump"},
+	{"Tennessee, Eastern", "Atchley, Charles Edward, Jr.", "Donald J. Trump"},
+	{"Tennessee, Eastern", "Crytzer, Katherine Amber", "Donald J. Trump"},
+	{"Tennessee, Middle", "Trauger, Aleta Arthur", "William J. Clinton"},
+	{"Tennessee, Middle", "Crenshaw, Waverly David, Jr.", "Barack Obama"},
+	{"Tennessee, Middle", "Campbell, William Lynn, Jr.", "Donald J. Trump"},
+	{"Tennessee, Middle", "Richardson, Eli Jeremy", "Donald J. Trump"},
+	{"Tennessee, Western", "Anderson, Stanley Thomas", "George W. Bush"},
+	{"Tennessee, Western", "Lipman, Sheryl Halle", "Barack Obama"},
+	{"Tennessee, Western", "Parker, Thomas Lee Robinson", "Donald J. Trump"},
+	{"Tennessee, Western", "Norris, Mark Saalfield, Sr.", "Donald J. Trump"},
+	{"Tennessee, Western", "Lea, Brian Charles", "Donald J. Trump"},
+	{"Illinois, Northern", "Kendall, Virginia Mary", "George W. Bush"},
+	{"Illinois, Northern", "Dow, Robert Michael, Jr.", "George W. Bush"},
+	{"Illinois, Northern", "Coleman, Sharon Johnson", "Barack Obama"},
+	{"Illinois, Northern", "Chang, Edmond E-Min", "Barack Obama"},
+	{"Illinois, Northern", "Ellis, Sara Lee", "Barack Obama"},
+	{"Illinois, Northern", "Wood, Andrea Robin", "Barack Obama"},
+	{"Illinois, Northern", "Shah, Manish Suresh", "Barack Obama"},
+	{"Illinois, Northern", "Alonso, Jorge Luis", "Barack Obama"},
+	{"Illinois, Northern", "Blakey, John Robert", "Barack Obama"},
+	{"Illinois, Northern", "Pacold, Martha Maria", "Donald J. Trump"},
+	{"Illinois, Northern", "Rowland, Mary Margaret", "Donald J. Trump"},
+	{"Illinois, Northern", "Seeger, Steven Charles", "Donald J. Trump"},
+	{"Illinois, Northern", "Kness, John Fitzgerald", "Donald J. Trump"},
+	{"Illinois, Northern", "Johnston, Iain David", "Donald J. Trump"},
+	{"Illinois, Northern", "Valderrama, Franklin Ulyses", "Donald J. Trump"},
+	{"Illinois, Northern", "Jenkins, Lindsay Clayton", "Joseph R. Biden"},
+	{"Illinois, Northern", "Hunt, LaShonda Annette", "Joseph R. Biden"},
+	{"Illinois, Northern", "Daniel, Jeremy Christen", "Joseph R. Biden"},
+	{"Illinois, Northern", "Cummings, Jeffrey Irvine", "Joseph R. Biden"},
+	{"Illinois, Northern", "Harjani, Sunil Ramesh", "Joseph R. Biden"},
+	{"Illinois, Northern", "Alexakis, Georgia Nick", "Joseph R. Biden"},
+	{"Illinois, Northern", "Perry, April Michelle", "Joseph R. Biden"},
+	{"Illinois, Central", "Darrow, Sara Lynn", "Barack Obama"},
+	{"Illinois, Central", "Bruce, Colin Stirling", "Barack Obama"},
+	{"Illinois, Central", "Lawless, Colleen Rae", "Joseph R. Biden"},
+	{"Illinois, Central", "Hawley, Jonathan Eugene", "Joseph R. Biden"},
+	{"Illinois, Southern", "Rosenstengel, Nancy Jo", "Barack Obama"},
+	{"Illinois, Southern", "Yandle, Staci Michelle", "Barack Obama"},
+	{"Illinois, Southern", "McGlynn, Stephen Patrick", "Donald J. Trump"},
+	{"Illinois, Southern", "Dugan, David Wayne", "Donald J. Trump"},
+	{"Indiana, Northern", "Simon, Philip P.", "George W. Bush"},
+	{"Indiana, Northern", "Brady, Holly Ann", "Donald J. Trump"},
+	{"Indiana, Northern", "Leichty, Damon Ray", "Donald J. Trump"},
+	{"Indiana, Northern", "Brisco, Cristal C.", "Joseph R. Biden"},
+	{"Indiana, Northern", "Lund, Gretchen Suzanne", "Joseph R. Biden"},
+	{"Indiana, Southern", "Pratt, Tanya Walton", "Barack Obama"},
+	{"Indiana, Southern", "Sweeney, James Russell II", "Donald J. Trump"},
+	{"Indiana, Southern", "Hanlon, James Patrick", "Donald J. Trump"},
+	{"Indiana, Southern", "Brookman, Matthew Paul", "Joseph R. Biden"},
+	{"Indiana, Southern", "Olson, Justin Ross", "Donald J. Trump"},
+	{"Wisconsin, Eastern", "Stadtmueller, Joseph Peter", "Ronald Reagan"},
+	{"Wisconsin, Eastern", "Adelman, Lynn S.", "William J. Clinton"},
+	{"Wisconsin, Eastern", "Pepper, Pamela", "Barack Obama"},
+	{"Wisconsin, Eastern", "Ludwig, Brett Harry", "Donald J. Trump"},
+	{"Wisconsin, Eastern", "Conway, Byron Browning", "Joseph R. Biden"},
+	{"Wisconsin, Western", "Conley, William Martin", "Barack Obama"},
+	{"Wisconsin, Western", "Peterson, James Donald", "Barack Obama"},
+	{"Arkansas, Eastern", "Miller, Brian Stacy", "George W. Bush"},
+	{"Arkansas, Eastern", "Marshall, Denzil Price, Jr.", "Barack Obama"},
+	{"Arkansas, Eastern", "Baker, Kristine Gerhard", "Barack Obama"},
+	{"Arkansas, Eastern", "Moody, James Maxwell, Jr.", "Barack Obama"},
+	{"Arkansas, Eastern", "Rudofsky, Lee Philip", "Donald J. Trump"},
+	{"Arkansas, Western", "Brooks, Timothy Lloyd", "Barack Obama"},
+	{"Arkansas, Western", "Fowlkes, David Clay Wilkerson", "Donald J. Trump"},
+	{"Arkansas, Western", "Shepherd, John Thomas", "Donald J. Trump"},
+	{"Iowa, Northern", "Strand, Leonard Terry", "Barack Obama"},
+	{"Iowa, Northern", "Williams, Charles Joseph", "Donald J. Trump"},
+	{"Iowa, Southern", "Rose, Stephanie Marie", "Barack Obama"},
+	{"Iowa, Southern", "Ebinger, Rebecca Goodgame", "Barack Obama"},
+	{"Iowa, Southern", "Locher, Stephen Henley", "Joseph R. Biden"},
+	{"Minnesota", "Tostrud, Eric Christian", "Donald J. Trump"},
+	{"Minnesota", "Brasel, Nancy Ellen", "Donald J. Trump"},
+	{"Minnesota", "Menendez, Katherine Marie", "Joseph R. Biden"},
+	{"Minnesota", "Blackwell, Jerry Wayne", "Joseph R. Biden"},
+	{"Minnesota", "Bryan, Jeffrey Marc", "Joseph R. Biden"},
+	{"Minnesota", "Provinzino, Laura Margarete", "Joseph R. Biden"},
+	{"Missouri, Eastern", "Autrey, Henry Edward", "George W. Bush"},
+	{"Missouri, Eastern", "Clark, Stephen Robert, Sr.", "Donald J. Trump"},
+	{"Missouri, Eastern", "Pitlyk, Sarah Elizabeth", "Donald J. Trump"},
+	{"Missouri, Eastern", "Schelp, Matthew Thomas", "Donald J. Trump"},
+	{"Missouri, Eastern", "Stevens, Cristian Matthew", "Donald J. Trump"},
+	{"Missouri, Eastern", "Bluestone, Zachary Maxwell", "Donald J. Trump"},
+	{"Missouri, Eastern", "Lanahan, Maria Ann", "Donald J. Trump"},
+	{"Missouri, Western", "Kays, David Gregory", "George W. Bush"},
+	{"Missouri, Western", "Phillips, Mary Elizabeth", "Barack Obama"},
+	{"Missouri, Western", "Bough, Stephen Rogers", "Barack Obama"},
+	{"Missouri, Western", "Ketchmark, Roseann Ambrosia", "Barack Obama"},
+	{"Missouri, Western", "Benton, Megan Blair", "Donald J. Trump"},
+	{"Missouri, Eastern and Western", "Wimes, Brian Curtis", "Barack Obama"},
+	{"Missouri, Eastern and Western", "Divine, Joshua Michael", "Donald J. Trump"},
+	{"Nebraska", "Rossiter, Robert F., Jr.", "Barack Obama"},
+	{"Nebraska", "Buescher, Brian Craig", "Donald J. Trump"},
+	{"Nebraska", "Bazis, Susan Mason", "Joseph R. Biden"},
+	{"North Dakota", "Welte, Peter David", "Donald J. Trump"},
+	{"South Dakota", "Lange, Roberto Antonio", "Barack Obama"},
+	{"South Dakota", "Schulte, Eric Claude", "Joseph R. Biden"},
+	{"South Dakota", "Theeler, Camela Catherine", "Joseph R. Biden"},
+	{"Alaska", "Gleason, Sharon Louise", "Barack Obama"},
+	{"Alaska", "Peterson, Aaron Christian", "Donald J. Trump"},
+	{"Arizona", "Zipps, Jennifer Guerin", "Barack Obama"},
+	{"Arizona", "Humetewa, Diane Joyce", "Barack Obama"},
+	{"Arizona", "Logan, Steven Paul", "Barack Obama"},
+	{"Arizona", "Tuchi, John Joseph", "Barack Obama"},
+	{"Arizona", "Márquez, Rosemary", "Barack Obama"},
+	{"Arizona", "Lanza, Dominic William", "Donald J. Trump"},
+	{"Arizona", "Brnovich, Susan Marie", "Donald J. Trump"},
+	{"Arizona", "Liburdi, Michael Thomas", "Donald J. Trump"},
+	{"Arizona", "Rash, Scott Hugh", "Donald J. Trump"},
+	{"Arizona", "Hinderaker, John Charles", "Donald J. Trump"},
+	{"Arizona", "Lanham, Krissa Marie", "Joseph R. Biden"},
+	{"Arizona", "Martinez, Angela Marie", "Joseph R. Biden"},
+	{"Arizona", "Desai, Sharad Harshad", "Joseph R. Biden"},
+	{"California, Northern", "Seeborg, Richard G.", "Barack Obama"},
+	{"California, Northern", "Rogers, Yvonne Gonzalez", "Barack Obama"},
+	{"California, Northern", "Tigar, Jon Steven", "Barack Obama"},
+	{"California, Northern", "Donato, James", "Barack Obama"},
+	{"California, Northern", "Freeman, Beth Labson", "Barack Obama"},
+	{"California, Northern", "Chhabria, Vince Girdhari", "Barack Obama"},
+	{"California, Northern", "Gilliam, Haywood Stirling, Jr.", "Barack Obama"},
+	{"California, Northern", "Corley, Jacqueline Scott", "Joseph R. Biden"},
+	{"California, Northern", "Thompson, Trina Lynn", "Joseph R. Biden"},
+	{"California, Northern", "Martinez-Olguin, Araceli", "Joseph R. Biden"},
+	{"California, Northern", "Pitts, Patrick Casey", "Joseph R. Biden"},
+	{"California, Northern", "Lin, Rita Faye", "Joseph R. Biden"},
+	{"California, Northern", "Lee, Eumi Kim", "Joseph R. Biden"},
+	{"California, Northern", "Wise, Noël", "Joseph R. Biden"},
+	{"California, Eastern", "Nunley, Troy Lynne", "Barack Obama"},
+	{"California, Eastern", "Drozd, Dale Alan", "Barack Obama"},
+	{"California, Eastern", "Thurston, Jennifer Leigh", "Joseph R. Biden"},
+	{"California, Eastern", "Calabretta, Daniel Joe Powell", "Joseph R. Biden"},
+	{"California, Eastern", "Sherriff, Kirk Edward", "Joseph R. Biden"},
+	{"California, Eastern", "Coggins, Dena Michaela", "Joseph R. Biden"},
+	{"California, Central", "Wilson, Stephen Victor", "Ronald Reagan"},
+	{"California, Central", "Carter, David O.", "William J. Clinton"},
+	{"California, Central", "Anderson, Percy", "George W. Bush"},
+	{"California, Central", "Walter, John F.", "George W. Bush"},
+	{"California, Central", "Klausner, Robert Gary", "George W. Bush"},
+	{"California, Central", "Wright, Otis D. II", "George W. Bush"},
+	{"California, Central", "Gee, Dolly Maizie", "Barack Obama"},
+	{"California, Central", "Fitzgerald, Michael Walter", "Barack Obama"},
+	{"California, Central", "Bernal, Jesus Gilberto", "Barack Obama"},
+	{"California, Central", "Olguin, Fernando Manzano", "Barack Obama"},
+	{"California, Central", "Birotte, Andre, Jr.", "Barack Obama"},
+	{"California, Central", "Blumenfeld, Stanley, Jr.", "Donald J. Trump"},
+	{"California, Central", "Holcomb, John William", "Donald J. Trump"},
+	{"California, Central", "Scarsi, Mark Christopher", "Donald J. Trump"},
+	{"California, Central", "Aenlle-Rocha, Fernando Lazaro", "Donald J. Trump"},
+	{"California, Central", "Frimpong, Maame Ewusi-Mensah", "Joseph R. Biden"},
+	{"California, Central", "Slaughter, Fred Wallace", "Joseph R. Biden"},
+	{"California, Central", "Sykes, Sunshine Suzanne", "Joseph R. Biden"},
+	{"California, Central", "Garnett, Sherilyn Peace", "Joseph R. Biden"},
+	{"California, Central", "Hsu, Wesley Liu", "Joseph R. Biden"},
+	{"California, Central", "Vera, Hernán Diego", "Joseph R. Biden"},
+	{"California, Central", "Kato, Kenly Kiya", "Joseph R. Biden"},
+	{"California, Central", "Almadani, Monica Ramirez", "Joseph R. Biden"},
+	{"California, Central", "Court, Michelle Williams", "Joseph R. Biden"},
+	{"California, Central", "Hwang, Anne", "Joseph R. Biden"},
+	{"California, Central", "Valenzuela Dixon, Cynthia", "Joseph R. Biden"},
+	{"California, Central", "Murillo, Serena Raquel", "Joseph R. Biden"},
+	{"California, Southern", "Sabraw, Dana Makoto", "George W. Bush"},
+	{"California, Southern", "Sammartino, Janis Lynn", "George W. Bush"},
+	{"California, Southern", "Bencivengo, Cathy Ann", "Barack Obama"},
+	{"California, Southern", "Bashant, Cynthia Ann", "Barack Obama"},
+	{"California, Southern", "Robinson, Todd Wallace", "Donald J. Trump"},
+	{"California, Southern", "Lopez, Linda", "Joseph R. Biden"},
+	{"California, Southern", "Ohta, Jinsook", "Joseph R. Biden"},
+	{"California, Southern", "Montenegro, Ruth Bermudez", "Joseph R. Biden"},
+	{"California, Southern", "Huie, Robert Steven", "Joseph R. Biden"},
+	{"California, Southern", "Schopler, Andrew George", "Joseph R. Biden"},
+	{"California, Southern", "Simmons, James Edward, Jr.", "Joseph R. Biden"},
+	{"California, Southern", "Cheeks, Benjamin Jerome", "Joseph R. Biden"},
+	{"Hawaii", "Watson, Derrick Kahala", "Barack Obama"},
+	{"Hawaii", "Otake, Jill Aiko", "Donald J. Trump"},
+	{"Hawaii", "Smith, Micah William Janso", "Joseph R. Biden"},
+	{"Hawaii", "Park, Shanlyn Alohakeao Souza", "Joseph R. Biden"},
+	{"Idaho", "Nye, David Charles", "Donald J. Trump"},
+	{"Idaho", "Brailsford, Amanda Kathleen", "Joseph R. Biden"},
+	{"Montana", "Morris, Brian Matthew", "Barack Obama"},
+	{"Montana", "Mercer, William Walter", "Donald J. Trump"},
+	{"Montana", "Lane, Kathleen Smithgall", "Donald J. Trump"},
+	{"Nevada", "Navarro, Gloria Maria", "Barack Obama"},
+	{"Nevada", "Du, Miranda Mai", "Barack Obama"},
+	{"Nevada", "Gordon, Andrew Patrick", "Barack Obama"},
+	{"Nevada", "Dorsey, Jennifer Anna", "Barack Obama"},
+	{"Nevada", "Boulware, Richard Franklin II", "Barack Obama"},
+	{"Nevada", "Silva, Cristina Dionne", "Joseph R. Biden"},
+	{"Nevada", "Traum, Anne Rachel", "Joseph R. Biden"},
+	{"Oregon", "Simon, Michael H.", "Barack Obama"},
+	{"Oregon", "McShane, Michael Jerome", "Barack Obama"},
+	{"Oregon", "Immergut, Karin Johanna", "Donald J. Trump"},
+	{"Oregon", "Nelson, Adrienne Camille", "Joseph R. Biden"},
+	{"Oregon", "Baggio, Amy Margaret", "Joseph R. Biden"},
+	{"Oregon", "Kasubhai, Mustafa Taher", "Joseph R. Biden"},
+	{"Washington, Eastern", "Rice, Thomas Owen", "Barack Obama"},
+	{"Washington, Eastern", "Bastian, Stanley Allen", "Barack Obama"},
+	{"Washington, Eastern", "Dimke, Mary Katherine", "Joseph R. Biden"},
+	{"Washington, Eastern", "Pennell, Rebecca Louise", "Joseph R. Biden"},
+	{"Washington, Western", "Estudillo, David", "Joseph R. Biden"},
+	{"Washington, Western", "Lin, Tana", "Joseph R. Biden"},
+	{"Washington, Western", "King, Lauren Jennifer", "Joseph R. Biden"},
+	{"Washington, Western", "Chun, John Hyungseung", "Joseph R. Biden"},
+	{"Washington, Western", "Whitehead, Jamal Norman", "Joseph R. Biden"},
+	{"Washington, Western", "Cartwright, Tiffany Mae", "Joseph R. Biden"},
+	{"Washington, Western", "Evanson, Kymberly Kathryn", "Joseph R. Biden"},
+	{"Colorado", "Brimmer, Philip A.", "George W. Bush"},
+	{"Colorado", "Rodriguez, Regina Marie", "Joseph R. Biden"},
+	{"Colorado", "Sweeney, Charlotte Noelle", "Joseph R. Biden"},
+	{"Colorado", "Wang, Nina Nin-Yuen", "Joseph R. Biden"},
+	{"Colorado", "Gallagher, Gordon Paul", "Joseph R. Biden"},
+	{"Colorado", "Crews, S. Kato", "Joseph R. Biden"},
+	{"Kansas", "Broomes, John Wesley", "Donald J. Trump"},
+	{"Kansas", "Teeter, Holly Lou", "Donald J. Trump"},
+	{"Kansas", "Crouse, Toby Jon", "Donald J. Trump"},
+	{"Kansas", "Kuhlman, Jeffrey Marion", "Donald J. Trump"},
+	{"Kansas", "Mattivi, Anthony Wayne", "Donald J. Trump"},
+	{"Kansas", "Powell, Anthony John", "Donald J. Trump"},
+	{"New Mexico", "Gonzales, Kenneth John", "Barack Obama"},
+	{"New Mexico", "Riggs, Kea Whetzal", "Donald J. Trump"},
+	{"New Mexico", "Strickland, Margaret Irene", "Joseph R. Biden"},
+	{"New Mexico", "Urias, David Herrera", "Joseph R. Biden"},
+	{"New Mexico", "Garcia, Matthew Lane", "Joseph R. Biden"},
+	{"New Mexico", "Davenport, Sarah Morgan", "Joseph R. Biden"},
+	{"Oklahoma, Northern", "Hill, Sara Elizabeth", "Joseph R. Biden"},
+	{"Oklahoma, Northern", "Russell, John David", "Joseph R. Biden"},
+	{"Oklahoma, Western", "DeGiusti, Timothy D.", "George W. Bush"},
+	{"Oklahoma, Western", "Palk, Scott Lawrence", "Donald J. Trump"},
+	{"Oklahoma, Western", "Goodwin, Charles Barnes", "Donald J. Trump"},
+	{"Oklahoma, Western", "Wyrick, Patrick Robert", "Donald J. Trump"},
+	{"Oklahoma, Western", "Dishman, Jodi Warmbrod", "Donald J. Trump"},
+	{"Oklahoma, Western", "Jones, Bernard M.", "Donald J. Trump"},
+	{"Oklahoma, Northern, Eastern and Western", "Heil, John Frederick III", "Donald J. Trump"},
+	{"Utah", "Shelby, Robert James", "Barack Obama"},
+	{"Utah", "Parrish, Jill N.", "Barack Obama"},
+	{"Utah", "Nielson, Howard Curtis, Jr.", "Donald J. Trump"},
+	{"Utah", "Barlow, David Bruce", "Donald J. Trump"},
+	{"Utah", "Allen, Ann Marie McIff", "Joseph R. Biden"},
+	{"Wyoming", "Johnson, Alan Bond", "Ronald Reagan"},
+	{"Wyoming", "Skavdahl, Scott Wesley", "Barack Obama"},
+	{"Wyoming", "Rankin, Kelly Harrison", "Joseph R. Biden"},
+	{"Alabama, Northern", "Haikala, Madeline Hughes", "Barack Obama"},
+	{"Alabama, Northern", "Axon, Annemarie Carney", "Donald J. Trump"},
+	{"Alabama, Northern", "Burke, Liles Clifton", "Donald J. Trump"},
+	{"Alabama, Northern", "Maze, Corey Landon", "Donald J. Trump"},
+	{"Alabama, Northern", "Manasco, Anna Marie", "Donald J. Trump"},
+	{"Alabama, Northern", "Mooty, Harold Dean III", "Donald J. Trump"},
+	{"Alabama, Northern", "LaCour, Edmund Gerard, Jr.", "Donald J. Trump"},
+	{"Alabama, Northern", "Cook, Gregory Carl", "Donald J. Trump"},
+	{"Alabama, Middle", "Marks, Emily Coody", "Donald J. Trump"},
+	{"Alabama, Middle", "Huffaker, R. Austin, Jr.", "Donald J. Trump"},
+	{"Alabama, Middle", "Lewis, Billy Wayne, Jr.", "Donald J. Trump"},
+	{"Alabama, Southern", "DuBose, Kristi", "George W. Bush"},
+	{"Alabama, Southern", "Beaverstock, Jeffrey Uhlman", "Donald J. Trump"},
+	{"Alabama, Southern", "Moorer, Terry Fitzgerald", "Donald J. Trump"},
+	{"Florida, Northern", "Rodgers, Margaret Catharine", "George W. Bush"},
+	{"Florida, Northern", "Walker, Mark Eaton", "Barack Obama"},
+	{"Florida, Northern", "Winsor, Allen Cothrel", "Donald J. Trump"},
+	{"Florida, Northern", "Wetherell, T. Kent II", "Donald J. Trump"},
+	{"Florida, Middle", "Howard, Marcia Morales", "George W. Bush"},
+	{"Florida, Middle", "Scriven, Mary Stenson", "George W. Bush"},
+	{"Florida, Middle", "Chappell, Sheri Polster", "Barack Obama"},
+	{"Florida, Middle", "Byron, Paul Gregory", "Barack Obama"},
+	{"Florida, Middle", "Mendoza, Carlos Eduardo", "Barack Obama"},
+	{"Florida, Middle", "Jung, William Frederic", "Donald J. Trump"},
+	{"Florida, Middle", "Barber, Thomas Patrick", "Donald J. Trump"},
+	{"Florida, Middle", "Berger, Wendy Williams", "Donald J. Trump"},
+	{"Florida, Middle", "Badalamenti, John Leonard", "Donald J. Trump"},
+	{"Florida, Middle", "Mizelle, Kathryn Kimball", "Donald J. Trump"},
+	{"Florida, Middle", "Sneed, Julie Simone", "Joseph R. Biden"},
+	{"Florida, Middle", "Dudek, Kyle Christopher", "Donald J. Trump"},
+	{"Florida, Middle", "Moe, Anne-Leigh Gaylord", "Donald J. Trump"},
+	{"Florida, Middle", "Pratt, Jordan Emery", "Donald J. Trump"},
+	{"Florida, Southern", "Moore, Kevin Michael", "George H.W. Bush"},
+	{"Florida, Southern", "Middlebrooks, Donald M.", "William J. Clinton"},
+	{"Florida, Southern", "Dimitrouleas, William P.", "William J. Clinton"},
+	{"Florida, Southern", "Martinez, Jose E.", "George W. Bush"},
+	{"Florida, Southern", "Altonaga, Cecilia M.", "George W. Bush"},
+	{"Florida, Southern", "Williams, Kathleen Mary", "Barack Obama"},
+	{"Florida, Southern", "Gayles, Darrin Phillip", "Barack Obama"},
+	{"Florida, Southern", "Bloom, Beth Francine", "Barack Obama"},
+	{"Florida, Southern", "Rosenberg, Robin Lee", "Barack Obama"},
+	{"Florida, Southern", "Altman, Roy Kalman", "Donald J. Trump"},
+	{"Florida, Southern", "Ruiz, Rodolfo Armando II", "Donald J. Trump"},
+	{"Florida, Southern", "Smith, Rodney", "Donald J. Trump"},
+	{"Florida, Southern", "Singhal, Anuraag Hari", "Donald J. Trump"},
+	{"Florida, Southern", "Cannon, Aileen Mercedes", "Donald J. Trump"},
+	{"Florida, Southern", "Becerra, Jacqueline", "Joseph R. Biden"},
+	{"Florida, Southern", "Leibowitz, David Seymour", "Joseph R. Biden"},
+	{"Florida, Southern", "Damian, Melissa", "Joseph R. Biden"},
+	{"Florida, Southern", "Artau, Edward L.", "Donald J. Trump"},
+	{"Florida, Southern", "Kuntz, Jeffrey Thomas", "Donald J. Trump"},
+	{"Georgia, Northern", "May, Leigh Martin", "Barack Obama"},
+	{"Georgia, Northern", "Cohen, Mark Howard", "Barack Obama"},
+	{"Georgia, Northern", "Ross, Eleanor Louise", "Barack Obama"},
+	{"Georgia, Northern", "Brown, Michael Lawrence", "Donald J. Trump"},
+	{"Georgia, Northern", "Ray, William McCrary II", "Donald J. Trump"},
+	{"Georgia, Northern", "Boulee, Jean-Paul", "Donald J. Trump"},
+	{"Georgia, Northern", "Grimberg, Steven Daniel", "Donald J. Trump"},
+	{"Georgia, Northern", "Calvert, Victoria Marie", "Joseph R. Biden"},
+	{"Georgia, Northern", "Geraghty, Sarah Elisabeth", "Joseph R. Biden"},
+	{"Georgia, Northern", "Johnson, Tiffany Rene", "Joseph R. Biden"},
+	{"Georgia, Middle", "Land, Clay D.", "George W. Bush"},
+	{"Georgia, Middle", "Treadwell, Marc Thomas", "Barack Obama"},
+	{"Georgia, Middle", "Gardner, Leslie Abrams", "Barack Obama"},
+	{"Georgia, Middle", "Self, Tilman Eugene III", "Donald J. Trump"},
+	{"Georgia, Southern", "Wood, Lisa Godbey", "George W. Bush"},
+	{"Georgia, Southern", "Hall, James Randal", "George W. Bush"},
+	{"Georgia, Southern", "Baker, R. Stan", "Donald J. Trump"},
+}
+
+// judicialDiffer are the four districts where the directory's judges in
+// active service and the judgeships the vacancy list leaves filled differ
+// by one, with how many more the directory lists, why as the sources give
+// it, and those sources. The four net to none.
+var judicialDiffer = []struct {
+	District string
+	Extra    int
+	Why      string
+	Sources  []string
 }{
-	{"Ronald Reagan", 5},
-	{"George H.W. Bush", 2},
-	{"William J. Clinton", 17},
-	{"George W. Bush", 58},
-	{"Barack Obama", 172},
-	{"Donald J. Trump", 212},
-	{"Joseph R. Biden", 183},
+	{"Illinois, Northern", 1,
+		"The directory lists 22 judges in active service here, one more than the 21 judgeships the vacancy list leaves filled. One of them, Dow, Robert Michael, Jr., has been Counselor to the Chief Justice since 2022, as the directory's account of his career gives it. 28 U.S.C. § 133(b)(1): \"In any case in which a judge of the United States (other than a senior judge) assumes the duties of a full-time office of Federal judicial administration, the President shall appoint, by and with the advice and consent of the Senate, an additional judge for the court on which such judge serves.\" Section 133(b)(2) defines that office as \"a position as Director of the Federal Judicial Center, Director of the Administrative Office of the United States Courts, or Counselor to the Chief Justice\". The directory gives the seat of Cummings, Jeffrey Irvine, confirmed on 12 September 2023, as a new seat authorized by 104 Stat. 5089, the Judicial Improvements Act of 1990, whose § 303 added § 133(b); the Administrative Office's list of confirmations gives it as a \"New Position\", vacant from 5 December 2022. The Administrative Office's table counts the 22 judgeships that § 133(a) gives the district.",
+		[]string{"judicial-fjc-careers", "judicial-usc-133", "judicial-stat-101-650", "judicial-confirmations-2023"}},
+	{"Florida, Southern", 1,
+		"The directory lists 19 judges in active service here for the 18 judgeships, none vacant on the vacancy list. One of them, Rosenberg, Robin Lee, has been Director of the Federal Judicial Center since 2025, as the directory's account of her career gives it: one of the offices of \"Federal judicial administration\" for which 28 U.S.C. § 133(b) says \"the President shall appoint, by and with the advice and consent of the Senate, an additional judge for the court on which such judge serves\". The directory gives the seat of Kuntz, Jeffrey Thomas, confirmed on 15 July 2026, as a new seat authorized by 104 Stat. 5089, the Judicial Improvements Act of 1990, whose § 303 added § 133(b); the Administrative Office's list of confirmations gives it as a \"New Position\", vacant from 25 August 2025. The Administrative Office's table counts the 18 judgeships that § 133(a) gives the district.",
+		[]string{"judicial-fjc-careers", "judicial-usc-133", "judicial-stat-101-650", "judicial-confirmations"}},
+	{"Alaska", -1,
+		"The directory lists 2 judges in active service here for the 3 judgeships, none vacant on the vacancy list. The third, Reardon, Kyle Frederick, was confirmed on 30 November 2026, as the directory and the Administrative Office's list of confirmations both give, to the seat that fell vacant when Kindred, Joshua Michael resigned on 8 July 2024. The directory gives him no commission yet; this page counts a judge from their commission.",
+		[]string{"judicial-confirmations"}},
+	{"Colorado", -1,
+		"The directory lists 6 judges in active service here for the 7 judgeships, none vacant on the vacancy list. It gives the seventh, Domenico, Daniel Desmond, as having left this court on 20 November 2026 by \"Appointment to Another Judicial Position\": his commission that day to the Court of Appeals for the Tenth Circuit, to which he was confirmed on 16 November 2026, as the Administrative Office's list of confirmations also gives. He is named among that court's judges. The Administrative Office's vacancy list does not yet show his seat in Colorado vacant.",
+		[]string{"judicial-confirmations"}},
 }
 
 // The year to 30 September 2025, Judicial Business 2025: what each court
@@ -675,9 +1356,19 @@ func judicialDistrictPie(parent string) *Node {
 	id := parent + "/district-courts"
 	n := &Node{ID: id, Name: "District courts", Value: judicialDistrict, Unit: "judgeships",
 		Title:  "The district courts' " + num(judicialDistrict) + " judgeships, by circuit",
-		About:  fmt.Sprintf("The trial courts of the states, the District of Columbia and Puerto Rico, 91 districts, by the regional circuit whose court of appeals hears their appeals. Four of the judgeships are shared: one by Kentucky's two districts, two by Missouri's, one by Oklahoma's three. On 2 December 2026, %d were vacant, with %d nominees pending; the Administrative Office's list names each judge who left and each nominee. The Federal Judicial Center's directory names the judges in active service; the judges' pie counts them by the president who appointed them.", judicialVacant, judicialNominees),
+		About:  fmt.Sprintf("The trial courts of the states, the District of Columbia and Puerto Rico, 91 districts, by the regional circuit whose court of appeals hears their appeals. Four of the judgeships are shared: one by Kentucky's two districts, two by Missouri's, one by Oklahoma's three. On 2 December 2026, %d were vacant, with %d nominees pending; the Administrative Office's list names each judge who left and each nominee. Each district's card names its judges in active service as the Federal Judicial Center's directory does, each with the president who appointed them: %s in all, the %s judgeships less the %d vacant.", judicialVacant, judicialNominees, num(judicialDistrict-judicialVacant), num(judicialDistrict), judicialVacant),
 		Source: "judicial-district-judgeships", Where: "its column of judgeships authorized in 2024",
 		More: []string{"judicial-current-vacancies", "judicial-fjc"}}
+	var more, fewer []string
+	for _, x := range judicialDiffer {
+		where := "the" + strings.TrimPrefix(judicialLongName(x.District), "The")
+		if x.Extra > 0 {
+			more = append(more, where)
+		} else {
+			fewer = append(fewer, where)
+		}
+	}
+	n.Note = fmt.Sprintf("In four districts the directory lists a judge more or fewer than the judgeships the vacancy list leaves filled: one more in %s, and one fewer in %s. Their cards say why.", judicialAnd(more), judicialAnd(fewer))
 	var order []string
 	by := map[string][]judicialDistrictCourt{}
 	for _, d := range judicialDistricts {
@@ -714,7 +1405,7 @@ func judicialDistrictPie(parent string) *Node {
 		sortParts(cn.Parts)
 		cn.Value = float64(seats)
 		cn.Figure = judicialSeatsVacant(seats, vacant)
-		cn.About = fmt.Sprintf("The district courts whose appeals go to the Court of Appeals for the %s: %s. %s on 2 December 2026.", name, strings.Join(names, "; "), judicialSeatsVacant(seats, vacant))
+		cn.About = fmt.Sprintf("The district courts whose appeals go to the Court of Appeals for the %s: %s. %s on 2 December 2026. Each district's card names its judges.", name, strings.Join(names, "; "), judicialSeatsVacant(seats, vacant))
 		n.Parts = append(n.Parts, cn)
 	}
 	sortParts(n.Parts)
@@ -722,10 +1413,13 @@ func judicialDistrictPie(parent string) *Node {
 	return n
 }
 
-// judicialDistrictNode is one district's judgeships, with its vacancies.
+// judicialDistrictNode is one district's judgeships, with its vacancies,
+// and its judges in active service by name.
 func judicialDistrictNode(parent string, d judicialDistrictCourt, name string) *Node {
 	about := judicialLongName(d.Name) + ": " + judicialSeatsVacant(d.Judgeships, d.Vacant) + " on 2 December 2026"
 	switch {
+	case d.Vacant == 1 && d.Nominees == 1:
+		about += ", with a nominee pending"
 	case d.Vacant > 0 && d.Nominees == d.Vacant:
 		about += ", with a nominee pending for each"
 	case d.Vacant > 0 && d.Nominees == 0:
@@ -733,9 +1427,102 @@ func judicialDistrictNode(parent string, d judicialDistrictCourt, name string) *
 	case d.Vacant > 0:
 		about += fmt.Sprintf(", with %d nominees pending", d.Nominees)
 	}
-	return &Node{ID: parent + "/" + slug(d.Name), Name: name, Value: float64(d.Judgeships),
+	n := &Node{ID: parent + "/" + slug(d.Name), Name: name, Value: float64(d.Judgeships),
 		Figure: judicialSeatsVacant(d.Judgeships, d.Vacant), About: about + ".",
-		Source: "judicial-district-judgeships", More: []string{"judicial-current-vacancies"}}
+		Source: "judicial-district-judgeships", More: []string{"judicial-current-vacancies", "judicial-fjc"}}
+	var judges []judicialJudge
+	for _, j := range judicialDistrictNamed {
+		if j.Court == d.Name {
+			judges = append(judges, j)
+		}
+	}
+	// "20 appointed by Democratic presidents (11 by Barack Obama, ...) and
+	// 1 by a Republican president (George W. Bush)".
+	var by []string
+	for i, party := range judicialPartiesOf(judges) {
+		var each, presidents []string
+		for _, w := range judicialWho(judges, party) {
+			each = append(each, fmt.Sprintf("%d by %s", len(w.names), w.president))
+			presidents = append(presidents, w.president)
+			for _, name := range w.names {
+				n.List = append(n.List, name+" ("+w.president+")")
+			}
+		}
+		k := 0
+		for _, j := range judges {
+			if judicialParty(j.President) == party {
+				k++
+			}
+		}
+		appointed := "appointed by "
+		if i > 0 {
+			appointed = "by "
+		}
+		if k == 1 {
+			by = append(by, fmt.Sprintf("1 %sa %s president (%s)", appointed, party, presidents[0]))
+		} else {
+			by = append(by, fmt.Sprintf("%d %s%s presidents (%s)", k, appointed, party, strings.Join(each, ", ")))
+		}
+	}
+	switch len(judges) {
+	case 0:
+	case 1:
+		n.About += fmt.Sprintf(" Its judge in active service, as the Federal Judicial Center's directory names them, was appointed by a %s president, %s.", judicialParty(judges[0].President), judges[0].President)
+	default:
+		n.About += fmt.Sprintf(" Its %d judges in active service, as the Federal Judicial Center's directory names them, each with the president who appointed them: %s.", len(judges), judicialAnd(by))
+	}
+	// A judgeship two or three districts of a state share: the directory
+	// lists its judges in each of them.
+	if state, part, ok := strings.Cut(d.Name, ", "); ok {
+		for _, sh := range judicialDistricts {
+			shState, shPart, _ := strings.Cut(sh.Name, ", ")
+			if shState != state || sh.Name == d.Name || !strings.Contains(shPart, " and ") || !strings.Contains(shPart, part) {
+				continue
+			}
+			var them []string
+			for _, j := range judicialDistrictNamed {
+				if j.Court == sh.Name {
+					them = append(them, j.Name)
+				}
+			}
+			if sh.Judgeships == 1 {
+				n.About += fmt.Sprintf(" The directory also lists here the judge of the judgeship %s's districts share, %s, named on that judgeship's card.", state, strings.Join(them, "; "))
+			} else {
+				n.About += fmt.Sprintf(" The directory also lists here the judges of the %s %s's districts share, %s, named on those judgeships' card.", judicialJudgeships(sh.Judgeships), state, strings.Join(them, "; and "))
+			}
+		}
+		if strings.Contains(part, " and ") {
+			them := "its judge"
+			if len(judges) > 1 {
+				them = "its " + judicialCount(len(judges), "judges")
+			}
+			n.About += " The directory lists " + them + " in each of those districts."
+		}
+	}
+	for _, x := range judicialDiffer {
+		if x.District == d.Name {
+			n.Note = x.Why
+			n.More = append(n.More, x.Sources...)
+		}
+	}
+	return n
+}
+
+// judicialPartiesOf are the parties of the presidents who appointed some
+// of the judges, the more judges first.
+func judicialPartiesOf(judges []judicialJudge) []string {
+	k := map[string]int{}
+	for _, j := range judges {
+		k[judicialParty(j.President)]++
+	}
+	var parties []string
+	for _, party := range []string{"Democratic", "Republican"} {
+		if k[party] > 0 {
+			parties = append(parties, party)
+		}
+	}
+	slices.SortStableFunc(parties, func(a, b string) int { return k[b] - k[a] })
+	return parties
 }
 
 // judicialAppealsPie is the courts of appeals' 179 judgeships by circuit,
@@ -828,27 +1615,28 @@ func judicialParties(parent, court string, dem, rep int, unit string) []*Node {
 }
 
 // judicialServing are the Article III judges in active service: the
-// justices, the judges named in judicialNamed, and the district courts'
-// judges, unnamed, by the president who appointed them.
+// justices, and the judges of the other courts as judicialNamed and
+// judicialDistrictNamed name them.
 func judicialServing() []judicialJudge {
 	var all []judicialJudge
 	for _, j := range judicialJustices {
 		all = append(all, judicialJudge{"Supreme Court", j.Name, j.President})
 	}
 	all = append(all, judicialNamed...)
-	for _, d := range judicialDistrictJudges {
-		for range d.Judges {
-			all = append(all, judicialJudge{"District courts", "", d.President})
-		}
-	}
-	return all
+	return append(all, judicialDistrictNamed...)
 }
 
-// kind is a judge's court as judicialActive counts it.
+// kind is a judge's court as judicialActive counts it: a district court's
+// judge is named under a row of judicialDistricts.
 func (j judicialJudge) kind() string {
 	switch j.Court {
-	case "Supreme Court", "Court of International Trade", "District courts":
+	case "Supreme Court", "Court of International Trade":
 		return j.Court
+	}
+	for _, d := range judicialDistricts {
+		if d.Name == j.Court {
+			return "District courts"
+		}
 	}
 	return "Courts of appeals"
 }
@@ -864,7 +1652,7 @@ func judicialParty(president string) string {
 }
 
 // judicialAppointer is a president and the judges they appointed, in the
-// order of their commissions; a district court's judges are unnamed.
+// order of their commissions.
 type judicialAppointer struct {
 	president string
 	names     []string
@@ -949,7 +1737,7 @@ func judicialJudges(parent string) *Node {
 		Figure: num(dem+rep) + " in active service",
 		Title:  "The " + num(dem+rep) + " Article III judges in active service, by the party of the president who appointed them",
 		About:  fmt.Sprintf("The judges of the Supreme Court, the courts of appeals, the district courts and the Court of International Trade who had not taken senior status or left the bench, on the Federal Judicial Center's directory of 2 December 2026: %s, who fill %s of the %s judgeships, as the Administrative Office's count of %d vacancies also gives. The directory lists %d more judges in senior status. It names every judge and the president who appointed each.", num(dem+rep), num(dem+rep), num(judicialArticleIII), judicialVacant, judicialSeniorJudges),
-		Note:   "Judges who serve two or three districts of one state are listed once for each district; they are counted once. One judge of the Fourth Circuit, Gregory, Roger L., first appointed by William J. Clinton during a recess of the Senate and then appointed again by George W. Bush, is counted with the first, as the directory's \"Appointing President\" and \"Party of Appointing President\" give.",
+		Note:   "The directory lists a judge who serves two or three districts of one state once for each district; such a judge is counted once here, and named once, on the card of the judgeship those districts share. One judge of the Fourth Circuit, Gregory, Roger L., first appointed by William J. Clinton during a recess of the Senate and then appointed again by George W. Bush, is counted with the first, as the directory's \"Appointing President\" and \"Party of Appointing President\" give.",
 		Source: "judicial-fjc", More: []string{"judicial-vacancies"}}
 	all := judicialServing()
 	for _, party := range []struct{ id, name, adj string }{{"democratic", "Democratic presidents", "Democratic"}, {"republican", "Republican presidents", "Republican"}} {
