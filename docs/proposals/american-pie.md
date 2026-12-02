@@ -44,9 +44,32 @@ Three pies, opening with Article II's vesting clause and the President's duties 
 
 The spending: fiscal 2026's $7,395.8 billion in net outlays, from the Treasury's final Monthly Treasury Statement, by the department or agency that spent them, and by function as another way to count them; the note says what the offsetting receipts take off the slices' sum. The orders: the 6,941 executive orders signed since 1937, from the Federal Register's disposition tables, by span, decade and year; a year of two presidents is split by party, and the orders by party are another way to count them. Presidents are known by party and years, never named (`internal/schools/executive.go`).
 
+## Drugs, legal and federal
+
+The drugs federal law controls and the ones it leaves to the market, in five pies, quoting the Controlled Substances Act's own words (21 U.S.C. 802(6) and 812(b), United States Code, 2024 edition, checked against a second copy):
+
+- **The federal schedules**: the 593 entries of 21 CFR 1308.11 to 1308.15 as the regulations stood on 30 November 2026: Schedule I 303, II 70, III 123, IV 83 and V 14, each opening into the lettered paragraphs that list them, each card quoting the three findings its schedule needs. The regulations print no total; the count is ours, of each numbered line that names a drug, a substance or a class of them.
+- **Cannabis, state and federal**: the 50 states by what their laws allow: adult use and medical 24, medical only 17, low-THC or CBD only 7, and Idaho and Kansas neither. That is the Congressional Research Service's count of 1 March 2026, with Georgia moved by its Act 712, in effect from 1 July 2026; the states' names come from the Marijuana Policy Project's list. Its card sets out the federal side: marijuana stays in Schedule I, apart from the Schedule III listing of 28 April 2026 for marijuana in an FDA-approved product or under a state medical license, and the hearing on moving all of it was briefed to 5 November, with no final rule by 2 December 2026.
+- **Overdose deaths, 2024**: NCHS's final 79,384, an opioid involved in 54,045 (47,735 of them a synthetic opioid such as fentanyl) and none in 25,339, with the deaths involving each drug listed; by sex and by age are other ways to count them.
+- **Prescriptions, who paid**: CMS's $467.0 billion of retail prescription drugs in 2024, by six payers: private insurance $172.1 billion, Medicare $162.8 billion, Medicaid $53.9 billion, and $55.0 billion out of pocket. The card points to the Markets map's Health care and copies none of its figures.
+- **Spending on legal drugs**: BEA's $1,235 billion of 2025: prescription drugs $594 billion, alcohol $404 billion, nonprescription drugs $126 billion and tobacco $112 billion; the Act leaves alcohol and tobacco out of its schedules by name.
+
+The figures are `internal/schools/drugsfigures.go`'s, the pies `internal/schools/drugs.go`'s. The national accounts count 2024's prescription drugs at $549 billion where the health accounts count $467.0 billion: each pie uses its own source's figure, and its card names the other. NCHS's provisional count for 2024, 80,860, is of the deaths that occurred in the 50 states and DC; the pie uses the final 79,384.
+
+## American culture
+
+Culture as the federal statistics count it, in four pies:
+
+- **A day**: the 24 hours of an average day in 2025 for people 15 and over, by the American Time Use Survey's 12 activities: personal care 9.80 hours, 9.03 of them asleep; leisure and sports 5.16, with watching TV 2.61 and reading 0.27; working 3.32; household activities 1.99; eating and drinking 1.21. The 2025 survey has no diaries for 30 September to 11 November, while the government was shut down.
+- **Recreation spending**: the $1,956 billion Americans spent on recreation in 2025, 9.4% of their spending, by the national accounts' nine lines (Table 2.5.5): video, audio and computers $581 billion, sports and recreational goods $459 billion, clubs, parks, theaters and museums $306 billion, gambling $214 billion, pets $192 billion, and magazines, newspapers and books $159 billion. The card points to the Markets map's Media & creators and copies none of its figures.
+- **The arts**: the 47.9% of adults who went in person to at least one arts event in the year to July 2022, against 53.8% in 2017 and 50.2% in 2012, by the Survey of Public Participation in the Arts, still the latest; the events and the five ways adults took part are listed.
+- **Languages at home**: the 323,581,343 people 5 and over in 2025, by the American Community Survey: 77.1% speak only English at home and 44.9 million speak Spanish; the Census Bureau's three other groups open into their 41 languages and groups of languages. Another way to count it: the 74.2 million who speak another language, by how well they speak English.
+
+The figures are `internal/schools/culturefigures.go`'s, the pies `internal/schools/culture.go`'s. Each source matches its own totals to within its rounding (the survey's activities add to 23.99 hours of its 24.00, BEA's lines to within a million dollars each), and the tests allow exactly those gaps.
+
 ## The other slices
 
-Each is researched and built on a branch of its own, then merged here: Politics and the Industrial military complex; Race and Manufactured racism; Drugs (legal and federal) and American culture; Historical life-changing events and Moral shifts through time. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
+Each is researched and built on a branch of its own, then merged here: Politics and the Industrial military complex; Race and Manufactured racism; Historical life-changing events and Moral shifts through time. Where the maps already hold something a slice can draw on, it does: the charters' texts, Markets' companies and boards, Common Schools' Supreme Court decisions.
 
 ## On the web
 
