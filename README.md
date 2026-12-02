@@ -4,7 +4,7 @@
 > Good, pleasing, at peace. Everything's all right.
 > *"Everything irie."*
 
-**You are your own best tool.**
+**Free yourself.**
 
 Run every coding agent you have, from any supplier, on any model, cloud or local. Run them side by side and keep track of all of them in one calm view.
 
