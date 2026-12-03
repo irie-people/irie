@@ -66,6 +66,11 @@
     check('↓ moves to the next row', document.activeElement === rows()[1], document.activeElement && document.activeElement.textContent);
     check('a row in focus lights its slice', document.querySelectorAll('#pie path.slice.dim').length === 5, document.querySelectorAll('#pie path.slice.dim').length);
 
+    key('5');
+    await wait(60);
+    const hours = rows().map(r => r.closest('tr').querySelector('td.num').textContent);
+    check('5 opens the school week, its hours to a tenth', cs.route().id === 'week' && hours.join(', ') === '11.7 hours, 5.6 hours, 2.3 hours, 2.3 hours, 9.2 hours, 1.8 hours', hours);
+
     key('?');
     check('? shows the keys', !document.getElementById('keys').hidden);
     key('Escape');

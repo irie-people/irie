@@ -29,6 +29,7 @@
   // ---- Numbers -----------------------------------------------------------
 
   const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const tenth = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   function amount(v, unit) {
     switch (unit) {
       case 'states': return v === 1 ? '1 state' : whole.format(v) + ' states';
@@ -37,21 +38,39 @@
         // Whole from a hundred, to a tenth from ten, to a hundredth below.
         const at = (x, word) => {
           const d = x >= 100 ? 0 : x >= 10 ? 1 : 2;
-          return '$' + (+x.toFixed(d)).toString() + ' ' + word;
+          const n = +x.toFixed(d);
+          return '$' + (n >= 1000 ? whole.format(n) : n.toString()) + ' ' + word;
         };
         if (v >= 1e9) return at(v / 1e9, 'billion');
         if (v >= 1e6) return at(v / 1e6, 'million');
         return '$' + whole.format(v);
       }
       case 'percent': return (Math.round(v * 10) / 10) + '%';
+      // Hours as a survey prints them, to a tenth: 11.7 hours, 33.0 hours.
+      case 'hours': return tenth.format(v) + ' hours';
       case undefined: case '': return whole.format(v);
-      // One of a plural unit is singular: 1 case, 1 bus, 1 vote.
-      default: return whole.format(v) + ' ' + (v === 1 ? ({ cases: 'case', buses: 'bus', votes: 'vote' }[unit] || unit) : unit);
+      // One of a plural unit is singular: 1 case, 1 bus, 1 person.
+      default: return whole.format(v) + ' ' + (v === 1 ? singular(unit) : unit);
     }
+  }
+  // singular is a plural unit's singular: the irregular by name, the rest
+  // by their ending, so a slice's own unit needs no line here.
+  function singular(unit) {
+    const odd = { buses: 'bus', people: 'person', businesses: 'business', addresses: 'address', taxes: 'tax', crises: 'crisis', series: 'series', species: 'species', children: 'child', men: 'man', women: 'woman' };
+    if (odd[unit]) return odd[unit];
+    if (unit.endsWith('ies')) return unit.slice(0, -3) + 'y';
+    if (unit.endsWith('s') && !unit.endsWith('ss')) return unit.slice(0, -1);
+    return unit;
   }
   // measure says what a pie's slices are sized by.
   function measure(unit) {
-    return { states: 'the number of states', acres: 'acres', dollars: 'dollars', percent: 'its share', cases: 'the number of decisions', buses: 'the number of buses', votes: 'votes' }[unit] || unit || 'its share';
+    return { states: 'the number of states', acres: 'acres', dollars: 'dollars', percent: 'its share', cases: 'the number of decisions', buses: 'the number of buses', votes: 'votes', seats: 'seats', people: 'people', measures: 'the number of bills and joint resolutions' }[unit] || unit || 'its share';
+  }
+  // A pie of subjects, such as American Pie's, has slices of one size:
+  // what each holds is in its own pie, so it has no share to give.
+  const even = unit => unit === 'subjects';
+  function sizedBy(unit) {
+    return even(unit) ? 'every slice the same size: a subject, not a share' : 'each slice sized by ' + measure(unit);
   }
   function share(s) {
     if (s >= 0.995 && s < 1) return '>99%';
@@ -73,7 +92,7 @@
     lensOf.set(n.id, lens);
     const parts = n.parts || [];
     let shown = parts;
-    if (parts.length > MAX) {
+    if (parts.length > MAX && !n.every) {
       const rest = parts.slice(MAX - 1);
       const sum = rest.reduce((a, p) => a + p.value, 0);
       const r = {
@@ -173,7 +192,7 @@
       if (parent && k >= 0) {
         const dot = document.createElement('span');
         dot.className = 'dot';
-        dot.style.background = fill(x.rest ? -1 : k);
+        dot.style.background = fill(slotIn(parent, x));
         dot.setAttribute('aria-hidden', 'true');
         li.appendChild(dot);
       }
@@ -207,13 +226,25 @@
   const chart = $('chart');
   const tip = $('tip');
 
+  // A slice's colour is its slot: the rest and a planned slice are grey,
+  // and the others take the colours in turn.
+  const grey = p => p.rest || p.planned;
+  function slotIn(pie, x) {
+    let slot = 0;
+    for (const p of pie.shown) {
+      if (p === x) return grey(p) ? -1 : slot;
+      if (!grey(p)) slot++;
+    }
+    return -1;
+  }
+
   function layout(n) {
     const total = n.shown.reduce((a, p) => a + p.value, 0);
     let a = TOP;
     let slot = 0;
     return n.shown.map(p => {
       const span = total > 0 ? (p.value / total) * TAU : 0;
-      const s = { node: p, a0: a, a1: a + span, share: total > 0 ? p.value / total : 0, slot: p.rest ? -1 : slot++ };
+      const s = { node: p, a0: a, a1: a + span, share: total > 0 ? p.value / total : 0, slot: grey(p) ? -1 : slot++ };
       a += span;
       return s;
     });
@@ -265,7 +296,7 @@
     const keep = svg.querySelector('title');
     svg.replaceChildren(keep);
     svg.setAttribute('viewBox', `0 0 ${g.w} ${g.h}`);
-    $('pie-label').textContent = (n.title || n.name) + ': ' + slices.map(s => s.node.name + ' ' + share(s.share)).join(', ');
+    $('pie-label').textContent = (n.title || n.name) + ': ' + slices.map(s => s.node.name + ' ' + (even(n.unit) ? s.node.figure : share(s.share))).join(', ');
     slices.forEach((s, i) => {
       const d = arc(g.cx, g.cy, g.r, s.a0, s.a1);
       if (!d) return;
@@ -277,13 +308,13 @@
       p.addEventListener('click', () => open(s.node));
       svg.appendChild(p);
     });
-    if (!narrow) drawLabels(slices, g);
+    if (!narrow) drawLabels(slices, g, even(n.unit));
     if (pick) dimExcept(slices.findIndex(s => s.node === pick));
   }
 
   // drawLabels names each slice big enough to name on the pie's edge, a
   // short line out to it, the names on each side kept from overlapping.
-  function drawLabels(slices, g) {
+  function drawLabels(slices, g, plain) {
     const sides = { left: [], right: [] };
     slices.forEach((s, i) => {
       if (s.share < 0.025) return;
@@ -309,9 +340,11 @@
         const t = el('text', { x: x2 + dir * 5, y: l.y + 4, 'text-anchor': side === 'right' ? 'start' : 'end', class: 'label', 'data-i': l.i });
         const name = document.createTextNode(l.s.node.name + ' ');
         t.appendChild(name);
-        const sh = el('tspan', { class: 'share' });
-        sh.textContent = share(l.s.share);
-        t.appendChild(sh);
+        if (!plain) {
+          const sh = el('tspan', { class: 'share' });
+          sh.textContent = share(l.s.share);
+          t.appendChild(sh);
+        }
         svg.appendChild(t);
         // A name too long for the room beside the pie is cut short; the
         // table gives it whole.
@@ -343,7 +376,7 @@
     const b = document.createElement('b');
     b.textContent = s.node.name;
     const sp = document.createElement('span');
-    sp.textContent = (s.node.figure || amount(s.node.value, drawn.node.unit)) + ' · ' + share(s.share);
+    sp.textContent = (s.node.figure || amount(s.node.value, drawn.node.unit)) + (even(drawn.node.unit) ? '' : ' · ' + share(s.share));
     tip.append(b, sp);
     tip.hidden = false;
     if (e) moveTip(e);
@@ -501,11 +534,12 @@
   function table(n, pick) {
     const slices = drawn && drawn.node === n ? drawn.slices : layout(n);
     const t = h('table', 'parts');
-    const cap = h('caption', null, (n.title || n.name) + ', each slice sized by ' + measure(n.unit));
+    const cap = h('caption', null, (n.title || n.name) + ', ' + sizedBy(n.unit));
     t.appendChild(cap);
     const head = h('thead');
     const hr = h('tr');
-    hr.append(h('th', null, 'Slice'), h('th', 'num', 'Amount'), h('th', 'num', 'Share'));
+    if (even(n.unit)) hr.append(h('th', null, 'Slice'), h('th', null, 'What it holds'));
+    else hr.append(h('th', null, 'Slice'), h('th', 'num', 'Amount'), h('th', 'num', 'Share'));
     head.appendChild(hr);
     t.appendChild(head);
     const body = h('tbody');
@@ -538,7 +572,8 @@
         e.preventDefault();
       });
       td.appendChild(b);
-      tr.append(td, h('td', 'num', amount(s.node.value, n.unit)), h('td', 'num', share(s.share)));
+      if (even(n.unit)) tr.append(td, h('td', 'holds', s.node.figure));
+      else tr.append(td, h('td', 'num', amount(s.node.value, n.unit)), h('td', 'num', share(s.share)));
       body.appendChild(tr);
     });
     t.appendChild(body);
@@ -680,7 +715,7 @@
     drawTrail(n);
     $('title').textContent = pie.title || pie.name;
     const total = pie.whole || pie.figure;
-    $('sub').textContent = (total ? total + ' · ' : '') + 'each slice sized by ' + measure(pie.unit);
+    $('sub').textContent = (total ? total + ' · ' : '') + sizedBy(pie.unit);
     const was = prev && prev.kind === 'node' ? nodes.get(prev.id) : null;
     const wasPie = was ? pieFor(was).pie : null;
     const finish = () => { drawPie(pie, pick); drawCard(pie, pick); };
