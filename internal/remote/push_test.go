@@ -13,12 +13,16 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,7 +58,8 @@ func TestEncryptMatchesRFC8291(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := encrypt([]byte(rfcPlaintext), dec(t, rfcUAPublic), dec(t, rfcAuth), as, dec(t, rfcSalt))
+	// The RFC's example has no padding.
+	got, err := encrypt([]byte(rfcPlaintext), dec(t, rfcUAPublic), dec(t, rfcAuth), as, dec(t, rfcSalt), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +68,25 @@ func TestEncryptMatchesRFC8291(t *testing.T) {
 	}
 }
 
-// decrypt opens a push message as the phone would (RFC 8291 §3.4).
+// decrypt opens a push message as the phone would (RFC 8291 §3.4), and
+// takes its padding off: the delimiter is the last byte that is not zero,
+// and 2 in a message's one record (RFC 8188 §2, RFC 8291 §4).
 func decrypt(t *testing.T, body, uaPrivate, auth []byte) []byte {
+	t.Helper()
+	plain := unseal(t, body, uaPrivate, auth)
+	end := len(plain) - 1
+	for end >= 0 && plain[end] == 0 {
+		end--
+	}
+	if end < 0 || plain[end] != 2 {
+		t.Fatalf("no last-record delimiter: %q", plain)
+	}
+	return plain[:end]
+}
+
+// unseal is a push message's record as it was sealed: the message, the
+// delimiter and the padding.
+func unseal(t *testing.T, body, uaPrivate, auth []byte) []byte {
 	t.Helper()
 	ua, err := ecdh.P256().NewPrivateKey(uaPrivate)
 	if err != nil {
@@ -97,10 +119,167 @@ func decrypt(t *testing.T, body, uaPrivate, auth []byte) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plain[len(plain)-1] != 2 {
-		t.Fatalf("no last-record delimiter: %q", plain)
+	return plain
+}
+
+// TestEveryPushIsOneLength: a push service can't read a notification, but
+// it sees how long each is, and that follows the session's name and what it
+// asks. So each goes out as long as the longest can be, a whole record of
+// 4096 bytes, which is also the most a push service has to take (RFC 8030
+// §7.2): the message, the delimiter, then zeros. The phone reads the same
+// words whatever their length.
+func TestEveryPushIsOneLength(t *testing.T) {
+	as, err := ecdh.P256().NewPrivateKey(dec(t, rfcASPrivate))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return plain[:len(plain)-1]
+	seal := func(plain []byte, size int) ([]byte, error) {
+		return encrypt(plain, dec(t, rfcUAPublic), dec(t, rfcAuth), as, dec(t, rfcSalt), size)
+	}
+	// The longest message a record holds (RFC 8291 §4).
+	const longest = 3993
+	for _, n := range []int{0, 1, len(rfcPlaintext), 500, longest - 1, longest} {
+		plain := bytes.Repeat([]byte("a"), n)
+		body, err := seal(plain, recordSize)
+		if err != nil {
+			t.Fatalf("%d bytes: %v", n, err)
+		}
+		if len(body) != recordSize {
+			t.Errorf("%d bytes went out as %d; every push is %d", n, len(body), recordSize)
+		}
+		rec := unseal(t, body, dec(t, rfcUAPrivate), dec(t, rfcAuth))
+		if len(rec) != longest+1 || !bytes.Equal(rec[:n], plain) || rec[n] != 2 || bytes.Count(rec[n+1:], []byte{0}) != len(rec)-n-1 {
+			t.Errorf("%d bytes: the record is %d bytes, and not the message, a 2 and zeros", n, len(rec))
+		}
+		if got := decrypt(t, body, dec(t, rfcUAPrivate), dec(t, rfcAuth)); !bytes.Equal(got, plain) {
+			t.Errorf("%d bytes: the phone read %d", n, len(got))
+		}
+	}
+	// A byte more leaves no room for the delimiter.
+	if _, err := seal(bytes.Repeat([]byte("a"), longest+1), recordSize); err == nil {
+		t.Error("a message too long for one record was sealed")
+	}
+	// A smaller size is kept too, and a message longer than it goes as
+	// it is: padding never cuts one.
+	if body, err := seal([]byte(rfcPlaintext), 3072); err != nil || len(body) != 3072 {
+		t.Errorf("padded to 3072: %d bytes, %v", len(body), err)
+	}
+	long := bytes.Repeat([]byte("a"), 3500)
+	body, err := seal(long, 3072)
+	if err != nil || len(body) != headerSize+len(long)+1+16 {
+		t.Fatalf("3500 bytes padded to 3072: %d bytes, %v", len(body), err)
+	}
+	if got := decrypt(t, body, dec(t, rfcUAPrivate), dec(t, rfcAuth)); !bytes.Equal(got, long) {
+		t.Errorf("3500 bytes padded to 3072: the phone read %d", len(got))
+	}
+}
+
+// TestAPushTooLargeForItsServiceGoesAgainPaddedLess: a push service has to
+// take a whole record (RFC 8030 §7.2), but padding must never cost a
+// notification. One that refuses a message as too large gets it again at
+// the next size, down to no padding at all, and the size it took is the one
+// its later messages start at; the log says so. Only a message it refuses
+// bare fails.
+func TestAPushTooLargeForItsServiceGoesAgainPaddedLess(t *testing.T) {
+	var limit atomic.Int64 // the longest body the push service takes
+	sizes := make(chan int, 8)
+	bodies := make(chan []byte, 8)
+	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		sizes <- len(b)
+		if int64(len(b)) > limit.Load() {
+			http.Error(w, `{"reason":"PayloadTooLarge"}`, http.StatusRequestEntityTooLarge)
+			return
+		}
+		bodies <- b
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer service.Close()
+	var logged bytes.Buffer
+	ps := newPusher(slog.New(slog.NewTextHandler(&logged, nil)))
+	ps.client = service.Client()
+	vapid, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	vpub, _ := vapid.PublicKey.Bytes()
+	vpriv := make([]byte, 32)
+	vapid.D.FillBytes(vpriv)
+	p := Push{Endpoint: service.URL + "/push/abc", P256dh: rfcUAPublic, Auth: rfcAuth, VAPIDPublic: b64(vpub), VAPIDPrivate: b64(vpriv)}
+	note := Note{Title: "parser needs you", Body: "Asks: may it run rm -rf build? · Studio", Tag: "s1", URL: "/s/s1"}
+	payload, _ := json.Marshal(note)
+	bare := headerSize + len(payload) + 1 + 16
+	// sent is how long each body the service was sent was, in order.
+	sent := func() []int {
+		var ns []int
+		for {
+			select {
+			case n := <-sizes:
+				ns = append(ns, n)
+			default:
+				return ns
+			}
+		}
+	}
+	// read is the notification the phone got.
+	read := func() Note {
+		t.Helper()
+		var n Note
+		select {
+		case b := <-bodies:
+			if err := json.Unmarshal(decrypt(t, b, dec(t, rfcUAPrivate), dec(t, rfcAuth)), &n); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("the push service took no message")
+		}
+		return n
+	}
+	ctx := context.Background()
+
+	// A service as the RFC has it takes the whole record, in one request.
+	limit.Store(recordSize)
+	if err := ps.send(ctx, p, note, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(); !slices.Equal(got, []int{recordSize}) || read() != note || logged.Len() != 0 {
+		t.Errorf("to a service that takes a record: bodies of %v, log %q", got, logged.String())
+	}
+
+	// One that takes less gets it again at three quarters, and the next
+	// message starts there.
+	limit.Store(3500)
+	if err := ps.send(ctx, p, note, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(); !slices.Equal(got, []int{recordSize, 3072}) || read() != note {
+		t.Errorf("to a service that takes 3500 bytes: bodies of %v", got)
+	}
+	if n := strings.Count(logged.String(), "padded less"); n != 1 || !strings.Contains(logged.String(), "service="+service.URL) || !strings.Contains(logged.String(), "refused=4096 now=3072") {
+		t.Errorf("the log after one refusal:\n%s", logged.String())
+	}
+	if err := ps.send(ctx, p, note, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(); !slices.Equal(got, []int{3072}) || read() != note || strings.Count(logged.String(), "padded less") != 1 {
+		t.Errorf("the next message: bodies of %v, log:\n%s", got, logged.String())
+	}
+
+	// One that refuses that too gets the message as it is.
+	limit.Store(1000)
+	if err := ps.send(ctx, p, note, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(); !slices.Equal(got, []int{3072, bare}) || read() != note || !strings.Contains(logged.String(), "refused=3072 now=0") {
+		t.Errorf("to a service that takes 1000 bytes: bodies of %v, want %v; log:\n%s", got, []int{3072, bare}, logged.String())
+	}
+
+	// And one that refuses even that has refused the notification.
+	limit.Store(10)
+	var se *serviceError
+	if err := ps.send(ctx, p, note, true); !errors.As(err, &se) || se.code != http.StatusRequestEntityTooLarge || !strings.Contains(se.body, "PayloadTooLarge") {
+		t.Errorf("to a service that takes nothing: %v", err)
+	}
+	if got := sent(); !slices.Equal(got, []int{bare}) {
+		t.Errorf("to a service that takes nothing: bodies of %v, want %v", got, []int{bare})
+	}
 }
 
 func TestVAPIDTokenIsSignedByThePhonesKey(t *testing.T) {
@@ -204,7 +383,11 @@ func TestAPhoneHearsWhenASessionNeedsIt(t *testing.T) {
 		select {
 		case r := <-got:
 			var n Note
-			if err := json.Unmarshal(decrypt(t, <-bodies, dec(t, rfcUAPrivate), dec(t, rfcAuth)), &n); err != nil {
+			b := <-bodies
+			if len(b) != recordSize {
+				t.Errorf("a push of %d bytes; every one is %d, whatever it says", len(b), recordSize)
+			}
+			if err := json.Unmarshal(decrypt(t, b, dec(t, rfcUAPrivate), dec(t, rfcAuth)), &n); err != nil {
 				t.Fatal(err)
 			}
 			return n, r

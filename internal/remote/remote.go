@@ -109,7 +109,7 @@ func New(opt Options) (*Server, error) {
 	return &Server{
 		opt: opt, id: id, store: &Store{Dir: opt.Dir}, ca: ca,
 		leaves: &Leaves{CA: ca, Names: LocalNames, Addrs: Addrs},
-		web:    files, log: log, pusher: newPusher(),
+		web:    files, log: log, pusher: newPusher(log),
 		panes: &paneBook{ask: func() (ipc.PluginsResult, error) {
 			var res ipc.PluginsResult
 			err := ipc.Call(opt.Socket, 3*time.Second, ipc.OpPlugins, ipc.PluginsArgs{}, &res)

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -144,13 +145,30 @@ func (p Push) vapid() (*ecdsa.PrivateKey, error) {
 // in one record.
 const recordSize = 4096
 
+// headerSize is the header's length: the salt, the record size, and the
+// sender's public key with its length.
+const headerSize = 16 + 4 + 1 + 65
+
+// pushSizes are the lengths a message's body is padded to. A push service
+// can't read a message, but it sees how long each one is (RFC 8291 §7),
+// and a notification is as long as its session's name and question. So
+// every body is made one length, a whole record, which a push service must
+// take: it may refuse a body as too large only above 4096 bytes (RFC 8030
+// §7.2). Should one refuse it all the same, the sizes after it are tried
+// in turn, and the first it takes is kept for that service: three quarters
+// of a record, then none, the message as it is, so that padding never
+// costs a notification.
+var pushSizes = []int{recordSize, recordSize * 3 / 4, 0}
+
 // encrypt makes the body of a push message for a phone (RFC 8291 §3.4,
 // RFC 8188): a header with the salt, the record size and the sender's
 // ephemeral public key, then plaintext, ended by the last record's
-// delimiter, sealed with AES-128-GCM. as and salt are fresh for each
-// message; tests pass the RFC's.
-func encrypt(plaintext, uaPublic, authSecret []byte, as *ecdh.PrivateKey, salt []byte) ([]byte, error) {
-	if len(plaintext) > recordSize-17-86 {
+// delimiter and zeros that bring the body to size bytes, sealed with
+// AES-128-GCM. The phone's browser takes the zeros off (RFC 8188 §2). A
+// size of 0, or one too small for plaintext, adds none. as and salt are
+// fresh for each message; tests pass the RFC's.
+func encrypt(plaintext, uaPublic, authSecret []byte, as *ecdh.PrivateKey, salt []byte, size int) ([]byte, error) {
+	if len(plaintext) > recordSize-17-headerSize {
 		return nil, errors.New("the message is too long to push")
 	}
 	ua, err := ecdh.P256().NewPublicKey(uaPublic)
@@ -186,12 +204,14 @@ func encrypt(plaintext, uaPublic, authSecret []byte, as *ecdh.PrivateKey, salt [
 	if err != nil {
 		return nil, err
 	}
-	header := make([]byte, 0, 86)
+	record := make([]byte, max(len(plaintext)+1, size-headerSize-gcm.Overhead()))
+	copy(record, plaintext)
+	record[len(plaintext)] = 2 // the last record's delimiter; zeros follow
+	header := make([]byte, 0, headerSize+len(record)+gcm.Overhead())
 	header = append(header, salt...)
 	header = binary.BigEndian.AppendUint32(header, recordSize)
 	header = append(header, byte(len(asPublic)))
 	header = append(header, asPublic...)
-	record := append(append([]byte{}, plaintext...), 2) // the last record's delimiter
 	return gcm.Seal(header, nonce, record, nil), nil
 }
 
@@ -233,7 +253,10 @@ type Note struct {
 
 // serviceError is a push service's refusal: its status for whoever asked,
 // and what it said, for the log.
-type serviceError struct{ status, body string }
+type serviceError struct {
+	code         int
+	status, body string
+}
 
 func (e *serviceError) Error() string { return "the push service answered " + e.status }
 
@@ -245,9 +268,11 @@ var errGone = errors.New("the push service no longer has this subscription")
 type pusher struct {
 	client *http.Client
 	now    func() time.Time
+	log    *slog.Logger
 
 	mu     sync.Mutex
 	tokens map[string]cachedToken // by push service origin and key
+	fits   map[string]int         // the first of pushSizes each push service takes, by its origin
 }
 
 type cachedToken struct {
@@ -255,12 +280,14 @@ type cachedToken struct {
 	exp time.Time
 }
 
-func newPusher() *pusher {
-	return &pusher{client: &http.Client{Timeout: 20 * time.Second}, now: time.Now, tokens: map[string]cachedToken{}}
+func newPusher(log *slog.Logger) *pusher {
+	return &pusher{client: &http.Client{Timeout: 20 * time.Second}, now: time.Now, log: log,
+		tokens: map[string]cachedToken{}, fits: map[string]int{}}
 }
 
 // send pushes n to the phone at p. urgent asks the push service to wake
-// the phone at once.
+// the phone at once. The message goes padded to the first of pushSizes its
+// push service takes.
 func (ps *pusher) send(ctx context.Context, p Push, n Note, urgent bool) error {
 	payload, err := json.Marshal(n)
 	if err != nil {
@@ -274,22 +301,44 @@ func (ps *pusher) send(ctx context.Context, p Push, n Note, urgent bool) error {
 	if err != nil {
 		return err
 	}
-	as, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	salt := make([]byte, 16)
-	rand.Read(salt)
-	body, err := encrypt(payload, ua, auth, as, salt)
-	if err != nil {
-		return err
-	}
 	u, err := url.Parse(p.Endpoint)
 	if err != nil {
 		return err
 	}
 	aud := u.Scheme + "://" + u.Host
 	jwt, err := ps.token(aud, p)
+	if err != nil {
+		return err
+	}
+	ps.mu.Lock()
+	i := ps.fits[aud]
+	ps.mu.Unlock()
+	for {
+		err := ps.post(ctx, p, payload, ua, auth, jwt, n.Tag, urgent, pushSizes[i])
+		var se *serviceError
+		if !errors.As(err, &se) || se.code != http.StatusRequestEntityTooLarge || i+1 == len(pushSizes) {
+			return err
+		}
+		// Too large for this push service, against RFC 8030: the next
+		// size, for it from now on.
+		i++
+		ps.mu.Lock()
+		ps.fits[aud] = max(ps.fits[aud], i)
+		ps.mu.Unlock()
+		ps.log.Warn("push: the push service refused a message as too large, so its messages are padded less", "service", aud, "refused", pushSizes[i-1], "now", pushSizes[i])
+	}
+}
+
+// post sends one message to the phone at p, its body padded to size, under
+// a key and a salt of its own.
+func (ps *pusher) post(ctx context.Context, p Push, payload, ua, auth []byte, jwt, tag string, urgent bool, size int) error {
+	as, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	body, err := encrypt(payload, ua, auth, as, salt, size)
 	if err != nil {
 		return err
 	}
@@ -301,7 +350,7 @@ func (ps *pusher) send(ctx context.Context, p Push, n Note, urgent bool) error {
 	if urgent {
 		ttl, urgency = "14400", "high"
 	}
-	topic := sha256.Sum256([]byte(n.Tag))
+	topic := sha256.Sum256([]byte(tag))
 	req.Header.Set("Authorization", "vapid t="+jwt+", k="+p.VAPIDPublic)
 	req.Header.Set("Content-Encoding", "aes128gcm")
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -319,7 +368,7 @@ func (ps *pusher) send(ctx context.Context, p Push, n Note, urgent bool) error {
 		return errGone
 	case res.StatusCode >= 300:
 		// Its words stay in the log: a phone hears only the status.
-		return &serviceError{status: res.Status, body: strings.TrimSpace(string(msg))}
+		return &serviceError{code: res.StatusCode, status: res.Status, body: strings.TrimSpace(string(msg))}
 	}
 	return nil
 }
