@@ -26,7 +26,7 @@
 
     rows().find(r => r.textContent.startsWith('Education')).click();
     await wait(60);
-    check('Education opens into Common Schools\' four pies', cs.route().id === 'education' && cs.pie().slices.length === 4, cs.pie());
+    check('Education opens into Common Schools\' five pies', cs.route().id === 'education' && cs.pie().slices.length === 5, cs.pie());
     check('the trail says where', /American Pie/.test(trail.textContent) && /Education/.test(trail.textContent), trail.textContent);
 
     cs.go('began/section-16');

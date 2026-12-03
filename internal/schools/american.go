@@ -59,11 +59,11 @@ func americanPie() *Node {
 
 func init() { built["Education"] = education }
 
-// education is Common Schools' four pies, each named as its choice is.
+// education is Common Schools' five pies, each named as its choice is.
 func education() *Node {
 	n := &Node{ID: "education", Name: "Education", Unit: "subjects",
 		Title: "Education: Common Schools, America's public schools",
-		About: "Common Schools: America's public schools in four pies. How they began, with the land Congress gave the states for their schools and the laws that began them, word for word; what the buildings need, and how far districts fall short; the full-size school buses; and church and state, from the Supreme Court's decisions on religion in public schools."}
+		About: "Common Schools: America's public schools in five pies. How they began, with the land Congress gave the states for their schools and the laws that began them, word for word; what the buildings need, and how far districts fall short; the full-size school buses; church and state, from the Supreme Court's decisions on religion in public schools; and the school week in grades 1 to 4, by the hours their teachers gave each subject."}
 	for _, l := range Lenses() {
 		r := l.Root
 		r.Name, r.Value = l.Name, 1
