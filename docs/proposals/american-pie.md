@@ -20,7 +20,7 @@ A pie still has at most six slices, the rest folded into one, except this one: t
 
 ## Education
 
-Common Schools' four pies, how they began, the buildings, the buses, and church and state, each named as its choice is on Common Schools' own page, with their addresses unchanged: "#began/section-16" opens the same pie on both pages.
+Common Schools' five pies, how they began, the buildings, the buses, church and state, and the school week, each named as its choice is on Common Schools' own page, with their addresses unchanged: "#began/section-16" opens the same pie on both pages.
 
 ## Legislative branch
 
