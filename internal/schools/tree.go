@@ -67,6 +67,7 @@ func Lenses() []Lens {
 		{ID: "buildings", Name: "The buildings", Root: buildings()},
 		{ID: "buses", Name: "The buses", Root: buses()},
 		{ID: "church", Name: "Church and state", Root: church()},
+		{ID: "week", Name: "The school week", Root: week()},
 	}
 }
 

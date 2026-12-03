@@ -29,6 +29,7 @@
   // ---- Numbers -----------------------------------------------------------
 
   const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const tenth = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   function amount(v, unit) {
     switch (unit) {
       case 'states': return v === 1 ? '1 state' : whole.format(v) + ' states';
@@ -45,6 +46,8 @@
         return '$' + whole.format(v);
       }
       case 'percent': return (Math.round(v * 10) / 10) + '%';
+      // Hours as a survey prints them, to a tenth: 11.7 hours, 33.0 hours.
+      case 'hours': return tenth.format(v) + ' hours';
       case undefined: case '': return whole.format(v);
       // One of a plural unit is singular: 1 case, 1 bus, 1 person.
       default: return whole.format(v) + ' ' + (v === 1 ? singular(unit) : unit);
