@@ -24,6 +24,13 @@ import (
 
 func TestMain(m *testing.M) { testutil.Main(m) }
 
+// testSSHOption stands in for what the machine's ssh would be asked
+// (peer.SSH), so every test sees the same words whatever ssh the machine
+// has, and a test's stand-in ssh hears only what the core runs.
+const testSSHOption = "KexAlgorithms=^mlkem768x25519-sha256"
+
+func init() { sshProgram = func() (string, []string) { return "ssh", []string{"-o", testSSHOption} } }
+
 // agentConfig makes the fake agent, Claude Code's stand-in (DESIGN §8.1),
 // the default agent.
 type agentConfig struct {

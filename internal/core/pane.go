@@ -171,13 +171,17 @@ func (c *Core) paneStart(name, session, pane, dir string, remote []string) error
 // remoteShell is what a pane's shell runs beside a session on a peer: ssh
 // to that machine with a terminal, and there a login shell in the session's
 // folder, or at home when the folder has gone. A link gone quiet ends it
-// within a minute, keeping its last screen, rather than freezing it.
+// within a minute, keeping its last screen, rather than freezing it. What
+// is typed and shown there crosses the network, so it agrees its key with
+// a post-quantum key exchange where the peer has one (sshProgram).
 func remoteShell(ssh, dir string) []string {
 	cd := ""
 	if dir != "" {
 		cd = "cd " + quoteForShell(dir) + " 2>/dev/null; "
 	}
-	return []string{"ssh", "-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", ssh, cd + `exec "$SHELL" -l`}
+	prog, opts := sshProgram()
+	run := append([]string{prog, "-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, opts...)
+	return append(run, "--", ssh, cd+`exec "$SHELL" -l`)
 }
 
 // quoteForShell quotes s as one word for a POSIX shell.

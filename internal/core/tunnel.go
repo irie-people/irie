@@ -79,12 +79,16 @@ func (c *Core) peerSSH(p *peerState) string {
 // tunnelCommand is what a tunnel's pane runs: ssh forwarding this
 // machine's port to the peer's llama-server, under `irie runtime`, with no
 // prompt to answer, and gone at once when the port is taken or the peer
-// stops answering.
+// stops answering. Prompts and what the model writes cross it, so it
+// agrees its key with a post-quantum key exchange where the peer has one
+// (sshProgram).
 func (c *Core) tunnelCommand(ssh string, local int) []string {
 	remote := c.cfg().Local.LlamaPort
-	return []string{"--", c.bin, "runtime", "--", "ssh", "-N", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-		"-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-		"-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", local, remote), "--", ssh}
+	prog, opts := sshProgram()
+	run := []string{"--", c.bin, "runtime", "--", prog, "-N", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+		"-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}
+	run = append(run, opts...)
+	return append(run, "-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", local, remote), "--", ssh)
 }
 
 // keepTunnels keeps a tunnel to each peer whose llama-server a profile's
@@ -278,7 +282,9 @@ var peerLoad = func(c *Core, ssh, profile string, force bool) (string, error) {
 	remote := `PATH="$HOME/.local/bin:$PATH" "$HOME/.local/share/` + brand.Slug + `/bin/` + brand.Slug + `" ` + args + " +" + profile
 	ctx, cancel := context.WithTimeout(context.Background(), peerLoadTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", ssh, remote)
+	prog, kex := sshProgram()
+	opts := append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, kex...)
+	cmd := exec.CommandContext(ctx, prog, append(opts, "--", ssh, remote)...)
 	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
 	c.log.Info("tunnel: peer load", "ssh", ssh, "profile", profile, "err", err)

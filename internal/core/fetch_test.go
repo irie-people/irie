@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -79,5 +80,39 @@ func TestAPeersFinishedWorkIsFetchedBackBesideYourBranches(t *testing.T) {
 	c.mu.Unlock()
 	if got := c.fetchNow("Asahi/s2"); len(got) != 1 || !strings.Contains(got[0].Problem, "no repo here called website") {
 		t.Errorf("a repo this machine lacks: %+v", got)
+	}
+}
+
+// TestGitReachesAPeerOverAnSSHThatNamesItsKeyExchangesFirst: the ssh git
+// fetches a peer's branch with answers no prompt and takes the key
+// exchange option, quoted so that the shell git runs it through hands ssh
+// the option as it is; with no option, as on a machine whose ssh knows no
+// post-quantum key exchange, it is the ssh it was.
+func TestGitReachesAPeerOverAnSSHThatNamesItsKeyExchangesFirst(t *testing.T) {
+	if got, want := gitSSH(), "ssh -o BatchMode=yes -o ConnectTimeout=10 -o '"+testSSHOption+"'"; got != want {
+		t.Errorf("gitSSH = %q, want %q", got, want)
+	}
+	out, err := exec.Command("sh", "-c", `printf '%s\n' `+strings.TrimPrefix(gitSSH(), "ssh ")).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out), "-o\nBatchMode=yes\n-o\nConnectTimeout=10\n-o\n"+testSSHOption+"\n"; got != want {
+		t.Errorf("a shell reads its words as %q, want %q", got, want)
+	}
+
+	defer func(f func() (string, []string)) { sshProgram = f }(sshProgram)
+	sshProgram = func() (string, []string) { return "ssh", nil }
+	if got, want := gitSSH(), "ssh -o BatchMode=yes -o ConnectTimeout=10"; got != want {
+		t.Errorf("gitSSH with no option = %q, want %q", got, want)
+	}
+	// The ssh that was asked is named by its path, which a shell reads as
+	// one word whatever is in it.
+	sshProgram = func() (string, []string) { return "/home/alice/my tools/ssh", []string{"-o", testSSHOption} }
+	out, err = exec.Command("sh", "-c", `printf '%s\n' `+gitSSH()).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out), "/home/alice/my tools/ssh\n-o\nBatchMode=yes\n-o\nConnectTimeout=10\n-o\n"+testSSHOption+"\n"; got != want {
+		t.Errorf("a shell reads the words of an ssh by its path as %q, want %q", got, want)
 	}
 }

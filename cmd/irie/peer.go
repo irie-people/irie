@@ -215,9 +215,12 @@ func peerCmd(args []string) error {
 	return fmt.Errorf("unknown peer command %q\n\n%s", sub, peerUsage)
 }
 
-// linkOverSSH runs irie remote pair --link on host and returns the link.
+// linkOverSSH runs irie remote pair --link on host and returns the link,
+// over an ssh that puts its post-quantum key exchanges first (peer.SSH).
 func linkOverSSH(host, bin string) (string, error) {
-	cmd := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, bin+" remote pair --link")
+	ssh, opts := peer.SSH()
+	args := append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, opts...)
+	cmd := exec.Command(ssh, append(args, host, bin+" remote pair --link")...)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {

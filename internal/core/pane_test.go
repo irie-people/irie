@@ -138,7 +138,7 @@ func TestPaneSessionNamesHoldOnlyWhatTmuxTakes(t *testing.T) {
 // folder quoted as one word; with no ssh name for the peer it says what to
 // set, and the Dock's sweep counts the peer's rows as live.
 func TestAShellBesideAPeersSessionRunsThere(t *testing.T) {
-	want := []string{"ssh", "-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", "asahi",
+	want := []string{"ssh", "-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", testSSHOption, "--", "asahi",
 		`cd '/home/alice/code/it'\''s here' 2>/dev/null; exec "$SHELL" -l`}
 	if got := remoteShell("asahi", "/home/alice/code/it's here"); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("remoteShell = %q, want %q", got, want)

@@ -21,11 +21,32 @@ import (
 
 	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
+	"github.com/irie-people/irie/internal/peer"
 	"github.com/irie-people/irie/internal/repo"
 )
 
 // fetchTimeout bounds one fetch.
 const fetchTimeout = 2 * time.Minute
+
+// sshProgram is the ssh that reaches a peer and the words it takes before
+// the peer's name: its post-quantum key exchanges first (peer.SSH). Tests
+// give their own, so that none asks the machine's ssh.
+var sshProgram = peer.SSH
+
+// gitSSH is the ssh git fetches a peer's branch with, as a shell reads it
+// (GIT_SSH_COMMAND): no prompt to answer, and sshProgram's words.
+func gitSSH() string {
+	ssh, opts := sshProgram()
+	words := append([]string{ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, opts...)
+	for i, w := range words {
+		if strings.ContainsFunc(w, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_=,.@:/+", r))
+		}) {
+			words[i] = quoteForShell(w)
+		}
+	}
+	return strings.Join(words, " ")
+}
 
 // peerGitURL is where git reaches a peer's checkout. Tests reach one on
 // disk.
@@ -107,7 +128,7 @@ func (c *Core) fetchRow(p *peerState, s ipc.Session) fetched {
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", local, "fetch", "--no-tags", "--quiet", "--end-of-options", peerGitURL(ssh, s.Repo), "+refs/heads/"+s.Branch+":"+ref)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=10")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+gitSSH())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		msg := strings.TrimSpace(string(out))
 		if i := strings.LastIndexByte(msg, '\n'); i >= 0 {

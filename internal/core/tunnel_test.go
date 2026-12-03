@@ -137,11 +137,13 @@ fake = 1.0
 		local: fmt.Sprintf("ollama = \"/nonexistent/ollama\"\nllama_server = \"/nonexistent/llama-server\"\nllama_port = %d\n", llamaPort),
 	})
 
-	// The fake ssh: with -N it holds a tunnel open and logs its words;
-	// with a command, it says it ran it.
+	// The fake ssh: asked what it knows, it names one post-quantum key
+	// exchange, as the core asks before its first ssh to a peer; with -N
+	// it holds a tunnel open and logs its words; with a command, it says
+	// it ran it.
 	bin := t.TempDir()
 	log := filepath.Join(bin, "ssh.log")
-	script := fmt.Sprintf("#!/bin/sh\necho \"$@\" >> %q\nfor a in \"$@\"; do [ \"$a\" = -N ] && exec sleep 3600; done\necho loaded\n", log)
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = -Q ] && { echo mlkem768x25519-sha256; exit 0; }\necho \"$@\" >> %q\nfor a in \"$@\"; do [ \"$a\" = -N ] && exec sleep 3600; done\necho loaded\n", log)
 	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +212,7 @@ fake = 1.0
 		data, _ = os.ReadFile(log)
 		return len(data) > 0
 	})
-	if words := string(data); !strings.Contains(words, fmt.Sprintf("-L 127.0.0.1:%d:127.0.0.1:%d", tunnel, llamaPort)) || !strings.Contains(words, "BatchMode=yes") || !strings.Contains(words, "-- asahi-host") {
+	if words := string(data); !strings.Contains(words, fmt.Sprintf("-L 127.0.0.1:%d:127.0.0.1:%d", tunnel, llamaPort)) || !strings.Contains(words, "BatchMode=yes") || !strings.Contains(words, "-o "+testSSHOption+" ") || !strings.Contains(words, "-- asahi-host") {
 		t.Errorf("ssh was run as %q", words)
 	}
 	// Its model was loaded there already, so the peer was not asked.
