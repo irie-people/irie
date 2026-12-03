@@ -148,10 +148,14 @@ func Agreed(cs *tls.ConnectionState) string {
 	}
 	kex := cs.CurveID.String()
 	if !strings.Contains(kex, "MLKEM") {
-		kex += " (not post-quantum)"
+		kex += notPostQuantum
 	}
 	return tls.VersionName(cs.Version) + ", " + kex
 }
+
+// notPostQuantum ends what Agreed says of a connection whose key exchange
+// is not a post-quantum hybrid.
+const notPostQuantum = " (not post-quantum)"
 
 // Run serves until ctx ends: the app over HTTPS on the port, the setup
 // page over HTTP on the port below, and each of remote.panes over HTTPS on

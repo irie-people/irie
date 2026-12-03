@@ -36,7 +36,9 @@ const (
 	// seenEvery is how often a device's last use is written down.
 	seenEvery = 10 * time.Minute
 	// agreedEvery is how often, at most, a change in what a device's
-	// connection agreed is written down, should it go back and forth.
+	// connection agreed is written down, should it go back and forth. A
+	// change from a post-quantum key exchange to one that is not does not
+	// wait for it (Saw).
 	agreedEvery = time.Minute
 )
 
@@ -207,7 +209,16 @@ func (s *Store) Paired(id string) bool {
 // (Agreed; "" when that isn't known). Its last use is written down at most
 // every seenEvery. What it agreed is written down at once when it isn't
 // what the file has, though no more than every agreedEvery, and Saw then
-// says so, for the log.
+// says so, for the log: only when it was written down, so that a file
+// that can't be written, or a phone forgotten meanwhile, puts nothing in
+// the log that `irie remote devices` would not show.
+//
+// One change does not wait for agreedEvery: from a post-quantum key
+// exchange to one that is not. The list then never says a link is safer
+// than its last connection was, and a connection unlike the device's own,
+// as from another program with its token, is in the log when it comes. The
+// way back waits, so a device going back and forth has the file written
+// twice in agreedEvery at most.
 func (s *Store) Saw(d Device, agreed string) (changed bool) {
 	now := s.now()
 	s.mu.Lock()
@@ -215,25 +226,29 @@ func (s *Store) Saw(d Device, agreed string) (changed bool) {
 		s.seen = map[string]time.Time{}
 	}
 	last := s.seen[d.ID]
-	changed = agreed != "" && agreed != d.Agreed && now.Sub(last) >= agreedEvery
+	weaker := d.Agreed != "" && !strings.HasSuffix(d.Agreed, notPostQuantum) && strings.HasSuffix(agreed, notPostQuantum)
+	changed = agreed != "" && agreed != d.Agreed && (weaker || now.Sub(last) >= agreedEvery)
 	if !changed && (now.Sub(d.Seen) < seenEvery || now.Sub(last) < seenEvery) {
 		s.mu.Unlock()
 		return false
 	}
 	s.seen[d.ID] = now
 	s.mu.Unlock()
-	s.change(func(ds []Device) []Device {
+	wrote := false
+	err := s.change(func(ds []Device) []Device {
+		wrote = false
 		for i := range ds {
 			if ds[i].ID == d.ID {
 				ds[i].Seen = now.UTC()
 				if agreed != "" {
 					ds[i].Agreed = agreed
 				}
+				wrote = true
 			}
 		}
 		return ds
 	})
-	return changed
+	return changed && wrote && err == nil
 }
 
 // SetPush gives a phone its notifications, or with nil stops them.
