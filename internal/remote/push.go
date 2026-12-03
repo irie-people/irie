@@ -149,16 +149,30 @@ const recordSize = 4096
 // sender's public key with its length.
 const headerSize = 16 + 4 + 1 + 65
 
-// pushSizes are the lengths a message's body is padded to. A push service
-// can't read a message, but it sees how long each one is (RFC 8291 §7),
-// and a notification is as long as its session's name and question. So
-// every body is made one length, a whole record, which a push service must
-// take: it may refuse a body as too large only above 4096 bytes (RFC 8030
-// §7.2). Should one refuse it all the same, the sizes after it are tried
-// in turn, and the first it takes is kept for that service: three quarters
-// of a record, then none, the message as it is, so that padding never
-// costs a notification.
-var pushSizes = []int{recordSize, recordSize * 3 / 4, 0}
+// pushSize is the length a message's body is padded to. A push service
+// can't read a message, but it sees how long each one is (RFC 8291 §7), and
+// a notification is as long as its session's name and question. So every
+// body is made one length, which hides that as well as any other length
+// would, as long as no notification is longer: noteText bounds what the
+// gateway writes, to some 2,200 bytes at the very worst, and a test holds
+// the longest to this. It is also well inside what every browser's push
+// service takes, which is not always the 4096 bytes the RFC has one take
+// (RFC 8030 §7.2): Apple's refuses a body of 4097 bytes and not one of
+// 4096, Google's asks for fewer than 4096, and Mozilla's has refused more
+// than 2,922 for Firefox on Android, which it reaches through Google's.
+const pushSize = 2560
+
+// pushSizes are the lengths a body is tried at, in turn: padded to
+// pushSize, then, for a push service that refuses that as too large (413),
+// the message as it is, so that padding never costs a notification.
+var pushSizes = []int{pushSize, 0}
+
+// lessFor is how long a push service that refused a padded message, and
+// took it padded less, gets its messages that way before pushSize is tried
+// on it again. A refusal that was a passing fault then costs a day of
+// padding and not all of it until the gateway next starts, and one that
+// goes on is in the log every day.
+const lessFor = 24 * time.Hour
 
 // encrypt makes the body of a push message for a phone (RFC 8291 §3.4,
 // RFC 8188): a header with the salt, the record size and the sender's
@@ -272,7 +286,14 @@ type pusher struct {
 
 	mu     sync.Mutex
 	tokens map[string]cachedToken // by push service origin and key
-	fits   map[string]int         // the first of pushSizes each push service takes, by its origin
+	fits   map[string]fit         // the push services that take less than pushSize, by origin
+}
+
+// fit is what a push service that refused a padded message took in its
+// place: which of pushSizes, and until when its messages start there.
+type fit struct {
+	at    int // its place in pushSizes
+	until time.Time
 }
 
 type cachedToken struct {
@@ -282,12 +303,15 @@ type cachedToken struct {
 
 func newPusher(log *slog.Logger) *pusher {
 	return &pusher{client: &http.Client{Timeout: 20 * time.Second}, now: time.Now, log: log,
-		tokens: map[string]cachedToken{}, fits: map[string]int{}}
+		tokens: map[string]cachedToken{}, fits: map[string]fit{}}
 }
 
 // send pushes n to the phone at p. urgent asks the push service to wake
-// the phone at once. The message goes padded to the first of pushSizes its
-// push service takes.
+// the phone at once. The message goes padded to pushSize. A push service
+// that refuses it as too large gets it again at the next of pushSizes, and
+// once it has taken one, its messages start there for lessFor. A refusal is
+// only remembered when the smaller message was taken: a service that
+// refuses that too was not refusing the padding, and keeps it.
 func (ps *pusher) send(ctx context.Context, p Push, n Note, urgent bool) error {
 	payload, err := json.Marshal(n)
 	if err != nil {
@@ -310,22 +334,30 @@ func (ps *pusher) send(ctx context.Context, p Push, n Note, urgent bool) error {
 	if err != nil {
 		return err
 	}
+	now := ps.now()
+	first := 0
 	ps.mu.Lock()
-	i := ps.fits[aud]
+	if f, ok := ps.fits[aud]; ok && now.Before(f.until) {
+		first = f.at
+	} else if ok {
+		delete(ps.fits, aud)
+	}
 	ps.mu.Unlock()
-	for {
+	for i := first; ; i++ {
 		err := ps.post(ctx, p, payload, ua, auth, jwt, n.Tag, urgent, pushSizes[i])
 		var se *serviceError
-		if !errors.As(err, &se) || se.code != http.StatusRequestEntityTooLarge || i+1 == len(pushSizes) {
-			return err
+		if errors.As(err, &se) && se.code == http.StatusRequestEntityTooLarge && i+1 < len(pushSizes) {
+			continue // too large for this push service: the next size
 		}
-		// Too large for this push service, against RFC 8030: the next
-		// size, for it from now on.
-		i++
-		ps.mu.Lock()
-		ps.fits[aud] = max(ps.fits[aud], i)
-		ps.mu.Unlock()
-		ps.log.Warn("push: the push service refused a message as too large, so its messages are padded less", "service", aud, "refused", pushSizes[i-1], "now", pushSizes[i])
+		if err == nil && i > first {
+			until := now.Add(lessFor)
+			ps.mu.Lock()
+			ps.fits[aud] = fit{at: i, until: until}
+			ps.mu.Unlock()
+			ps.log.Warn("push: the push service refused a message as too large and took it padded less, so its messages are padded less for a day",
+				"service", aud, "refused", pushSizes[first], "took", pushSizes[i], "until", until.UTC().Format(time.RFC3339))
+		}
+		return err
 	}
 }
 
