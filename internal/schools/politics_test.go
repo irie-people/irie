@@ -279,15 +279,15 @@ func TestPoliticsVotersAddUp(t *testing.T) {
 	hundred("why they didn't", reasons, 0.3)
 }
 
-// TestPoliticsPies: each of Politics's pies is the sum of its slices,
-// to the cent in dollars, within the Census Bureau's rounding in people,
-// and within the rounding of its percentages in percent.
+// TestPoliticsPies: each of Politics's four pies is the sum of its
+// slices, to the cent in dollars, within the Census Bureau's rounding in
+// people, and within the rounding of its percentages in percent.
 func TestPoliticsPies(t *testing.T) {
 	root := politics()
-	if root.ID != slug("Politics") || len(root.Parts) != 3 {
+	if root.ID != slug("Politics") || len(root.Parts) != 4 {
 		t.Fatalf("Politics: %q with %d pies", root.ID, len(root.Parts))
 	}
-	by := map[string]float64{"dollars": 0.01, "people": 1000, "percent": 0.3}
+	by := map[string]float64{"dollars": 0.01, "people": 1000, "percent": 0.3, "listings": 0}
 	walk(root, nil, func(n, parent *Node) {
 		if len(n.Parts) == 0 || n.Unit == "subjects" {
 			return
@@ -302,8 +302,9 @@ func TestPoliticsPies(t *testing.T) {
 			want = politicsIndependentTotal
 		case "politics/voters":
 			want = politicsCitizens * 1000
-		case "politics/money":
-			// The four filers, which the FEC prints no total of.
+		case "politics/money", "politics/lobbying":
+			// The four filers, which the FEC prints no total of; the two
+			// kinds of lobbying report, side by side, which overlap.
 			return
 		}
 		tol, ok := by[n.Unit]

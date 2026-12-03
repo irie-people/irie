@@ -14,11 +14,12 @@ import (
 // and 2024, as the Federal Election Commission's statistical summary and
 // the tables behind it count it; what was spent for or against
 // candidates by those acting independently of them; and who voted in
-// November 2024, as the Census Bureau's survey counts it. Candidates are
-// named in their public roles, as the FEC's tables name them (AGENTS.md):
-// the candidates for President by party, and the ten campaigns for each
-// chamber of Congress that received the most. The rest are counted, by
-// office, party and kind of committee.
+// November 2024, as the Census Bureau's survey counts it; and lobbying in
+// the same two years, summed from its quarterly reports
+// (politicslobbying.go). Candidates are named in their public roles, as
+// the FEC's tables name them (AGENTS.md): the candidates for President by
+// party, and the ten campaigns for each chamber of Congress that received
+// the most. The rest are counted, by office, party and kind of committee.
 
 func init() {
 	built["Politics"] = politics
@@ -368,12 +369,12 @@ var politicsReasons = []struct {
 
 func politics() *Node {
 	n := &Node{ID: "politics", Name: "Politics", Unit: "subjects",
-		Figure: "The 2024 elections: the money and the vote",
-		Title:  "Politics: the money and the vote of the 2024 elections",
-		About:  "What the federal government's own counts say of the last federal elections to have run their two-year cycle, 2023 and 2024. The Federal Election Commission's statistical summary of 23 April 2025, and the tables behind it, count what the candidates for President, the Senate and the House, the parties and the political action committees received, as they reported it, and what others spent for or against candidates on their own. The Census Bureau's survey of November 2024 counts who voted, by what citizens said.",
-		Source: "politics-fec-summary", More: []string{"politics-census-2024"},
+		Figure: "The 2024 elections and lobbying: the money and the vote",
+		Title:  "Politics: the money and the vote of the 2024 elections, and lobbying",
+		About:  "What the federal government's own records say of the last federal elections to have run their two-year cycle, 2023 and 2024, and of lobbying in those two years. The Federal Election Commission's statistical summary of 23 April 2025, and the tables behind it, count what the candidates for President, the Senate and the House, the parties and the political action committees received, as they reported it, and what others spent for or against candidates on their own. The Census Bureau's survey of November 2024 counts who voted, by what citizens said. Lobbying firms and organizations that lobby for themselves report what lobbying earned and cost them each quarter under the Lobbying Disclosure Act; the Secretary of the Senate and the Clerk of the House, who publish the reports, print no total of them, so we sum them, each kind apart.",
+		Source: "politics-fec-summary", More: []string{"politics-census-2024", "politics-lda-filings"},
 	}
-	n.Parts = []*Node{politicsMoney(n.ID), politicsIndependentNode(n.ID), politicsVoters(n.ID)}
+	n.Parts = []*Node{politicsMoney(n.ID), politicsIndependentNode(n.ID), politicsVoters(n.ID), politicsLobbying(n.ID)}
 	for _, p := range n.Parts {
 		p.Value = 1
 	}
@@ -754,6 +755,24 @@ var politicsSources = []Source{
 	{ID: "politics-fec-ie", Title: "Independent Expenditure Totals by Committee and Filer Type, January 1, 2023 through December 31, 2024",
 		By:  "Federal Election Commission, data summary tables",
 		URL: "https://www.fec.gov/resources/campaign-finance-statistics/2024/tables/ie/IE1_2024_24m.xlsx", Read: "2026-12-02"},
+	{ID: "politics-lda-filings", Title: "Lobbying Disclosure Act filings: the quarterly reports (LD-2) of 2023 and 2024, through the REST API's filings endpoint",
+		By:  "Secretary of the Senate and Clerk of the House of Representatives, LDA.gov",
+		URL: "https://lda.gov/api/v1/filings/", Read: "2026-12-02"},
+	{ID: "politics-usc-1604", Title: "2 U.S.C. 1604, Reports by registered lobbyists, subsection (b), paragraphs (3) and (4)",
+		By:  "United States Code, 2024 edition, on govinfo (U.S. Government Publishing Office)",
+		URL: "https://www.govinfo.gov/content/pkg/USCODE-2024-title2/html/USCODE-2024-title2-chap26-sec1604.htm", Read: "2026-12-02"},
+	{ID: "politics-lda-form", Title: "Form LD-2, Lobbying Report, as LDA.gov prints a filing: lines 9, 12, 13, 15 and 18",
+		By:  "Secretary of the Senate and Clerk of the House of Representatives, LDA.gov",
+		URL: "https://lda.gov/filings/public/filing/005c10fe-3497-4986-a158-6fb1316b4560/print/", Read: "2026-12-02"},
+	{ID: "politics-lda-issues", Title: "Lobbying Disclosure Act filings: the general issue codes, through the REST API's constants endpoint",
+		By:  "Secretary of the Senate and Clerk of the House of Representatives, LDA.gov",
+		URL: "https://lda.gov/api/v1/constants/filing/lobbyingactivityissues/", Read: "2026-12-02"},
+	{ID: "politics-lda-guidance", Title: "Lobbying Disclosure Act Guidance (Last Revised February 28, 2025)",
+		By:  "Secretary of the Senate and Clerk of the House of Representatives",
+		URL: "https://lobbyingdisclosure.house.gov/ldaguidance.pdf", Read: "2026-12-02"},
+	{ID: "politics-lda-amendments", Title: "Activity Report Amendments",
+		By:  "Office of the Clerk, U.S. House of Representatives, Lobbying Disclosure",
+		URL: "https://lobbyingdisclosure.house.gov/help/WordDocuments/activityreportamendments.htm", Read: "2026-12-02"},
 	{ID: "politics-usc-30101", Title: "52 U.S.C. 30101, Definitions, paragraph (17): independent expenditure",
 		By:  "United States Code, 2024 edition, on govinfo (U.S. Government Publishing Office)",
 		URL: "https://www.govinfo.gov/content/pkg/USCODE-2024-title52/html/USCODE-2024-title52-subtitleIII-chap301-subchapI-sec30101.htm", Read: "2026-12-02"},
