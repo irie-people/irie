@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -69,6 +70,13 @@ func TestAClientPairsCallsAndFollowsTheOtherMachine(t *testing.T) {
 	var list ipc.ListResult
 	if err := cl.Call(ctx, ipc.OpList, nil, &list); err != nil || len(list.Sessions) != 1 || list.Sessions[0].ID != "s1" {
 		t.Fatalf("list = %+v, %v", list, err)
+	}
+	// The gateway wrote down what this machine's connection agreed, for
+	// `irie remote devices` there.
+	if ds := g.Devices(t); len(ds) != 1 {
+		t.Errorf("the gateway keeps %d machines, want this one", len(ds))
+	} else if ds[0].Agreed != "TLS 1.3, X25519MLKEM768" {
+		t.Errorf("the gateway keeps this machine's connection as %q", ds[0].Agreed)
 	}
 	g.Core.Set(ipc.OpSend, ipc.Errorf(ipc.CodeBusy, "it waits for you"))
 	var e *ipc.Error
@@ -187,5 +195,67 @@ func TestTheLinkAgreesItsKeysPostQuantum(t *testing.T) {
 	classical.CurvePreferences = []tls.CurveID{tls.X25519}
 	if got, _ := agreed(&http.Client{Transport: &http.Transport{TLSClientConfig: classical}}); got != tls.X25519 {
 		t.Errorf("a client with X25519 alone agreed on %v", got)
+	}
+}
+
+// The link is TLS 1.3 and nothing older, from both ends: the gateway turns
+// away a client that has only TLS 1.2, and a client refuses a gateway that
+// has only TLS 1.2. So a machine's certificate, with its name and
+// addresses, never crosses the network in the clear, and no link falls
+// back to a version without a post-quantum key exchange. The gateway says
+// what each connection agreed, and marks one a quantum computer could
+// later undo.
+func TestTheLinkIsTLS13AndNothingOlder(t *testing.T) {
+	ca, err := remote.LoadAuthority(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaves := &remote.Leaves{CA: ca, Names: func() []string { return nil }, Addrs: func() []net.IP { return nil }}
+	serve := func(conf *tls.Config) string {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &http.Server{
+			Handler:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, remote.Agreed(r.TLS)) }),
+			TLSConfig: conf,
+			ErrorLog:  log.New(io.Discard, "", 0), // the handshakes it refuses are the test's point
+		}
+		go srv.ServeTLS(ln, "", "")
+		t.Cleanup(func() { srv.Close() })
+		return "https://" + ln.Addr().String()
+	}
+	want, _ := hex.DecodeString(ca.FingerprintHex())
+	get := func(url string, conf *tls.Config) (string, error) {
+		t.Helper()
+		res, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: conf}, Timeout: 10 * time.Second}).Get(url + "/")
+		if err != nil {
+			return "", err
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return string(b), nil
+	}
+
+	gateway := serve(remote.AppTLS(leaves))
+	if agreed, err := get(gateway, pinnedTLS(want, "127.0.0.1")); err != nil || agreed != "TLS 1.3, X25519MLKEM768" {
+		t.Errorf("a peer's connection agreed %q, %v", agreed, err)
+	}
+	classical := pinnedTLS(want, "127.0.0.1")
+	classical.CurvePreferences = []tls.CurveID{tls.X25519}
+	if agreed, err := get(gateway, classical); err != nil || agreed != "TLS 1.3, X25519 (not post-quantum)" {
+		t.Errorf("a connection with X25519 alone agreed %q, %v", agreed, err)
+	}
+	old := pinnedTLS(want, "127.0.0.1")
+	old.MinVersion, old.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
+	if agreed, err := get(gateway, old); err == nil {
+		t.Errorf("the gateway let a client with only TLS 1.2 in, on %q", agreed)
+	}
+
+	stale := remote.AppTLS(leaves)
+	stale.MinVersion, stale.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
+	if agreed, err := get(serve(stale), pinnedTLS(want, "127.0.0.1")); err == nil {
+		t.Errorf("a client took a gateway with only TLS 1.2, on %q", agreed)
 	}
 }

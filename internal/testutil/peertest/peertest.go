@@ -63,7 +63,7 @@ func Start(t testing.TB) *Gateway {
 		t.Fatal(err)
 	}
 	ts := httptest.NewUnstartedServer(srv.App())
-	ts.TLS = &tls.Config{Certificates: []tls.Certificate{*cert}, MinVersion: tls.VersionTLS12}
+	ts.TLS = &tls.Config{Certificates: []tls.Certificate{*cert}, MinVersion: tls.VersionTLS13}
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
 	return &Gateway{URL: ts.URL, Fingerprint: ca.FingerprintHex(), Core: c, store: &remote.Store{Dir: dir}, ts: ts}
@@ -77,6 +77,16 @@ func (g *Gateway) Code(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return code
+}
+
+// Devices are the phones and machines paired with it, as it keeps them.
+func (g *Gateway) Devices(t testing.TB) []remote.Device {
+	t.Helper()
+	ds, err := g.store.Devices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ds
 }
 
 // Close takes the machine away: its gateway stops answering.

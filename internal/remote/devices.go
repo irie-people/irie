@@ -35,6 +35,9 @@ const (
 	codeTries = 5
 	// seenEvery is how often a device's last use is written down.
 	seenEvery = 10 * time.Minute
+	// agreedEvery is how often, at most, a change in what a device's
+	// connection agreed is written down, should it go back and forth.
+	agreedEvery = time.Minute
 )
 
 // Device is a phone paired with this machine. Only a hash of its token is
@@ -45,6 +48,9 @@ type Device struct {
 	Hash    string    `json:"hash"` // SHA-256 of its token, in hex
 	Created time.Time `json:"created"`
 	Seen    time.Time `json:"seen,omitzero"`
+	// Agreed is what its connection last settled on (Agreed): the TLS
+	// version and the key exchange.
+	Agreed string `json:"agreed,omitempty"`
 	// Push is where it takes notifications; nil when it takes none.
 	Push *Push `json:"push,omitempty"`
 }
@@ -66,7 +72,7 @@ type Store struct {
 	mu      sync.Mutex
 	devices []Device
 	modTime time.Time
-	seen    map[string]time.Time // last use not yet written, by device id
+	seen    map[string]time.Time // when each device was last written down, by its id
 }
 
 func (s *Store) now() time.Time {
@@ -197,17 +203,22 @@ func (s *Store) Paired(id string) bool {
 	return slices.ContainsFunc(s.devices, func(d Device) bool { return d.ID == id })
 }
 
-// Saw notes that a phone was used now, written down at most every
-// seenEvery.
-func (s *Store) Saw(d Device) {
+// Saw notes that a phone was used now, and what its connection agreed
+// (Agreed; "" when that isn't known). Its last use is written down at most
+// every seenEvery. What it agreed is written down at once when it isn't
+// what the file has, though no more than every agreedEvery, and Saw then
+// says so, for the log.
+func (s *Store) Saw(d Device, agreed string) (changed bool) {
 	now := s.now()
 	s.mu.Lock()
 	if s.seen == nil {
 		s.seen = map[string]time.Time{}
 	}
-	if now.Sub(d.Seen) < seenEvery || now.Sub(s.seen[d.ID]) < seenEvery {
+	last := s.seen[d.ID]
+	changed = agreed != "" && agreed != d.Agreed && now.Sub(last) >= agreedEvery
+	if !changed && (now.Sub(d.Seen) < seenEvery || now.Sub(last) < seenEvery) {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	s.seen[d.ID] = now
 	s.mu.Unlock()
@@ -215,10 +226,14 @@ func (s *Store) Saw(d Device) {
 		for i := range ds {
 			if ds[i].ID == d.ID {
 				ds[i].Seen = now.UTC()
+				if agreed != "" {
+					ds[i].Agreed = agreed
+				}
 			}
 		}
 		return ds
 	})
+	return changed
 }
 
 // SetPush gives a phone its notifications, or with nil stops them.

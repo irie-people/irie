@@ -47,7 +47,8 @@ keeps it running.
                           shows it with a QR code in the browser; --link
                           prints only the pairing link, which another
                           machine's ` + brand.Slug + ` peer add takes
-  ` + brand.Slug + ` remote devices     list the phones paired with this machine
+  ` + brand.Slug + ` remote devices     list the phones paired with this machine, with what
+                          each one's connection last agreed
   ` + brand.Slug + ` remote panes       list the panes phones reach (remote.panes), each at
                           its address for the phone's Home Screen
   ` + brand.Slug + ` remote forget ID|NAME|all
@@ -146,20 +147,8 @@ func remoteCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		if len(ds) == 0 {
-			fmt.Println("No phone is paired with this machine. `" + brand.Slug + " remote pair` pairs one.")
-			return nil
-		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tNAME\tPAIRED\tLAST USED")
-		for _, d := range ds {
-			seen := "-"
-			if !d.Seen.IsZero() {
-				seen = d.Seen.Local().Format("2006-01-02 15:04")
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.ID, d.Name, d.Created.Local().Format("2006-01-02 15:04"), seen)
-		}
-		return w.Flush()
+		fmt.Print(devicesText(ds))
+		return nil
 	case "panes":
 		var res *ipc.PluginsResult
 		var got ipc.PluginsResult
@@ -416,6 +405,31 @@ small{color:var(--muted)}
 <p style="margin:20px 0 0;font-size:14px">Before you trust `+brand.Name+`'s certificate on the phone, check under its More Details that its SHA-256 begins<br><b style="font:600 15px ui-monospace,Menlo,monospace">%[7]s</b></p>
 %[8]s
 </main>`, esc(name), svg, esc(urls[0]), more.String(), esc(code), until.Format("15:04"), esc(fingerprint), native), nil
+}
+
+// devicesText is `remote devices`: each phone and machine paired with this
+// one, when it was paired and last used, and what its connection last
+// agreed (remote.Agreed), which says whether it gets the post-quantum key
+// exchange.
+func devicesText(ds []remote.Device) string {
+	if len(ds) == 0 {
+		return "No phone is paired with this machine. `" + brand.Slug + " remote pair` pairs one.\n"
+	}
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tNAME\tPAIRED\tLAST USED\tCONNECTION")
+	for _, d := range ds {
+		seen, agreed := "-", "-"
+		if !d.Seen.IsZero() {
+			seen = d.Seen.Local().Format("2006-01-02 15:04")
+		}
+		if d.Agreed != "" {
+			agreed = d.Agreed
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, d.Created.Local().Format("2006-01-02 15:04"), seen, agreed)
+	}
+	w.Flush()
+	return b.String()
 }
 
 // panesText is what `remote panes` prints: each pane of remote.panes at
