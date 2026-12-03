@@ -97,6 +97,29 @@ func TestTunnelPorts(t *testing.T) {
 	}
 }
 
+// TestATunnelWaitsForSSHsAnswerWithoutHoldingTheCore: the tunnels are kept
+// with the core's lock held, so ssh is not waited for there. While it is
+// still being asked what it offers a peer, that peer's tunnel is left for
+// the next tick: nothing is started without the answer, and the time of
+// its last start is not moved, so the next tick tries at once.
+func TestATunnelWaitsForSSHsAnswerWithoutHoldingTheCore(t *testing.T) {
+	c := newPeerCore(t)
+	cfg := config.Default()
+	cfg.Profiles["dory"] = config.Profile{Harness: "claude-code", Local: &config.LocalModel{Runtime: "llama-server", Peer: "Asahi"}}
+	c.useConfig(cfg)
+	c.peers = map[string]*peerState{"Asahi": {name: "Asahi", up: true, conf: peer.Peer{SSH: "asahi"}, stop: func() {}}}
+	sshWaits.Store(3)
+	defer sshWaits.Store(0)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for range 3 {
+		c.keepTunnels() // with no tmux to start a tunnel in: starting one would stop the test
+	}
+	if n := sshWaits.Load(); n != 0 || len(c.tunnelAt) != 0 {
+		t.Errorf("ssh was still to be asked %d more times, and tunnels were started at %v; want 0 and none", n, c.tunnelAt)
+	}
+}
+
 // TestAModelOnAPeerRunsThroughATunnel: a profile whose model runs on a
 // peer's llama-server reaches it through an ssh tunnel the core keeps,
 // and its agent, here, points at the tunnel. A fake ssh holds the tunnel
@@ -137,13 +160,14 @@ fake = 1.0
 		local: fmt.Sprintf("ollama = \"/nonexistent/ollama\"\nllama_server = \"/nonexistent/llama-server\"\nllama_port = %d\n", llamaPort),
 	})
 
-	// The fake ssh: asked what it knows, it names one post-quantum key
-	// exchange, as the core asks before its first ssh to a peer; with -N
-	// it holds a tunnel open and logs its words; with a command, it says
-	// it ran it.
+	// The fake ssh: asked what it would offer the peer (-G), as the core
+	// asks before an ssh to one, it names a classical key exchange ahead of
+	// a hybrid, as a Mac's does; with -N it holds a tunnel open and logs
+	// its words; with a command, it says it ran it. The core here is
+	// Irie's own binary, so it asks this ssh itself.
 	bin := t.TempDir()
 	log := filepath.Join(bin, "ssh.log")
-	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = -Q ] && { echo mlkem768x25519-sha256; exit 0; }\necho \"$@\" >> %q\nfor a in \"$@\"; do [ \"$a\" = -N ] && exec sleep 3600; done\necho loaded\n", log)
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = -G ] && { echo 'kexalgorithms ecdh-sha2-nistp256,mlkem768x25519-sha256,curve25519-sha256'; exit 0; }\necho \"$@\" >> %q\nfor a in \"$@\"; do [ \"$a\" = -N ] && exec sleep 3600; done\necho loaded\n", log)
 	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -214,6 +238,10 @@ fake = 1.0
 	})
 	if words := string(data); !strings.Contains(words, fmt.Sprintf("-L 127.0.0.1:%d:127.0.0.1:%d", tunnel, llamaPort)) || !strings.Contains(words, "BatchMode=yes") || !strings.Contains(words, "-o "+testSSHOption+" ") || !strings.Contains(words, "-- asahi-host") {
 		t.Errorf("ssh was run as %q", words)
+	}
+	// One tunnel ran, and none before ssh had said what it offers.
+	if n := strings.Count(string(data), "-N "); n != 1 {
+		t.Errorf("%d tunnels were run, want one: %q", n, data)
 	}
 	// Its model was loaded there already, so the peer was not asked.
 	if strings.Contains(string(data), "ctl preflight") {

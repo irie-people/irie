@@ -1,8 +1,10 @@
 package core
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,34 +87,88 @@ func TestAPeersFinishedWorkIsFetchedBackBesideYourBranches(t *testing.T) {
 
 // TestGitReachesAPeerOverAnSSHThatNamesItsKeyExchangesFirst: the ssh git
 // fetches a peer's branch with answers no prompt and takes the key
-// exchange option, quoted so that the shell git runs it through hands ssh
-// the option as it is; with no option, as on a machine whose ssh knows no
-// post-quantum key exchange, it is the ssh it was.
+// exchange option; with no option, as for a peer whose key exchanges ssh
+// has in order already, it is the ssh it was. Git runs it through a shell,
+// so it is one command whatever the path of the ssh that was asked has in
+// it: each kind of thing a shell would act on is a word of its own there,
+// and runs nothing.
 func TestGitReachesAPeerOverAnSSHThatNamesItsKeyExchangesFirst(t *testing.T) {
-	if got, want := gitSSH(), "ssh -o BatchMode=yes -o ConnectTimeout=10 -o '"+testSSHOption+"'"; got != want {
+	opts := []string{"-o", testSSHOption}
+	if got, want := gitSSH("ssh", opts), "ssh -o BatchMode=yes -o ConnectTimeout=10 -o "+testSSHOption; got != want {
 		t.Errorf("gitSSH = %q, want %q", got, want)
 	}
-	out, err := exec.Command("sh", "-c", `printf '%s\n' `+strings.TrimPrefix(gitSSH(), "ssh ")).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := string(out), "-o\nBatchMode=yes\n-o\nConnectTimeout=10\n-o\n"+testSSHOption+"\n"; got != want {
-		t.Errorf("a shell reads its words as %q, want %q", got, want)
-	}
-
-	defer func(f func() (string, []string)) { sshProgram = f }(sshProgram)
-	sshProgram = func() (string, []string) { return "ssh", nil }
-	if got, want := gitSSH(), "ssh -o BatchMode=yes -o ConnectTimeout=10"; got != want {
+	if got, want := gitSSH("ssh", nil), "ssh -o BatchMode=yes -o ConnectTimeout=10"; got != want {
 		t.Errorf("gitSSH with no option = %q, want %q", got, want)
 	}
-	// The ssh that was asked is named by its path, which a shell reads as
-	// one word whatever is in it.
-	sshProgram = func() (string, []string) { return "/home/alice/my tools/ssh", []string{"-o", testSSHOption} }
-	out, err = exec.Command("sh", "-c", `printf '%s\n' `+gitSSH()).Output()
+	// words is what a shell makes of a command line: its words, each
+	// ended by a NUL.
+	words := func(line string) string {
+		t.Helper()
+		out, err := exec.Command("sh", "-c", `printf '%s\0' `+line).Output()
+		if err != nil {
+			t.Fatalf("a shell could not read %q: %v", line, err)
+		}
+		return string(out)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	for _, dir := range []string{
+		"/home/alice/my tools",
+		"/home/alice/it's",
+		`/home/alice/"quoted"`,
+		"/home/alice/a;touch " + ran,
+		"/home/alice/a&&touch " + ran,
+		"/home/alice/a|touch " + ran,
+		"/home/alice/a||touch " + ran,
+		"/home/alice/$(touch " + ran + ")",
+		"/home/alice/`touch " + ran + "`",
+		"/home/alice/${IFS}touch${IFS}" + ran,
+		"/home/alice/{touch," + ran + "}",
+		"/home/alice/a\ntouch " + ran,
+		"/home/alice/a>" + ran,
+		"/home/alice/a<" + ran,
+		`/home/alice/a\b`,
+		"/home/alice/*",
+		"/home/alice/~",
+		"/home/alice/#a",
+		"/home/alice/a b'c\"d$e`f",
+	} {
+		prog := dir + "/ssh"
+		want := strings.Join([]string{prog, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", testSSHOption}, "\x00") + "\x00"
+		if got := words(gitSSH(prog, opts)); got != want {
+			t.Errorf("an ssh at %q: a shell reads the words %q, want %q", prog, got, want)
+		}
+	}
+	// An option is quoted the same way, should ssh ever name one with
+	// more in it than a name has.
+	odd := []string{"-o", "KexAlgorithms=a,b;touch " + ran, ""}
+	want := strings.Join(append([]string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, odd...), "\x00") + "\x00"
+	if got := words(gitSSH("ssh", odd)); got != want {
+		t.Errorf("an odd option: a shell reads the words %q, want %q", got, want)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("reading the command line ran what was in it")
+	}
+}
+
+// TestTheCoresSSHIsTheMachinesAsked: outside these tests the core's ssh is
+// peer.SSH, which asks the machine's own ssh what it would offer the peer
+// and puts its hybrids first; git then runs that ssh, by its path.
+func TestTheCoresSSHIsTheMachinesAsked(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\n[ \"$1\" = -G ] && [ \"$2\" = -- ] && [ \"$3\" = asked-by-the-core ] || exit 64\necho 'kexalgorithms ecdh-sha2-nistp256,mlkem768x25519-sha256,curve25519-sha256'\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	prog, opts, err := machineSSH("asked-by-the-core")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(out), "/home/alice/my tools/ssh\n-o\nBatchMode=yes\n-o\nConnectTimeout=10\n-o\n"+testSSHOption+"\n"; got != want {
-		t.Errorf("a shell reads the words of an ssh by its path as %q, want %q", got, want)
+	want := []string{"-o", "KexAlgorithms=mlkem768x25519-sha256,ecdh-sha2-nistp256,curve25519-sha256"}
+	if prog != filepath.Join(bin, "ssh") || !slices.Equal(opts, want) {
+		t.Fatalf("the core's ssh = %q %q, want %q %q", prog, opts, filepath.Join(bin, "ssh"), want)
+	}
+	if got, want := gitSSH(prog, opts), prog+" -o BatchMode=yes -o ConnectTimeout=10 -o "+want[1]; got != want {
+		t.Errorf("git's ssh = %q, want %q", got, want)
 	}
 }

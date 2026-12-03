@@ -12,6 +12,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -27,6 +28,7 @@ import (
 	"github.com/irie-people/irie/internal/harness/claude"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/localmodel"
+	"github.com/irie-people/irie/internal/peer"
 	"github.com/irie-people/irie/internal/tmux"
 )
 
@@ -79,15 +81,14 @@ func (c *Core) peerSSH(p *peerState) string {
 // tunnelCommand is what a tunnel's pane runs: ssh forwarding this
 // machine's port to the peer's llama-server, under `irie runtime`, with no
 // prompt to answer, and gone at once when the port is taken or the peer
-// stops answering. Prompts and what the model writes cross it, so it
-// agrees its key with a post-quantum key exchange where the peer has one
-// (sshProgram).
-func (c *Core) tunnelCommand(ssh string, local int) []string {
+// stops answering. Prompts and what the model writes cross it, so it is
+// program with options, the ssh that agrees its key with a post-quantum
+// key exchange where the peer has one (sshProgram).
+func (c *Core) tunnelCommand(program string, options []string, ssh string, local int) []string {
 	remote := c.cfg().Local.LlamaPort
-	prog, opts := sshProgram()
-	run := []string{"--", c.bin, "runtime", "--", prog, "-N", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+	run := []string{"--", c.bin, "runtime", "--", program, "-N", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
 		"-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}
-	run = append(run, opts...)
+	run = append(run, options...)
 	return append(run, "-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", local, remote), "--", ssh)
 }
 
@@ -129,11 +130,19 @@ func (c *Core) keepTunnels() {
 		if now.Sub(c.tunnelAt[name]) < tunnelRetry {
 			continue
 		}
+		// This holds c.mu, so it does not wait for ssh to say what it
+		// offers the peer: until it has, the tunnel is left for a later
+		// tick.
+		program, options, err := sshAsked(ssh)
+		if errors.Is(err, peer.ErrSSHAsking) {
+			continue
+		}
+		c.sshUnasked(ssh, err)
 		if c.tunnelAt == nil {
 			c.tunnelAt = map[string]time.Time{}
 		}
 		c.tunnelAt[name] = now
-		run := c.tunnelCommand(ssh, local)
+		run := c.tunnelCommand(program, options, ssh, local)
 		if !ok {
 			out, err := c.tmux.Run(append([]string{"new-window", "-d", "-t", tmux.AgentsSession + ":", "-n", tunnelWindow, "-P", "-F", "#{pane_id}"}, run...)...)
 			if err != nil {
@@ -208,6 +217,10 @@ func (c *Core) preparePeerLlama(name string, p *config.Profile, force bool) ([]s
 	case ssh == "":
 		return nil, ipc.Errorf(ipc.CodeBadArgs, "+%s runs on %s's llama-server, which it reaches over ssh: set peers.%s.ssh", name, peer, peer)
 	}
+	// keepTunnels does not wait for ssh to say what it offers the peer, so
+	// ssh is asked here first, with no lock held; what it said is at hand
+	// there, and is in the log if it said nothing.
+	_, _, _ = sshProgram(ssh)
 	c.mu.Lock()
 	delete(c.tunnelAt, peer) // a spawn waits on it: start it now if it is down
 	if err := c.refresh(); err != nil {
@@ -282,7 +295,7 @@ var peerLoad = func(c *Core, ssh, profile string, force bool) (string, error) {
 	remote := `PATH="$HOME/.local/bin:$PATH" "$HOME/.local/share/` + brand.Slug + `/bin/` + brand.Slug + `" ` + args + " +" + profile
 	ctx, cancel := context.WithTimeout(context.Background(), peerLoadTimeout)
 	defer cancel()
-	prog, kex := sshProgram()
+	prog, kex := c.sshTo(ssh)
 	opts := append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, kex...)
 	cmd := exec.CommandContext(ctx, prog, append(opts, "--", ssh, remote)...)
 	cmd.Env = os.Environ()

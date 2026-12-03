@@ -37,7 +37,7 @@ The choices follow the strictest public suite, the NSA's CNSA 2.0, as of Novembe
   - The data key is wrapped by a key kept in the system's own store: the login Keychain on macOS, the Secret Service on Linux. Where neither exists, the key comes from a passphrase through Argon2id.
   - No key ever sits beside the data in plain.
 - **Between your machines.**
-  - Peers already talk over SSH, whose key exchange has been a post-quantum hybrid by default since OpenSSH 9.0 (sntrup761x25519), and ML-KEM since 10.0 (mlkem768x25519). A system's own ssh config can still put a classical one first, as macOS's does, so each ssh Irie runs names the hybrids first itself (2026-12-03, DESIGN §2.8).
+  - Peers already talk over SSH, whose key exchange has been a post-quantum hybrid by default since OpenSSH 9.0 (sntrup761x25519), and ML-KEM since 10.0 (mlkem768x25519). A system's own ssh config can still put a classical one first, as macOS's does, so each ssh Irie runs puts the hybrids ssh would offer that peer first itself (2026-12-03, DESIGN §2.8).
   - Inside that tunnel, versions travel sealed: a hybrid of X25519 and ML-KEM-1024 (Go's `crypto/mlkem`), both shared secrets through HKDF-SHA-512 into AES-256-GCM. A tunnel recorded today can't be opened later.
 - **Signatures.** Each machine signs the versions it writes with ML-DSA-87, under a key made at random for that install and never tied to a person. That's Go 1.27's `crypto/mldsa`, or `filippo.io/mldsa` (the same API) while Irie's go.mod says 1.26.
 - **Anchors.**

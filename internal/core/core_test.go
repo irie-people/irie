@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,18 +19,41 @@ import (
 	"github.com/irie-people/irie/internal/host"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/paths"
+	"github.com/irie-people/irie/internal/peer"
 	"github.com/irie-people/irie/internal/testutil"
 	"github.com/irie-people/irie/internal/tmux"
 )
 
 func TestMain(m *testing.M) { testutil.Main(m) }
 
-// testSSHOption stands in for what the machine's ssh would be asked
-// (peer.SSH), so every test sees the same words whatever ssh the machine
-// has, and a test's stand-in ssh hears only what the core runs.
-const testSSHOption = "KexAlgorithms=^mlkem768x25519-sha256"
+// testSSHOption stands in for what the machine's ssh would say it offers
+// a peer (peer.SSH), so every test sees the same words whatever ssh the
+// machine has, and a test's stand-in ssh hears only what the core runs.
+const testSSHOption = "KexAlgorithms=mlkem768x25519-sha256,ecdh-sha2-nistp256,curve25519-sha256"
 
-func init() { sshProgram = func() (string, []string) { return "ssh", []string{"-o", testSSHOption} } }
+// machineSSH is sshProgram as the core has it outside these tests: the
+// machine's own ssh, asked.
+var machineSSH = sshProgram
+
+// sshWaits is how many more times sshAsked says ssh is still being asked,
+// for a test of a caller that must come back.
+var sshWaits atomic.Int32
+
+func init() {
+	answer := func(string) (string, []string, error) { return "ssh", []string{"-o", testSSHOption}, nil }
+	sshProgram = answer
+	sshAsked = func(host string) (string, []string, error) {
+		for {
+			n := sshWaits.Load()
+			if n <= 0 {
+				return answer(host)
+			}
+			if sshWaits.CompareAndSwap(n, n-1) {
+				return "", nil, peer.ErrSSHAsking
+			}
+		}
+	}
+}
 
 // agentConfig makes the fake agent, Claude Code's stand-in (DESIGN §8.1),
 // the default agent.
