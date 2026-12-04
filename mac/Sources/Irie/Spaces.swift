@@ -406,8 +406,7 @@ private struct SpaceChip: View {
                     }
             } else {
                 Text(space.name)
-                    .font(Theme.font(12, on ? .bold : .medium))
-                    .lineLimit(1)
+                    .steady(on: on) { $0.font(Theme.font(12, $1 ? .bold : .medium)) }
             }
         }
         .padding(.horizontal, 9)

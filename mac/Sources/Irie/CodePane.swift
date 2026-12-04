@@ -240,8 +240,7 @@ struct CodePane: View {
         let hover = hovered == path
         return HStack(spacing: 4) {
             Text((path as NSString).lastPathComponent)
-                .font(.system(size: 11.5, weight: on ? .semibold : .regular))
-                .lineLimit(1)
+                .steady(on: on) { $0.font(.system(size: 11.5, weight: $1 ? .semibold : .regular)) }
             Button { close(path) } label: {
                 Image(systemName: unsaved && !hover ? "circle.fill" : "xmark")
                     .font(.system(size: unsaved && !hover ? 6 : 8, weight: .bold))

@@ -88,7 +88,7 @@ private struct JamminStrip: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Theme.muted)
                 Text(s.title)
-                    .font(Theme.font(11.5, on ? .bold : .medium))
+                    .steady(on: on) { $0.font(Theme.font(11.5, $1 ? .bold : .medium)) }
                     .foregroundStyle(Theme.ink)
                 if playing {
                     Image(systemName: "speaker.wave.2.fill")

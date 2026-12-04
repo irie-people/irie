@@ -382,14 +382,14 @@ struct RightSidebar: View {
                 if tight {
                     // A dot over the icon, which takes no room: a strip of
                     // icons is drawn only when names don't fit.
-                    Self.steady(Text(Image(systemName: p.symbol)), on: on) { $0.font(.system(size: 12, weight: $1 ? .bold : .medium)) }
+                    Text(Image(systemName: p.symbol)).steady(on: on) { $0.font(.system(size: 12, weight: $1 ? .bold : .medium)) }
                         .overlay(alignment: .topTrailing) {
                             if n > 0 {
                                 Circle().fill(Theme.accent).frame(width: 6, height: 6).offset(x: 4, y: -2)
                             }
                         }
                 } else {
-                    Self.steady(Text(p.title), on: on) { $0.font(Theme.font(12, $1 ? .bold : .medium)) }
+                    Text(p.title).steady(on: on) { $0.font(Theme.font(12, $1 ? .bold : .medium)) }
                     if n > 0 {
                         Text("\(n)")
                             .font(Theme.font(10, .bold))
@@ -418,9 +418,9 @@ struct RightSidebar: View {
         return Button { store.openSide(t) } label: {
             HStack(spacing: 4) {
                 if tight {
-                    Self.steady(Text(Image(systemName: t.symbol)), on: on) { $0.font(.system(size: 12, weight: $1 ? .bold : .medium)) }
+                    Text(Image(systemName: t.symbol)).steady(on: on) { $0.font(.system(size: 12, weight: $1 ? .bold : .medium)) }
                 } else {
-                    Self.steady(Text(t.title), on: on) { $0.font(Theme.font(12, $1 ? .bold : .medium)) }
+                    Text(t.title).steady(on: on) { $0.font(Theme.font(12, $1 ? .bold : .medium)) }
                 }
                 if n.count > 0 {
                     Text("\(n.count)")
@@ -451,17 +451,6 @@ struct RightSidebar: View {
         RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(on ? Theme.card : Color.clear)
             .shadow(color: on ? Theme.shadow : Color.clear, radius: 1.5, y: 0.5)
-    }
-
-    /// A tab's label as wide as its bold self, picked or not, so a pick
-    /// moves no tab after it (Roots' principles §2.3).
-    private static func steady(_ text: Text, on: Bool, _ style: @escaping (Text, Bool) -> Text) -> some View {
-        ZStack {
-            style(text, true).hidden()
-            style(text, on)
-        }
-        .lineLimit(1)
-        .fixedSize()
     }
 
     private func iconButton(_ symbol: String, help: String, label: String, action: @escaping () -> Void) -> some View {
