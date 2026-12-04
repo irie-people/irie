@@ -5,7 +5,7 @@
 // and draws what the core says. Its looks come from the phone app's
 // look.js, so a row reads the same on every screen.
 
-import { h, ICON } from './shared/ui.js';
+import { h, ICON, tabList } from './shared/ui.js';
 import * as L from './shared/look.js';
 import { esc } from './shared/md.js';
 import { S, apply, ordered, matches, listSections, repoSections, loudIn, countIn, counts, walk, needsYou } from './js/store.js';
@@ -66,10 +66,10 @@ function build() {
   refs.newBtn = h('button', { class: 'icon-btn', title: 'New task (Ctrl+Shift+N)', 'aria-label': 'New task', html: ICON.add, onclick: () => focusTask() });
   refs.moreBtn = h('button', { class: 'icon-btn', title: 'Menu', 'aria-label': 'Menu', html: ICON.more, onclick: (e) => appMenu(e.currentTarget) });
   refs.find = h('input', { class: 'find', type: 'search', placeholder: 'Find a session', 'aria-label': 'Find a session', spellcheck: 'false' });
-  refs.viewSwitch = h('div', { class: 'seg', role: 'tablist', 'aria-label': 'View' },
+  refs.viewSwitch = tabList(h('div', { class: 'seg', role: 'tablist', 'aria-label': 'View' },
     h('button', { role: 'tab', 'data-v': 'list', text: 'List', onclick: () => setView('list') }),
-    h('button', { role: 'tab', 'data-v': 'repo', text: 'Repo', onclick: () => setView('repo') }));
-  refs.spaces = h('div', { class: 'spaces', role: 'tablist', 'aria-label': 'Spaces', hidden: true });
+    h('button', { role: 'tab', 'data-v': 'repo', text: 'Repo', onclick: () => setView('repo') })));
+  refs.spaces = tabList(h('div', { class: 'spaces', role: 'tablist', 'aria-label': 'Spaces', hidden: true }));
   refs.list = h('div', { class: 'list', role: 'listbox', 'aria-label': 'Sessions', tabindex: '0' });
   refs.ready = h('div', { class: 'ready-note', hidden: true });
   refs.details = h('section', { class: 'details', 'aria-label': 'Details', hidden: true });
@@ -1169,6 +1169,7 @@ function keysHelp() {
     ['Ctrl+Z, Ctrl+Y', 'Undo or redo, outside the terminal'],
     ['Alt+Shift+↑ ↓', 'Move the selected card up or down'],
     ['Ctrl+Alt+1 to 9', 'Show that space'],
+    ['← →, Home, End', 'Along a row of tabs, List and Repo or the spaces, showing the one reached; in Settings, ↑ ↓ along its pages and Enter opens one'],
     ['Ctrl+C, Ctrl+V', 'Copy the selection, or paste, in the terminal'],
     ['Drag, Shift+drag', 'Select in tmux (copied as you let go), or in the terminal itself'],
     ['Ctrl+=, Ctrl+-, Ctrl+0', 'Bigger, smaller or the default terminal text'],

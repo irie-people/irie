@@ -37,6 +37,8 @@ body { font: 13px/1.38 var(--font); color: var(--ink); background: var(--ground)
 button { font: inherit; color: inherit; }
 input, textarea, select { font: inherit; color: var(--ink); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A tab's ring inside it, so a row that scrolls never cuts it (Roots' components §3.13). */
+[role="tab"]:focus-visible { outline-offset: -2px; }
 svg { display: block; }
 [hidden] { display: none !important; }
 
