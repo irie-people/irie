@@ -109,7 +109,7 @@ func New(opt Options) (*Server, error) {
 	return &Server{
 		opt: opt, id: id, store: &Store{Dir: opt.Dir}, ca: ca,
 		leaves: &Leaves{CA: ca, Names: LocalNames, Addrs: Addrs},
-		web:    files, log: log, pusher: newPusher(),
+		web:    files, log: log, pusher: newPusher(log),
 		panes: &paneBook{ask: func() (ipc.PluginsResult, error) {
 			var res ipc.PluginsResult
 			err := ipc.Call(opt.Socket, 3*time.Second, ipc.OpPlugins, ipc.PluginsArgs{}, &res)
@@ -119,15 +119,43 @@ func New(opt Options) (*Server, error) {
 }
 
 // AppTLS is the TLS of the app's port: a certificate from leaves for the
-// address the client dialed, and Go's own choice of key exchange. That puts
-// the hybrid post-quantum X25519MLKEM768 first, so what a phone or a peer
-// sends today can't be read later by a quantum computer that breaks X25519,
-// and still lets a client without it in on X25519. Naming CurvePreferences
-// here would drop that default, and so would a go line below 1.24 in go.mod
-// (GODEBUG tlsmlkem); the peer package's tests check both ends agree on it.
+// address the client dialed, TLS 1.3 and nothing older, and Go's own choice
+// of key exchange. TLS 1.3 sends the certificates sealed (RFC 8446 §2),
+// where TLS 1.2 showed the network the machine's name, its addresses and
+// the authority's name; it is also the only version with a post-quantum key
+// exchange, and every client has it: Go's, and Apple's since iOS 12.2. Go's
+// choice of key exchange puts the hybrid post-quantum X25519MLKEM768 first,
+// so what a phone or a peer sends today can't be read later by a quantum
+// computer that breaks X25519, and still lets a client without it in on
+// X25519. Naming CurvePreferences here would drop that default, and so
+// would a go line below 1.24 in go.mod (GODEBUG tlsmlkem); the peer
+// package's tests check both ends agree on it.
 func AppTLS(leaves *Leaves) *tls.Config {
-	return &tls.Config{GetCertificate: leaves.GetCertificate, MinVersion: tls.VersionTLS12}
+	return &tls.Config{GetCertificate: leaves.GetCertificate, MinVersion: tls.VersionTLS13}
 }
+
+// Agreed says what a connection settled on, for the log and the list of
+// phones: the TLS version and the key exchange, as "TLS 1.3,
+// X25519MLKEM768". A key exchange that is not a post-quantum hybrid says
+// so, since what such a connection carries could be read later by whoever
+// recorded it and gets a quantum computer: a phone from before iOS 26 has
+// no other. It leaves out what one device's connections may differ in, such
+// as the protocol, so that it changes only when the privacy of the link
+// does. It is "" without TLS.
+func Agreed(cs *tls.ConnectionState) string {
+	if cs == nil {
+		return ""
+	}
+	kex := cs.CurveID.String()
+	if !strings.Contains(kex, "MLKEM") {
+		kex += notPostQuantum
+	}
+	return tls.VersionName(cs.Version) + ", " + kex
+}
+
+// notPostQuantum ends what Agreed says of a connection whose key exchange
+// is not a post-quantum hybrid.
+const notPostQuantum = " (not post-quantum)"
 
 // Run serves until ctx ends: the app over HTTPS on the port, the setup
 // page over HTTP on the port below, and each of remote.panes over HTTPS on
@@ -486,7 +514,12 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, Device)) http
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": ipc.Errorf(ipc.CodeInternal, "%v", err)})
 			return
 		}
-		s.store.Saw(d)
+		// What each phone's and peer's connection agreed goes in the log
+		// when it is first known and when it changes, and
+		// `irie remote devices` shows the last.
+		if agreed := Agreed(r.TLS); s.store.Saw(d, agreed) {
+			s.log.Info("link", "device", d.ID, "agreed", agreed)
+		}
 		h(w, r, d)
 	}
 }

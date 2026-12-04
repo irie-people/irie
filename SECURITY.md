@@ -69,7 +69,7 @@ An agent runs with the person's own rights, and with whatever they gave the prog
 | The browser connector (WebDriver BiDi) | A random loopback port | After `irie setup browser`, while an agent browses | Refuses a request that carries an Origin. No token. |
 | Anonymous research | 127.0.0.1 and ::1 from port 9250 (a proxy per session), Tor from 9150, SearXNG on 8888 | After `irie setup anon` | Loopback only. No token. |
 | Spotify sign-in | A random 127.0.0.1 port, for 10 minutes | While linking Spotify | Checks the Host and the OAuth state. |
-| The phone gateway | Every address of the machine unless `remote.listen` names one: HTTPS on 7387, a plain-HTTP setup page on 7386, and an HTTPS port for each pane it shares | After `irie remote on` | TLS 1.2 or later with Irie's own name-constrained certificate authority. A Bearer token, issued through a six-digit pairing code. A 403 to any address off the local network. The pane ports carry no Irie token. macOS's firewall asks once whether `irie` may accept connections. |
+| The phone gateway | Every address of the machine unless `remote.listen` names one: HTTPS on 7387, a plain-HTTP setup page on 7386, and an HTTPS port for each pane it shares | After `irie remote on` | TLS 1.3 and nothing older, with Irie's own name-constrained certificate authority. A Bearer token, issued through a six-digit pairing code. A 403 to any address off the local network. The pane ports carry no Irie token. macOS's firewall asks once whether `irie` may accept connections. |
 
 Irie makes no telemetry and no update checks. It connects out only for these:
 

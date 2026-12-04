@@ -103,12 +103,15 @@ func New(base, token, fingerprint string) (*Client, error) {
 }
 
 // pinnedTLS is the TLS of a client of the gateway at host, which trusts
-// only the Irie authority whose SHA-256 is want. It keeps Go's own choice of
-// key exchange, which offers the hybrid post-quantum X25519MLKEM768 first,
-// as the gateway's does (remote.AppTLS).
+// only the Irie authority whose SHA-256 is want, over TLS 1.3 and nothing
+// older, as the gateway serves (remote.AppTLS): so a peer's certificate
+// crosses the network sealed, and no link falls back to a version with no
+// post-quantum key exchange. It keeps Go's own choice of key exchange,
+// which offers the hybrid post-quantum X25519MLKEM768 first, as the
+// gateway's does.
 func pinnedTLS(want []byte, host string) *tls.Config {
 	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
 		// The chain is checked below, against the pinned authority alone,
 		// rather than against the system's roots.
 		InsecureSkipVerify:    true,

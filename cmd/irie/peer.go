@@ -215,9 +215,26 @@ func peerCmd(args []string) error {
 	return fmt.Errorf("unknown peer command %q\n\n%s", sub, peerUsage)
 }
 
+// linkCommand is the ssh that asks host for a pairing link, by running
+// bin's remote pair --link there: no prompt to answer, and the key
+// exchanges ssh would offer that host with its post-quantum hybrids first
+// (peer.SSH), so the link's token crosses under a key no recording gives
+// up later. "--" ends ssh's options, so a host can't be read as one. err
+// says why ssh did not say what it offers, when it did not: the link is
+// then asked for as the user's ssh is set up.
+func linkCommand(host, bin string) (program string, args []string, err error) {
+	program, opts, err := peer.SSH(host)
+	args = append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, opts...)
+	return program, append(args, "--", host, bin+" remote pair --link"), err
+}
+
 // linkOverSSH runs irie remote pair --link on host and returns the link.
 func linkOverSSH(host, bin string) (string, error) {
-	cmd := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, bin+" remote pair --link")
+	program, args, err := linkCommand(host, bin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: ssh did not say which key exchanges it offers %s, so this link agrees its key as your ssh is set up: %v\n", brand.Slug, host, err)
+	}
+	cmd := exec.Command(program, args...)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {

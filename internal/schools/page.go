@@ -16,7 +16,8 @@ import (
 // The Common Schools page: the explorer (pies/) and the pies it draws, the
 // texts and their sources, put together as one HTML file that loads
 // nothing from elsewhere, so the Mac app's window can show it with the
-// network shut, and a browser can open it from the disk.
+// network shut, and a browser can open it from the disk. American Pie is
+// the same explorer over its own pies, Common Schools' among them.
 
 //go:embed pies/index.html pies/pies.css pies/pies.js
 var pieFiles embed.FS
@@ -27,8 +28,23 @@ var (
 	pageErr  error
 )
 
-// Page gives the page this build makes, made once: its texts and figures
-// are built into the binary and never change while it runs.
+// Book is a page of pies: its name, which heads the page and names its
+// tab, and the pies it starts from.
+type Book struct {
+	Name   string
+	Lenses func() []Lens
+}
+
+// The two pages: Common Schools, and American Pie, whose Education slice
+// is Common Schools.
+var (
+	CommonSchools = Book{Name: "Common Schools", Lenses: Lenses}
+	AmericanPie   = Book{Name: "American Pie", Lenses: PieLenses}
+)
+
+// Page gives the Common Schools page this build makes, made once: its
+// texts and figures are built into the binary and never change while it
+// runs.
 func Page() ([]byte, error) {
 	pageOnce.Do(func() {
 		docs, err := Load()
@@ -36,7 +52,7 @@ func Page() ([]byte, error) {
 			pageErr = err
 			return
 		}
-		page, pageErr = MakePage(docs, Home{})
+		page, pageErr = MakePage(CommonSchools, docs, Home{})
 	})
 	return page, pageErr
 }
@@ -51,14 +67,14 @@ type Home struct {
 // which sits a folder below the site's own pages.
 var SiteHome = Home{URL: "../", Text: "← " + brand.Name}
 
-// WebPage gives the page with a link home, for a copy on the web: the
-// site's (tools/schools writes it) and its own site's.
-func WebPage(home Home) ([]byte, error) {
+// WebPage gives a book's page with a link home, for a copy on the web:
+// the site's (tools/schools writes it) and its own site's.
+func WebPage(b Book, home Home) ([]byte, error) {
 	docs, err := Load()
 	if err != nil {
 		return nil, err
 	}
-	return MakePage(docs, home)
+	return MakePage(b, docs, home)
 }
 
 // Text is a text as the page carries it: the document, with where it
@@ -81,9 +97,10 @@ type Data struct {
 	Colours Colours           `json:"colours"`
 }
 
-// MakeData puts the page's data together from the texts.
-func MakeData(docs []ipc.FoundingDoc) (Data, error) {
-	d := Data{Lenses: Lenses(), Texts: map[string]Text{}, Links: Links, Sources: map[string]Source{}, Colours: SliceColours()}
+// MakeData puts a book's data together from the texts: its pies, every
+// text, and the sources its pies name.
+func MakeData(b Book, docs []ipc.FoundingDoc) (Data, error) {
+	d := Data{Lenses: b.Lenses(), Texts: map[string]Text{}, Links: Links, Sources: map[string]Source{}, Colours: SliceColours()}
 	byID := map[string]ipc.FoundingDoc{}
 	for _, x := range docs {
 		byID[x.ID] = x
@@ -96,17 +113,35 @@ func MakeData(docs []ipc.FoundingDoc) (Data, error) {
 		d.Texts[m.ID] = Text{FoundingDoc: x, Place: m.Place, Skill: m.skill(), File: m.File, Lit: m.Lit}
 		d.Order = append(d.Order, m.ID)
 	}
+	// A page carries the sources its own pies name, so a slice built for
+	// American Pie leaves Common Schools' page as it was.
+	named := map[string]bool{}
+	var mark func(n *Node)
+	mark = func(n *Node) {
+		named[n.Source] = true
+		for _, id := range n.More {
+			named[id] = true
+		}
+		for _, p := range append(append([]*Node{}, n.Parts...), n.Also...) {
+			mark(p)
+		}
+	}
+	for _, l := range d.Lenses {
+		mark(l.Root)
+	}
 	for _, s := range AllSources() {
-		d.Sources[s.ID] = s
+		if named[s.ID] {
+			d.Sources[s.ID] = s
+		}
 	}
 	return d, nil
 }
 
-// MakePage puts the page together from the texts: the data, as JSON in a
-// script element, then the page's own style and script, and the link home
-// when there is one.
-func MakePage(docs []ipc.FoundingDoc, home Home) ([]byte, error) {
-	d, err := MakeData(docs)
+// MakePage puts a book's page together from the texts: its name, the
+// data, as JSON in a script element, then the page's own style and
+// script, and the link home when there is one.
+func MakePage(b Book, docs []ipc.FoundingDoc, home Home) ([]byte, error) {
+	d, err := MakeData(b, docs)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +159,10 @@ func MakePage(docs []ipc.FoundingDoc, home Home) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.Count(tmpl, "{{name}}") != 2 {
+		return nil, fmt.Errorf("index.html names its page %d times, not twice", strings.Count(tmpl, "{{name}}"))
+	}
+	tmpl = strings.ReplaceAll(tmpl, "{{name}}", html.EscapeString(b.Name))
 	css, err := read("pies.css")
 	if err != nil {
 		return nil, err
@@ -141,7 +180,7 @@ func MakePage(docs []ipc.FoundingDoc, home Home) ([]byte, error) {
 	if home.URL != "" {
 		link = `<a class="home" href="` + html.EscapeString(home.URL) + `">` + html.EscapeString(home.Text) + `</a>`
 	}
-	var b bytes.Buffer
+	var out bytes.Buffer
 	for _, part := range []struct{ mark, with string }{
 		{"/*{{style}}*/", css},
 		{"<!--{{home}}-->", link},
@@ -152,10 +191,10 @@ func MakePage(docs []ipc.FoundingDoc, home Home) ([]byte, error) {
 		if i < 0 {
 			return nil, fmt.Errorf("index.html has no %s", part.mark)
 		}
-		b.WriteString(tmpl[:i])
-		b.WriteString(part.with)
+		out.WriteString(tmpl[:i])
+		out.WriteString(part.with)
 		tmpl = tmpl[i+len(part.mark):]
 	}
-	b.WriteString(tmpl)
-	return b.Bytes(), nil
+	out.WriteString(tmpl)
+	return out.Bytes(), nil
 }

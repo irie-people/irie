@@ -56,14 +56,14 @@ internal/mcp 91 0
 internal/mux 83 0
 internal/obsidian 95 0
 internal/paths 34 0
-internal/peer 78 0
+internal/peer 82 0
 internal/perf 90 0
 internal/plugins 90 0
 internal/proc 85 2
 internal/raphael 75 0
 internal/ready 84 0
 internal/rebuild 91 0
-internal/remote 73 0
+internal/remote 74 0
 internal/repo 96 0
 internal/route 96 0
 internal/schools 91 0

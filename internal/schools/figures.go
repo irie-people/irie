@@ -53,6 +53,7 @@ var Sources = []Source{
 func AllSources() []Source {
 	out := append([]Source{}, Sources...)
 	out = append(out, churchSources...)
+	out = append(out, pieSources...)
 	return append(out, caseSources()...)
 }
 

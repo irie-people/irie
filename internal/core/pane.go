@@ -57,8 +57,10 @@ func (c *Core) paneOp(a ipc.PaneArgs) (ipc.PaneResult, error) {
 	c.mu.Lock()
 	x := c.sessions[a.Session]
 	var dir string
-	// What the shell runs beside a session on a peer, from home here.
+	// What the shell runs beside a session on a peer, from home here, and
+	// the ssh name of that peer.
 	var remote []string
+	var peerHost string
 	switch {
 	case x != nil:
 		dir = cmp.Or(x.worktree, x.cwd)
@@ -78,9 +80,14 @@ func (c *Core) paneOp(a ipc.PaneArgs) (ipc.PaneResult, error) {
 			return ipc.PaneResult{}, ipc.Errorf(ipc.CodeBadArgs, "%s runs on %s, and a shell beside it reaches %s over ssh: set peers.%s.ssh in the config", row.Name, p.name, p.name, p.name)
 		}
 		dir = cmp.Or(row.Worktree, row.Cwd)
-		remote = remoteShell(ssh, dir)
+		peerHost = ssh
 	}
 	c.mu.Unlock()
+	if peerHost != "" {
+		// ssh is asked what it offers the peer with the lock let go.
+		program, options := c.sshTo(peerHost)
+		remote = remoteShell(program, options, peerHost, dir)
+	}
 	start := dir
 	if st, err := os.Stat(dir); remote != nil || dir == "" || err != nil || !st.IsDir() {
 		// A session whose folder has gone opens its shell at home, as one
@@ -171,13 +178,17 @@ func (c *Core) paneStart(name, session, pane, dir string, remote []string) error
 // remoteShell is what a pane's shell runs beside a session on a peer: ssh
 // to that machine with a terminal, and there a login shell in the session's
 // folder, or at home when the folder has gone. A link gone quiet ends it
-// within a minute, keeping its last screen, rather than freezing it.
-func remoteShell(ssh, dir string) []string {
+// within a minute, keeping its last screen, rather than freezing it. What
+// is typed and shown there crosses the network, so it is program with
+// options, the ssh that agrees its key with a post-quantum key exchange
+// where the peer has one (sshProgram).
+func remoteShell(program string, options []string, ssh, dir string) []string {
 	cd := ""
 	if dir != "" {
 		cd = "cd " + quoteForShell(dir) + " 2>/dev/null; "
 	}
-	return []string{"ssh", "-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "--", ssh, cd + `exec "$SHELL" -l`}
+	run := append([]string{program, "-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, options...)
+	return append(run, "--", ssh, cd+`exec "$SHELL" -l`)
 }
 
 // quoteForShell quotes s as one word for a POSIX shell.
