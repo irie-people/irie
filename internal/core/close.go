@@ -93,6 +93,10 @@ type closedRecord struct {
 	// Space and Group are the space and the group it was closed in, which
 	// reopen brings it back to (comeHome).
 	Space, Group string
+	// Opener is the session that started it (track.opener), so that the
+	// cards it started in turn still count as its opener's while it is
+	// closed (placeNew).
+	Opener string
 	// Wake is what its next turn costs in its prompt cache, once reopened:
 	// its context when it closed, and when its cache runs out (DESIGN
 	// §6.3). Zero when Irie did not know.
@@ -141,7 +145,7 @@ func closedFrom(e event.Event) closedRecord {
 	r.Resume, _ = e.Data["resume"].(bool)
 	r.Lost, r.Pinned, r.Parked, r.Frozen = e.Data["lost"] == true, e.Data["pinned"] == true, e.Data["parked"] == true, e.Data["frozen"] == true
 	r.Working = e.Data["working"] == true
-	r.Space, r.Group = e.Str("space"), e.Str("group")
+	r.Space, r.Group, r.Opener = e.Str("space"), e.Str("group"), e.Str("opener")
 	r.NotLive, _ = e.Int("not_live")
 	named, ok := e.Data["named"].(bool)
 	r.Named, r.Old = named, !ok
@@ -412,7 +416,7 @@ func (c *Core) closeWith(id string, auto bool, notLive map[string]ipc.NotLive) e
 	}
 	r := c.reopenable(x)
 	r.Closed, r.Auto = time.Now().UTC().Truncate(time.Millisecond), auto
-	r.Space, r.Group = c.spaceOf(x), c.groupOf(x)
+	r.Space, r.Group, r.Opener = c.spaceOf(x), c.groupOf(x), x.track.opener
 	// Who closed it is the event's source: you, or Irie on its own.
 	source := event.SourceUser
 	if auto {
@@ -421,7 +425,7 @@ func (c *Core) closeWith(id string, auto bool, notLive map[string]ipc.NotLive) e
 	data := map[string]any{
 		"name": x.name, "named": r.Named, "created": x.created.Format(time.RFC3339Nano), "vendor_id": r.VendorID, "resume": r.Resume,
 	}
-	for k, v := range map[string]string{"space": r.Space, "group": r.Group} {
+	for k, v := range map[string]string{"space": r.Space, "group": r.Group, "opener": r.Opener} {
 		if v != "" {
 			data[k] = v
 		}

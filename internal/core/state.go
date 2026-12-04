@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -28,6 +29,12 @@ type track struct {
 	vendorID  string                 // the conversation the last SessionStart named, which /clear changes
 	model     string                 // the model the agent switched to while it ran (model.switched); "" = its launch's
 	resumed   bool                   // spawn.requested carried a conversation on, as a reopen or a move does
+	// opener is the session that started it, as its spawn.requested
+	// says: the one whose agent spawned it or that was selected where it
+	// was typed (after), else the one it is a subtask of (parent) or a
+	// failover from (continues). Where a new session goes beside it
+	// follows it (order.go).
+	opener string
 	// away is the conversation its agent handed to Claude Code's
 	// background (←, /background, or an exit with work still running):
 	// a copy under a new id, which the supervisor keeps going and whose
@@ -118,7 +125,8 @@ func (t *track) apply(e event.Event) {
 	case event.SpawnRequested:
 		// A reopened session starts over, but its tokens still count, and
 		// what woke it lately still tells the meter what woke it.
-		*t = track{requested: e.Time(), transcripts: t.transcripts, own: t.own, current: t.current, resumed: e.Str("resume") != "", wakes: t.wakes}
+		*t = track{requested: e.Time(), transcripts: t.transcripts, own: t.own, current: t.current, resumed: e.Str("resume") != "", wakes: t.wakes,
+			opener: cmp.Or(e.Str("after"), e.Str("parent"), e.Str("continues"))}
 		if t.resumed {
 			t.woke(e, ipc.RebuildReopen, "")
 		}
