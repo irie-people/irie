@@ -3,7 +3,7 @@
 // frames. Like every Irie client it draws what the core says, sends what is
 // typed to `input`, and shows the core's words as they are (docs/CORE.md).
 
-import { h, $, ICON, sheet, actions, ask, toast, closeSheet, openSheet } from './js/ui.js';
+import { h, $, ICON, sheet, actions, ask, toast, closeSheet, openSheet, tabList } from './js/ui.js';
 import * as L from './js/look.js';
 import { esc } from './js/md.js';
 import { loadMachines, saveMachines, call, pair, info, forget, normalize, host, Stream } from './js/net.js';
@@ -677,7 +677,7 @@ function buildSection(c) {
   sec._conn = c;
   sec._head = h('h2', { class: 'msec-head' });
   sec._note = h('div', { class: 'msec-note', hidden: true });
-  sec._spaces = h('div', { class: 'space-chips', role: 'tablist', 'aria-label': 'Spaces', hidden: true });
+  sec._spaces = tabList(h('div', { class: 'space-chips', role: 'tablist', 'aria-label': 'Spaces', hidden: true }));
   sec._spaceNote = h('div', { class: 'space-note', hidden: true });
   sec._live = h('div', { class: 'cards' });
   sec._parkedHead = h('button', { class: 'divider', 'aria-expanded': 'false', onclick: () => {

@@ -1,5 +1,5 @@
-// The small pieces every screen uses: making elements, bottom sheets,
-// action sheets that confirm in place, and toasts.
+// The small pieces every screen uses: making elements, tab lists, bottom
+// sheets, action sheets that confirm in place, and toasts.
 
 /** An element: h('div', {class, text, html, onclick, …}, ...children). */
 export function h(tag, props, ...kids) {
@@ -42,6 +42,86 @@ export const ICON = {
   machine: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
   terminal: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 9.5l3 2.5-3 2.5M12 15h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
+
+// ---- Tab lists ------------------------------------------------------------
+
+/**
+ * Where a key moves the keyboard in a tab list of n tabs from tab i: ←
+ * and → to the tab before and after, or ↑ and ↓ in a vertical list, round
+ * from the ends, Home and End to the first and the last; -1 for any other
+ * key (WAI-ARIA's tabs pattern).
+ */
+export function tabKey(key, i, n, vertical = false) {
+  if (n < 1 || i < 0) return -1;
+  switch (key) {
+    case vertical ? 'ArrowUp' : 'ArrowLeft': return (i - 1 + n) % n;
+    case vertical ? 'ArrowDown' : 'ArrowRight': return (i + 1) % n;
+    case 'Home': return 0;
+    case 'End': return n - 1;
+    default: return -1;
+  }
+}
+
+/**
+ * Makes el, a row of role="tab" buttons, act as a tab list (Roots'
+ * principles §4.6): one stop for the Tab key, on the picked tab; the arrow
+ * keys (↑ and ↓ when el's aria-orientation is vertical), Home and End move
+ * between the tabs and pick the one they land on with its own click, or,
+ * with manual, for a panel slow to show, only move, and Enter or Space
+ * picks. When the row is drawn again while one of its tabs has the
+ * keyboard, as a pick that draws it anew does, the keyboard stays on the
+ * tab in that place. Returns el.
+ */
+export function tabList(el, { manual = false } = {}) {
+  const tabs = () => [...el.querySelectorAll('[role="tab"]')].filter((t) => !t.hidden && !t.disabled);
+  // The tab that had the keyboard, and its place, kept while the row
+  // draws again under it.
+  let had = null;
+  let at = -1;
+  const stops = () => {
+    const all = tabs();
+    const on = all.find((t) => t.getAttribute('aria-selected') === 'true') || all[0];
+    for (const t of all) {
+      const i = t === on ? '0' : '-1';
+      if (t.getAttribute('tabindex') !== i) t.setAttribute('tabindex', i);
+    }
+  };
+  el.addEventListener('focusin', (e) => {
+    const t = e.target.closest('[role="tab"]');
+    if (!t) return;
+    had = t;
+    at = tabs().indexOf(t);
+  });
+  el.addEventListener('focusout', (e) => {
+    const t = e.target;
+    // Taken out of the row, it is the row being drawn again: the
+    // observer below gives the keyboard back.
+    queueMicrotask(() => {
+      if (had === t && t.isConnected && !el.contains(document.activeElement)) had = null;
+    });
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const all = tabs();
+    const vertical = el.getAttribute('aria-orientation') === 'vertical';
+    const to = tabKey(e.key, all.indexOf(e.target.closest('[role="tab"]')), all.length, vertical);
+    if (to < 0) return;
+    e.preventDefault();
+    all[to].focus();
+    if (!manual) all[to].click();
+  });
+  new MutationObserver(() => {
+    stops();
+    if (had && !had.isConnected) {
+      const all = tabs();
+      const active = document.activeElement;
+      if (all.length && (!active || active === document.body)) all[Math.min(Math.max(at, 0), all.length - 1)].focus();
+      else had = null;
+    }
+  }).observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-selected', 'hidden', 'disabled'] });
+  stops();
+  return el;
+}
 
 // ---- Sheets ---------------------------------------------------------------
 
