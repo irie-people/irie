@@ -280,28 +280,27 @@ extension Store {
 }
 
 /// The spaces under the list, a chip each, the one on show filled, and +.
+/// Too many for the bar fade at the sides that hide some, with a chevron
+/// each, and the one on show comes into view (OverflowRow, TabRow.swift).
 @MainActor
 struct SpaceBar: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(Array(store.spaces.enumerated()), id: \.element.id) { i, s in
-                        SpaceChip(space: s, key: store.spaceKey(at: i), number: i + 1)
-                    }
-                    NewSpaceChip()
-                        .id(NewSpaceChip.id)
+        // A drag that takes hold of a card or a group brings + into sight,
+        // should the chips fill the bar.
+        OverflowRow(picked: store.space.isEmpty ? store.spaces.first?.id : store.space, what: "spaces",
+                    reveal: store.heldText != nil ? NewSpaceChip.id : nil) {
+            HStack(spacing: 4) {
+                ForEach(Array(store.spaces.enumerated()), id: \.element.id) { i, s in
+                    SpaceChip(space: s, key: store.spaceKey(at: i), number: i + 1)
+                        .rowItem(s.id)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
+                NewSpaceChip()
+                    .rowItem(NewSpaceChip.id)
             }
-            // A drag that takes hold of a card or a group brings + into
-            // sight, should the chips fill the bar.
-            .onChange(of: store.heldText != nil) { _, holding in
-                if holding { proxy.scrollTo(NewSpaceChip.id) }
-            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Spaces")

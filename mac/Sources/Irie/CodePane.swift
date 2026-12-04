@@ -197,7 +197,10 @@ struct CodePane: View {
     }
 
     /// The files the card has open, the one on show filled in; a dot for one
-    /// with typing unsaved, which a hover makes a ×.
+    /// with typing unsaved, which a hover makes a ×. Too many for the card
+    /// fade at the sides that hide some, with a chevron each, and the one
+    /// on show, as a file just opened at the end, comes into view
+    /// (OverflowRow, TabRow.swift).
     private func header(_ t: CodeTheme) -> some View {
         HStack(spacing: 4) {
             Button { tree.toggle() } label: {
@@ -221,9 +224,11 @@ struct CodePane: View {
             .foregroundStyle(Color(nsColor: t.gutterActiveInk))
             .help("Open a file from this session’s folder (⌘P)")
             .disabled(owner.peer != nil)
-            ScrollView(.horizontal, showsIndicators: false) {
+            OverflowRow(picked: pane.file, what: "files",
+                        look: OverflowLook(fill: Color(nsColor: t.background), edge: Color(nsColor: t.gutterInk).opacity(0.35),
+                                           ink: Color(nsColor: t.foreground), hover: Color(nsColor: t.currentLine))) {
                 HStack(spacing: 3) {
-                    ForEach(pane.files ?? [], id: \.self) { f in chip(f, t) }
+                    ForEach(pane.files ?? [], id: \.self) { f in chip(f, t).rowItem(f) }
                 }
             }
             Spacer(minLength: 0)

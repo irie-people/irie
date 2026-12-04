@@ -7,7 +7,12 @@ import SwiftUI
 /// without a screen (docs/MAC.md, "Build and run").
 @MainActor
 enum Snapshot {
+    /// Whether this run draws the pictures: views that keep what they drew
+    /// for its checks keep it only then (OverflowRows, TabRow.swift).
+    private(set) static var running = false
+
     static func run(into dir: String) -> Never {
+        running = true
         NSApplication.shared.setActivationPolicy(.accessory)
         // The terminal view, with the frame and the lines from the selected
         // card, whichever view the app has saved, which a volatile domain
@@ -421,6 +426,59 @@ enum Snapshot {
                 try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
                 print(name)
             }
+            // A code card with more files than room (OverflowRow,
+            // TabRow.swift), the one on show opened last, at the end; then
+            // the first picked. Each time the picked file is in view, clear
+            // of the fades, and the pick moves no chip.
+            do {
+                store.rolodex.loadFixture(session: Fixture.selected, front: .code)
+                for f in Fixture.codeFiles { store.rolodex.open(Fixture.codeFolder + "/" + f, on: "fixturecode", in: Fixture.selected) }
+                store.rolodex.close(file: Fixture.codeFile, on: "fixturecode", in: Fixture.selected)
+                store.rolodex.open(Fixture.codeFile, on: "fixturecode", in: Fixture.selected)
+                _ = CodeDocs.shared.fixture(Fixture.codeFile, text: Fixture.code, theme: CodeThemes.theme(CodeThemes.standard, dark: false),
+                                            font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+                _ = CodeDocs.shared.fixture(Fixture.codeOther, text: Fixture.readme, theme: CodeThemes.theme(CodeThemes.standard, dark: false),
+                                            font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+                UserDefaults.standard.setVolatileDomain([Palette.defaultsKey: Palette.standard.id, "showTerminal": true, DetailsPanel.heightKey: DetailsPanel.compact,
+                                                         DetailsPanel.minimizedKey: false, CodeThemes.defaultsKey: CodeThemes.standard, "codeTree": false],
+                                                        forName: UserDefaults.argumentDomain)
+                var rows: [OverflowRows.Drawn?] = []
+                for (base, pick) in [("panes-code-files-end", Fixture.codeFile), ("panes-code-files-start", Fixture.codeOther)] {
+                    store.rolodex.show(file: pick, on: "fixturecode", in: Fixture.selected)
+                    OverflowRows.drawn["files"] = nil
+                    let (rep, _) = window(ContentView().environment(store), dark: false, width: 1500, height: 720)
+                    let name = base + ".png"
+                    try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+                    print(name)
+                    rows.append(rowShown("files", picked: pick))
+                }
+                samePlaces("files", rows[0], rows[1])
+            }
+            // More spaces than the sidebar has room for (SpaceBar,
+            // Spaces.swift), the last on show; then the first. Each time the
+            // one on show is in view, clear of the fades, and the pick moves
+            // no chip.
+            do {
+                store.rolodex.loadFixture(session: Fixture.selected, front: nil, open: false)
+                store.spaces = ["Main", "Work", "Play", "Research", "Writing", "Errands", "Music", "Garden", "Travel", "Reading"]
+                    .enumerated().map { SpaceInfo(id: "sfixture\($0.offset)", name: $0.element) }
+                UserDefaults.standard.setVolatileDomain([Palette.defaultsKey: Palette.standard.id, "showTerminal": true, DetailsPanel.heightKey: DetailsPanel.compact,
+                                                         DetailsPanel.minimizedKey: false],
+                                                        forName: UserDefaults.argumentDomain)
+                var rows: [OverflowRows.Drawn?] = []
+                for (base, key) in [("spaces-end", store.spaces[store.spaces.count - 1].id), ("spaces-start", "")] {
+                    store.space = key
+                    OverflowRows.drawn["spaces"] = nil
+                    let (rep, _) = window(ContentView().environment(store), dark: false, width: 1500, height: 720)
+                    let name = base + ".png"
+                    try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+                    print(name)
+                    rows.append(rowShown("spaces", picked: key.isEmpty ? store.spaces[0].id : key))
+                }
+                samePlaces("spaces", rows[0], rows[1])
+                store.spaces = []
+                store.space = ""
+            }
             // A Vault card (VaultPane.swift): the notepad's note as the vault
             // keeps it, with the vault's notes beside it, in both modes, the
             // Notes panel marking it kept there; and the card with no vault.
@@ -548,16 +606,63 @@ enum Snapshot {
             exit(1)
         }
         // A title bar that put a button in its overflow menu fails the run,
-        // once every picture is drawn: the button is out of sight.
+        // once every picture is drawn: the button is out of sight. So does a
+        // row of chips that left its picked chip out of view or moved a chip
+        // at a pick.
         if overflowed > 0 {
             FileHandle.standardError.write(Data("snapshot: \(overflowed) picture\(overflowed == 1 ? "" : "s") put title bar items in the overflow menu, said above\n".utf8))
-            exit(1)
         }
-        exit(0)
+        if rowsWrong > 0 {
+            FileHandle.standardError.write(Data("snapshot: \(rowsWrong) row\(rowsWrong == 1 ? "" : "s") of chips drawn wrong, said above\n".utf8))
+        }
+        exit(overflowed > 0 || rowsWrong > 0 ? 1 : 0)
     }
 
     /// How many pictures' title bars put an item in their overflow menu.
     private static var overflowed = 0
+    /// How many rows of chips left the picked one out of view, or moved a
+    /// chip at a pick.
+    private static var rowsWrong = 0
+
+    /// The row of chips `what` as the window drawn last left it (OverflowRow,
+    /// TabRow.swift), said: how many chips are in view, clear of the fades,
+    /// and whether more hide before and after. The picked chip out of
+    /// view, or cut by a fade, counts as wrong.
+    private static func rowShown(_ what: String, picked: String) -> OverflowRows.Drawn? {
+        guard let d = OverflowRows.drawn[what], let f = d.chips[picked] else {
+            print("  \(what): the row or its picked chip not drawn")
+            rowsWrong += 1
+            return nil
+        }
+        let clear = { (r: CGRect) in r.minX >= d.clear.lowerBound - 0.5 && r.maxX <= d.clear.upperBound + 0.5 }
+        let seen = d.chips.values.filter(clear).count
+        let ok = clear(f) && d.picked == picked
+        // A side that hides less than a fade's worth puts a chevron over a
+        // sliver, which bringing the picked chip in never should.
+        let sliver = (d.lead && d.before < OverflowRows.fade) || (d.trail && d.after < OverflowRows.fade)
+        let side = { (more: Bool, by: CGFloat) in more ? "\(fmt(by)) pt" : "none" }
+        print("  \(what): \(seen) of \(d.chips.count) chips in view, the picked one \(ok ? "among them" : "NOT"); \(side(d.lead, d.before)) before, \(side(d.trail, d.after)) after\(sliver ? ", a sliver under a chevron" : "")")
+        if !ok || sliver { rowsWrong += 1 }
+        return d
+    }
+
+    /// Whether two drawings of a row, each with another chip picked, put
+    /// every chip in the same place (principles §2.3): one that moved
+    /// counts as wrong.
+    private static func samePlaces(_ what: String, _ a: OverflowRows.Drawn?, _ b: OverflowRows.Drawn?) {
+        guard let a, let b else { return }
+        let moved = a.chips.filter { k, r in
+            guard let s = b.chips[k] else { return true }
+            return abs(s.minX - r.minX) > 0.25 || abs(s.width - r.width) > 0.25
+        }
+        if moved.isEmpty {
+            print("  \(what): a pick moved no chip")
+        } else {
+            let by = moved.map { k, r in "\(k) by \(fmt((b.chips[k]?.minX ?? .nan) - r.minX)) pt" }.sorted()
+            print("  \(what): a pick moved \(moved.count) chip\(moved.count == 1 ? "" : "s"): \(by.joined(separator: ", "))")
+            rowsWrong += 1
+        }
+    }
 
     /// The session's name over a subtitle that asks for more than the title
     /// bar has, as the subtitle of a session waiting on you with a long ask
