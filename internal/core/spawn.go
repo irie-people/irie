@@ -218,7 +218,7 @@ func (c *Core) spawn(a ipc.SpawnArgs, named bool) (ipc.Session, error) {
 		}
 		profileName, extra["routed"], extra["route"] = ch.Profile, true, ch.Reason
 	}
-	for k, v := range map[string]string{"parent": a.Parent, "continues": a.Continues, "instead": a.Instead} {
+	for k, v := range map[string]string{"parent": a.Parent, "continues": a.Continues, "instead": a.Instead, "after": a.After} {
 		if v != "" {
 			extra[k] = v
 		}

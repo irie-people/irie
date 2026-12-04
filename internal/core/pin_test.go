@@ -213,6 +213,54 @@ func TestNewTabsPutsANewSessionNextToTheOneThatStartedIt(t *testing.T) {
 	}
 }
 
+// Several sessions that one starts stand after it in the order they
+// started, as a browser opens tabs from one tab, not 3, 2, 1 as each going
+// just after it would leave them: after the cards it started before, and
+// those they started in turn, even one of them closed, and after a restart.
+func TestNewTabsNextKeepsTheOrderTheyStarted(t *testing.T) {
+	c := setupWith(t, agentConfig{extra: "[ui]\nnew_tabs = \"next\"\n"})
+	id := map[string]string{}
+	spawn := func(name, from string) {
+		t.Helper()
+		id[name] = c.spawnArgs(ipc.SpawnArgs{Task: "prompt", Name: name, After: id[from]}).ID
+	}
+	order := func(want ...string) {
+		t.Helper()
+		if got := unpinnedHere(c.list()); !slices.Equal(got, want) {
+			t.Errorf("order = %v, want %v", got, want)
+		}
+	}
+	spawn("alpha", "")
+	spawn("beta", "")
+	for _, n := range []string{"one", "two", "three"} {
+		spawn(n, "alpha")
+	}
+	order("alpha", "one", "two", "three", "beta")
+	// One of them starts one: it goes just after its own opener, and
+	// alpha's next goes after it, at the end of alpha's run.
+	spawn("two-a", "two")
+	spawn("four", "alpha")
+	order("alpha", "one", "two", "two-a", "three", "four", "beta")
+	// A card moved out of the run no longer holds it open.
+	if err := c.call(ipc.OpReorder, ipc.ReorderArgs{Session: id["one"]}, nil); err != nil {
+		t.Fatal(err)
+	}
+	order("alpha", "two", "two-a", "three", "four", "beta", "one")
+	// Closed, two keeps its place in the family, and so does two-a.
+	c.closeSession(id["two"])
+	spawn("five", "alpha")
+	order("alpha", "two-a", "three", "four", "five", "beta", "one")
+	// The core keeps who started each card through a restart.
+	c.restartCore()
+	spawn("six", "alpha")
+	order("alpha", "two-a", "three", "four", "five", "six", "beta", "one")
+	// From a pinned card, first among the rest, and in order there too.
+	c.pin(id["beta"], true)
+	spawn("from-beta-1", "beta")
+	spawn("from-beta-2", "beta")
+	order("from-beta-1", "from-beta-2", "alpha", "two-a", "three", "four", "five", "six", "one")
+}
+
 func TestNewTabsFirstPutsANewSessionJustUnderPinned(t *testing.T) {
 	c := setupWith(t, agentConfig{extra: "[ui]\nnew_tabs = \"first\"\n"})
 	a := c.spawnArgs(ipc.SpawnArgs{Task: "prompt", Name: "alpha"})

@@ -572,8 +572,9 @@ type UI struct {
 	// never (DESIGN §2.4).
 	FreezeDog time.Duration `toml:"freeze_dog"`
 	// NewTabs is where a new session goes in the list (DESIGN §4.1): last,
-	// first (just under Pinned), or next, just after the session that
-	// started it, as a browser opens a tab beside the one it came from.
+	// first (just under Pinned), or next, after the session that started
+	// it and the cards it started before, as a browser opens tabs beside
+	// the one they came from, in the order they opened.
 	NewTabs string `toml:"new_tabs"`
 	// Bar is what the strip under the terminal shows (DESIGN §2.10): cheer,
 	// phrases of encouragement, or tips, tips for those new to it, one at a

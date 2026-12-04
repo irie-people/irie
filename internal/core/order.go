@@ -246,29 +246,84 @@ func (c *Core) putBefore(id, before string) error {
 
 // placeNew puts session id, just spawned by a, where ui.new_tabs says
 // (DESIGN §4.1): last, where the order puts any session it does not name
-// yet; first among the rest, just under Pinned; or next, just after the
+// yet; first among the rest, just under Pinned; or next, beside the
 // session that started it, as a browser opens a tab beside the one it came
 // from. That is a.After, the session whose agent spawned it or the one
 // selected where it was typed, else the session it is a subtask of or a
-// failover from; when that one is pinned, first among the rest, and when
-// it is closed or there is none, last. It records nothing: a new session
-// is not a move of yours. The caller holds c.mu.
+// failover from. It goes after that session and the cards it started
+// before (afterOpened), so that several it starts stand in the order they
+// started, not the other way round; when that session is pinned, first
+// among the rest, after the cards it started there; when it is closed or
+// there is none, last. It records nothing: a new session is not a move of
+// yours. The caller holds c.mu.
 func (c *Core) placeNew(id string, a ipc.SpawnArgs) {
 	switch c.cfg().UI.NewTabs {
 	case "first":
 		c.toFirstUnpinned(id)
 	case "next":
 		from := cmp.Or(a.After, a.Parent, a.Continues)
-		y := c.sessions[from]
-		switch {
-		case y == nil || from == id:
-		case y.track.pinned:
-			c.toFirstUnpinned(id)
-		default:
-			ids := slices.DeleteFunc(c.fullOrder(), func(s string) bool { return s == id })
-			c.setOrder(slices.Insert(ids, slices.Index(ids, from)+1, id))
+		x, y := c.sessions[id], c.sessions[from]
+		if x == nil || y == nil || from == id {
+			return
 		}
+		ids := slices.DeleteFunc(c.fullOrder(), func(s string) bool { return s == id })
+		at := slices.Index(ids, from) + 1
+		if y.track.pinned {
+			// One of a group of yours goes last in its group, as unpin
+			// puts a card there, so several stand in order there too.
+			if c.edgeIn(x, true) != "" {
+				c.toFirstUnpinned(id)
+				return
+			}
+			at = slices.IndexFunc(ids, func(s string) bool {
+				z := c.sessions[s]
+				return z != nil && !z.track.pinned && !z.track.parked
+			})
+			if at < 0 {
+				at = len(ids)
+			}
+		}
+		c.setOrder(slices.Insert(ids, c.afterOpened(ids, at, x, from), id))
 	}
+}
+
+// afterOpened is where new session x goes in ids, the order without it,
+// from index at on: after the unbroken run there of the sessions that
+// session from started, and those that they started in turn. Chromium puts
+// a tab opened from a link the same way, after the tabs the same tab opened
+// before it (GetIndexOfLastWebContentsOpenedBy, PROVENANCE.md). A session
+// that the list draws apart from x's run (closed, pinned, parked, or in
+// another space or group) neither ends the run nor joins it; but a closed
+// one that from's family started stays in the family, so the cards it
+// started still count, as Chromium hands a closed tab's tabs to its
+// opener. The caller holds c.mu.
+func (c *Core) afterOpened(ids []string, at int, x *session, from string) int {
+	closed := map[string]string{}
+	for _, r := range c.closes.list {
+		closed[r.ID] = r.Opener
+	}
+	family := map[string]bool{from: true}
+	space, group := c.spaceOf(x), c.groupOf(x)
+	end := at
+	for i := at; i < len(ids); i++ {
+		s := c.sessions[ids[i]]
+		if s == nil {
+			if opener, ok := closed[ids[i]]; ok && family[opener] {
+				family[ids[i]] = true
+				end = i + 1
+			}
+			continue
+		}
+		if s.track.pinned || s.track.parked || c.spaceOf(s) != space || c.groupOf(s) != group {
+			continue
+		}
+		if !family[s.track.opener] {
+			break
+		}
+		family[s.id] = true
+		end = i + 1
+	}
+	return end
 }
 
 // toEnd puts session id last in the list. The caller holds c.mu.
