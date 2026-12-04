@@ -97,16 +97,23 @@ func printGabriel(w io.Writer, r ipc.GabrielResult) error {
 	case 4:
 		machine += ", memory critically short"
 	}
+	// The user's own boosts hold the rest back while they work, whatever
+	// he does (the Boosted line below): then "nothing is held back" is
+	// true of him alone.
+	none := "nothing is held back"
+	if r.BoostedWork {
+		none = brand.He + " holds nothing back; the boosted do (below)"
+	}
 	switch {
 	case !r.On:
 		fmt.Fprintf(w, brand.Gabriel+": off. `"+brand.Slug+" ctl gabriel on` turns "+brand.Him+" on.\n")
 		return nil
 	case !r.Present:
-		fmt.Fprintf(w, brand.Gabriel+": you are away (no keyboard or mouse for %s), so nothing is held back.\n", r.Idle)
+		fmt.Fprintf(w, brand.Gabriel+": you are away (no keyboard or mouse for %s), so %s.\n", r.Idle, none)
 	case !r.Busy && (r.BoostUntil != nil || r.Always):
 		fmt.Fprintf(w, brand.Gabriel+": you are at the computer and boosting, so what is out of your focus steps back (%s).\n", machine)
 	case !r.Busy:
-		fmt.Fprintf(w, brand.Gabriel+": you are at the computer and it has room to spare (%s), so nothing is held back.\n", machine)
+		fmt.Fprintf(w, brand.Gabriel+": you are at the computer and it has room to spare (%s), so %s.\n", machine, none)
 	default:
 		front := ""
 		if r.Front != "" {
@@ -152,6 +159,15 @@ func printGabriel(w io.Writer, r ipc.GabrielResult) error {
 	if len(r.Held) > 0 {
 		fmt.Fprintf(w, "Sessions held back: %s\n", sessionNames(r.Held))
 	}
+	if len(r.Boosted) > 0 {
+		// The user's own boosts are no holding back of his, and count
+		// while they are away too.
+		what := "not at work, so nothing steps back for " + themOrIt(len(r.Boosted))
+		if r.BoostedWork {
+			what = "at work, so every other session's tools step back for " + themOrIt(len(r.Boosted)) + ", whether you are at the computer or away"
+		}
+		fmt.Fprintf(w, "Boosted: %s; %s. `"+brand.Slug+" ctl unboost SESSION` ends a boost.\n", sessionNames(r.Boosted), what)
+	}
 	if len(r.Apps) > 0 {
 		var apps []string
 		for _, a := range r.Apps {
@@ -162,6 +178,14 @@ func printGabriel(w io.Writer, r ipc.GabrielResult) error {
 		fmt.Fprintf(w, "Apps outside "+brand.Name+": left alone (arch.gabriel.outside = false)\n")
 	}
 	return nil
+}
+
+// themOrIt is the word for n sessions.
+func themOrIt(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 // withoutSessions is ss without those in drop.

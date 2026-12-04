@@ -32,7 +32,7 @@ text = "Pause holds an agent at its next tool call; freeze stops everything it r
 
 [[tip]]
 id = "irie.promote"
-text = "Boost a session to give it the machine first; the others' tools run in the background until you stop"
+text = "Boost a session to give it the machine first: while it works, the others' tools run in the background"
 
 [[tip]]
 id = "irie.repo"
@@ -227,7 +227,7 @@ means = "A program that does a task for you with an AI model: it reads files, ru
 
 [[term]]
 term = "boost"
-means = "Give a session the machine first, where its card is; the other sessions' tools run in the background. Promote is its older name."
+means = "Give a session the machine first, where its card is: while it works, the other sessions' tools run in the background. Promote is its older name."
 
 [[term]]
 term = "branch"

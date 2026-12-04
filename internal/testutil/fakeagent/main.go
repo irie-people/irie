@@ -47,6 +47,16 @@
 //	                  agent's process group, and a shell in a group of its
 //	                  own with a child of its own, as a tool's background
 //	                  job may be; the log records their pids
+//	strays            start a tool that waits for the file go in the
+//	                  folder IRIE_FAKE_STRAYS names, then lets two jobs
+//	                  go and ends at once, so that launchd takes both: a
+//	                  sleep in the tool's process group, as `nohup job &`
+//	                  leaves one, and this program as a daemon in a
+//	                  session of its own. The log records the tool's pid,
+//	                  and the folder gets three files: tool, the tool's
+//	                  priority under ps as it let them go; job, the
+//	                  sleep's pid; and daemon, the daemon's pid and the
+//	                  priority it started at
 //	box               while idle, draw Claude Code's prompt before each
 //	                  line, between two rules, with the cursor after its
 //	                  mark, so what is typed shows in it as the terminal
@@ -105,6 +115,9 @@
 //	                       of "prompt"
 //	IRIE_FAKE_SAY          a file whose text a plain stop step's turn ends
 //	                       with, as its last message, when the file exists
+//	IRIE_FAKE_STRAYS       the folder of the strays step
+//	IRIE_FAKE_DAEMON       when set, to that folder, the program is the
+//	                       daemon the strays step lets go, and no agent
 package main
 
 import (
@@ -283,6 +296,9 @@ Options:
 `
 
 func run(args []string) int {
+	if dir := os.Getenv("IRIE_FAKE_DAEMON"); dir != "" {
+		return daemon(dir)
+	}
 	if len(args) > 1 && args[0] == "auth" && args[1] == "status" {
 		if os.Getenv("IRIE_FAKE_SIGNED_OUT") != "" {
 			fmt.Println(`{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}`)
@@ -860,6 +876,8 @@ func (a *agent) do(s step, sub *subagent) (int, bool) {
 		a.status(s.arg)
 	case "kids":
 		a.kids()
+	case "strays":
+		a.strays()
 	case "box":
 		a.box = "in"
 		if s.arg != "" {
@@ -896,6 +914,60 @@ func (a *agent) kids() {
 		go c.Wait()
 	}
 	a.record(map[string]any{"t": "kids", "pids": pids})
+}
+
+// straysTool is the tool of the strays step: it waits for the file go in
+// the folder $1, says how it runs itself, and lets a sleep and the daemon,
+// this program at $2, go as it ends.
+const straysTool = `while [ ! -e "$1/go" ]; do sleep 0.1; done
+ps -o pri= -p $$ > "$1/tool.new" && mv "$1/tool.new" "$1/tool"
+sleep 3602 &
+echo $! > "$1/job.new" && mv "$1/job.new" "$1/job"
+IRIE_FAKE_DAEMON="$1" "$2" &
+`
+
+// strays starts the tool of the strays step.
+func (a *agent) strays() {
+	self, err := os.Executable()
+	if err != nil {
+		a.record(map[string]any{"t": "strays", "err": err.Error()})
+		return
+	}
+	tool := exec.Command("/bin/sh", "-c", straysTool, "sh", os.Getenv("IRIE_FAKE_STRAYS"), self)
+	if err := tool.Start(); err != nil {
+		a.record(map[string]any{"t": "strays", "err": err.Error()})
+		return
+	}
+	go tool.Wait()
+	a.record(map[string]any{"t": "strays", "pid": tool.Process.Pid})
+}
+
+// daemon is this program as the daemon the strays step lets go: it moves
+// into a session of its own, as a daemon does (setsid(2)), writes its pid
+// and the priority it started at, by ps, to the file daemon in dir, and
+// sleeps until it is killed or dir is gone, for an hour at most.
+func daemon(dir string) int {
+	pid := strconv.Itoa(os.Getpid())
+	pri, _ := exec.Command("ps", "-o", "pri=", "-p", pid).Output()
+	if _, err := syscall.Setsid(); err != nil {
+		fmt.Fprintln(os.Stderr, "fakeagent: setsid:", err)
+		return 1
+	}
+	file := filepath.Join(dir, "daemon")
+	if err := os.WriteFile(file+".new", []byte(pid+" "+strings.TrimSpace(string(pri))+"\n"), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "fakeagent:", err)
+		return 1
+	}
+	if err := os.Rename(file+".new", file); err != nil {
+		fmt.Fprintln(os.Stderr, "fakeagent:", err)
+		return 1
+	}
+	for end := time.Now().Add(time.Hour); time.Now().Before(end); time.Sleep(time.Second) {
+		if _, err := os.Stat(dir); err != nil {
+			break
+		}
+	}
+	return 0
 }
 
 // status runs the settings' status line command once, as Claude Code does
