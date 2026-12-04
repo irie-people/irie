@@ -434,7 +434,7 @@ struct ControlLines: View {
             }
         }
         if session.isPromoted {
-            let more = "Boosted: it gets the CPU and disk first, and the other sessions’ tools run in the background, their agents still at full speed. macOS gives no way to set memory aside for one process; the background ones are the first it slows."
+            let more = "Boosted: it gets the CPU and disk first, and while it works the other sessions’ tools run in the background, their agents still at full speed. macOS gives no way to set memory aside for one process; the background ones are the first it slows."
             lineText("Boosted: CPU and disk first", more: more)
             lineText("macOS can’t set memory aside", more: more, color: Theme.muted)
         }

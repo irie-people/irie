@@ -135,6 +135,7 @@ func (c *Core) gabrielNow() archNow {
 	c.mu.Lock()
 	st := c.gab
 	note := c.tune.Note
+	pushing := c.push.on
 	held := 0
 	for id, x := range c.sessions {
 		if st.holding && x.demoted && x.track.priority == 0 && !st.focus[id] {
@@ -144,11 +145,18 @@ func (c *Core) gabrielNow() archNow {
 	c.mu.Unlock()
 	n := archNow{on: on}
 	boosting := time.Now().Before(st.boostUntil)
+	// The user's own boosts hold the rest back while they work, away or
+	// not, and whether he is on (priority.go): then "nothing is held back"
+	// is true of him alone, and the row says why the rest runs slow.
+	none := "nothing is held back"
+	if pushing {
+		none = brand.He + " holds nothing back"
+	}
 	switch {
 	case !on:
-		n.status = "Off: nothing is held back for your focus."
+		n.status = "Off: " + none + " for your focus."
 	case !st.present && !st.idleRead.IsZero():
-		n.status = "You’re away, so nothing is held back."
+		n.status = "You’re away, so " + none + "."
 	case st.holding:
 		var what []string
 		if held > 0 {
@@ -173,7 +181,10 @@ func (c *Core) gabrielNow() archNow {
 		// Just switched on: the next sweep, seconds away, holds back.
 		n.status = "Giving your focus the machine first."
 	default:
-		n.status = "Room to spare, so nothing is held back."
+		n.status = "Room to spare, so " + none + "."
+	}
+	if pushing {
+		n.status += " A boosted session is at work, so the others step back for it."
 	}
 	switch {
 	case on && g.Always:

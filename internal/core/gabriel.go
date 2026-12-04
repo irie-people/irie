@@ -732,6 +732,14 @@ func (c *Core) gabrielReport() ipc.GabrielResult {
 		o := st.outside[pid]
 		r.Apps = append(r.Apps, ipc.GabrielApp{PID: pid, Name: filepath.Base(o.Path), CPU: o.CPU})
 	}
+	// The user's own boosts hold the rest back while they work, away or
+	// not (priority.go), as the last look found.
+	for _, id := range slices.Sorted(maps.Keys(c.sessions)) {
+		if x := c.sessions[id]; x.track.priority > 0 && !x.dead {
+			r.Boosted = append(r.Boosted, ipc.GabrielSession{ID: id, Name: x.name})
+		}
+	}
+	r.BoostedWork = len(r.Boosted) > 0 && c.push.on
 	return r
 }
 

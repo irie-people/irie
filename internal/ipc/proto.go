@@ -689,6 +689,11 @@ type GabrielResult struct {
 	Back    []GabrielSession `json:"back,omitempty"`    // the sessions of the focus that step back for the top now
 	Held    []GabrielSession `json:"held,omitempty"`    // the sessions he holds back, out of the focus
 	Apps    []GabrielApp     `json:"apps,omitempty"`    // the apps outside Irie he slowed
+	// Boosted are the sessions the user boosted (§4.3). While they work
+	// (BoostedWork) every other session steps back for them, whether the
+	// user is at the computer or away, which is no holding back of his.
+	Boosted     []GabrielSession `json:"boosted,omitempty"`
+	BoostedWork bool             `json:"boosted_work,omitempty"`
 }
 
 // GabrielSession is a session in Gabriel's report.
