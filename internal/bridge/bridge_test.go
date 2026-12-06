@@ -227,3 +227,53 @@ func TestTmuxStreamsRefuseWhatIsNotAnAttach(t *testing.T) {
 		t.Fatalf("env = %q", env)
 	}
 }
+
+// TestTmuxStreamsEndWithTheClient: when the session goes, its tmux client
+// exits, and the stream ends with the client's exit code once what it drew
+// is out. The test waits for that end, so the bridge's last steps run
+// before it does, as a busy machine or an idle one runs them.
+func TestTmuxStreamsEndWithTheClient(t *testing.T) {
+	bin := testutil.NeedTmux(t)
+	e := testutil.NewEnv(t)
+	e.Tmux(t, "-f", "/dev/null", "new-session", "-d", "-s", "agent", "-x", "80", "-y", "24", "exec cat")
+	sock := filepath.Join(e.TmuxTmpDir, fmt.Sprintf("tmux-%d", os.Getuid()), e.Socket)
+	m, _ := bridged(t, Options{Socket: filepath.Join(testutil.ShortDir(t), "none.sock"), Env: os.Environ()})
+
+	// No size given: the client takes a terminal's own, 80 by 24.
+	s, err := m.Open(mux.Open{Kind: mux.StreamTmux, Tmux: bin, Socket: sock, Target: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go io.Copy(io.Discard, s)
+	testutil.Eventually(t, 10*time.Second, "the client attaches at 80 by 24", func() bool {
+		out, _ := e.TryTmux("list-clients", "-F", "#{client_width}x#{client_height}")
+		return out == "80x24"
+	})
+	e.Tmux(t, "kill-session", "-t", "agent")
+	testutil.Eventually(t, 10*time.Second, "the stream ends with the client's exit", func() bool {
+		end := s.Ended()
+		return end != nil && end.Exit != nil
+	})
+}
+
+// TestAttachSaysWhyItCant: an open that names no client, or a tmux that
+// isn't there, is an error before the stream is used.
+func TestAttachSaysWhyItCant(t *testing.T) {
+	if err := attach(mux.Open{Kind: mux.StreamTmux, Socket: "relative.sock", Target: "irie"}, nil, nil); err == nil || !strings.Contains(err.Error(), "full path") {
+		t.Errorf("a relative socket: %v", err)
+	}
+	missing := filepath.Join(t.TempDir(), "no-tmux")
+	if err := attach(mux.Open{Kind: mux.StreamTmux, Tmux: missing, Socket: "/tmp/x.sock", Target: "irie"}, nil, nil); err == nil || !strings.Contains(err.Error(), "tmux did not start") {
+		t.Errorf("no tmux there: %v", err)
+	}
+}
+
+// TestClampKeepsATerminalsSide: a side not given is the terminal's own; one
+// given is kept from 2 to 1000.
+func TestClampKeepsATerminalsSide(t *testing.T) {
+	for _, c := range []struct{ n, def, want int }{{0, 80, 80}, {-3, 24, 24}, {1, 80, 2}, {2, 80, 2}, {120, 80, 120}, {5000, 80, 1000}} {
+		if got := clamp(c.n, c.def); got != c.want {
+			t.Errorf("clamp(%d, %d) = %d, want %d", c.n, c.def, got, c.want)
+		}
+	}
+}
