@@ -96,7 +96,7 @@ func (p Plugin) code() bool {
 // that are files, a script say, from the helper's folder when they name no
 // path of their own. A file outside the home folder, the system's or a
 // package manager's, is left out, so that an update of python3 holds
-// nothing.
+// nothing; so is a helper's status file, which it writes (writes).
 func Fingerprint(p Plugin) map[string]string {
 	home, _ := homeDir()
 	realHome, err := filepath.EvalSymlinks(home)
@@ -124,6 +124,7 @@ func Fingerprint(p Plugin) map[string]string {
 	if p.Manifest != "" {
 		add(p.Manifest)
 	}
+	writes := p.writes()
 	for _, x := range p.Parts {
 		var run []string
 		dir := ""
@@ -137,23 +138,39 @@ func Fingerprint(p Plugin) map[string]string {
 		}
 		d, _ := helperPath(dir)
 		for i, w := range run {
+			path := ""
 			switch {
 			case strings.HasPrefix(w, "~/"):
-				if abs, ok := helperPath(w); ok {
-					add(abs)
-				}
+				path, _ = helperPath(w)
 			case filepath.IsAbs(w):
-				add(w)
+				path = w
 			case i == 0:
-				if found, err := exec.LookPath(w); err == nil {
-					add(found)
-				}
+				path, _ = exec.LookPath(w)
 			case d != "" && !strings.HasPrefix(w, "-"):
-				add(filepath.Join(d, w))
+				path = filepath.Join(d, w)
+			}
+			if path != "" && (i == 0 || !writes[filepath.Clean(path)]) {
+				add(path)
 			}
 		}
 	}
 	return files
+}
+
+// writes is each file a plugin of yours writes rather than runs: its
+// helpers' status files. A helper that is told where to keep its status, as
+// excalidraw-local serve --status FILE is, names that file in its run, and
+// writes it as soon as it starts; pinned, that first write would hold it.
+// So Fingerprint leaves them out, but for a program, and pinHold passes over
+// one that a pin taken before held.
+func (p Plugin) writes() map[string]bool {
+	out := map[string]bool{}
+	for _, x := range p.Parts {
+		if x.Helper != nil && x.Helper.Status != "" {
+			out[filepath.Clean(x.Helper.Status)] = true
+		}
+	}
+	return out
 }
 
 // pinHold says why a plugin of yours that is on may not run what it names,
@@ -176,8 +193,9 @@ func (p Plugin) pinHold(pins Pins, started bool) string {
 			changed = append(changed, homeShown(path))
 		}
 	}
+	writes := p.writes()
 	for path := range pin.Files {
-		if _, ok := now[path]; !ok {
+		if _, ok := now[path]; !ok && !writes[path] {
 			changed = append(changed, homeShown(path))
 		}
 	}
