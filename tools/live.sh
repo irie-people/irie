@@ -121,10 +121,11 @@ running() { "$1" ctl list >/dev/null 2>&1; }
 # agents lists every agent pane with its process, so that an install can
 # show it disturbed none (DESIGN §2.1, principle 6). The name comes last and
 # only names the agent in a report: a row's name may change meanwhile, as
-# when Claude Code titles a new session (DESIGN §4.2).
+# when Claude Code titles a new session (DESIGN §4.2). A dead pane's pid
+# is 0: tmux 3.8 gives it none, and an empty field would shift the rest.
 agents() {
 	tmux -L "${sock:-$BRAND_SLUG}" list-panes -a -f '#{==:#{@irie_role},agent}' \
-		-F '#{pane_id} #{pane_pid} #{pane_dead} #{@irie_name}' 2>/dev/null | sort || true
+		-F '#{pane_id} #{?pane_pid,#{pane_pid},0} #{pane_dead} #{@irie_name}' 2>/dev/null | sort || true
 }
 
 mkdir -p "$data/bin"
