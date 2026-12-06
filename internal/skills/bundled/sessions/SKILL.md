@@ -1,6 +1,6 @@
 ---
 name: sessions
-description: Find, bring back, sort and start up Irie's sessions. Use after a restart or power cut emptied the list ("restore my sessions", "my cards are gone"), to reopen a closed one, to put cards in a space or group of their own, or to start cut-off cards again.
+description: Find, bring back, sort and start up Irie's sessions. Use after a restart or power cut emptied the list ("restore my sessions", "my cards are gone"), to reopen a closed one, to put cards in a space or group of their own or under another card, or to start cut-off cards again.
 license: Apache-2.0
 ---
 
@@ -10,7 +10,7 @@ Each card in Irie's list is a session: an agent in a tmux pane. Everything here 
 
 ## Find
 
-- `irie ctl list` shows the open sessions, Parked last. With `--json` each row also gives its `space`, `group`, `pinned` and `parked`.
+- `irie ctl list` shows the open sessions, Parked last, each under its lead marked `└`. With `--json` each row also gives its `space`, `group`, `lead`, `pinned` and `parked`.
 - `irie ctl history [WORDS...]` lists the closed ones, newest first, whose name or id has every word. `lost` after the time marks the sessions a restart took. Only the newest 100 are there.
 - `irie ctl conversation ID | tail` shows how a session's last turn ended. A turn that failed ("Login expired", "Credit balance is too low") never did its task, and one cut off mid-turn sits idle.
 
@@ -36,15 +36,16 @@ Only start up what the person asked for. A session's next turn may first rebuild
 - `irie ctl continue ID` sends one on, as typing "continue" would. Use it for a card cut off mid-turn, or one whose turn failed for a reason that is fixed now, such as a sign-in.
 - When several cards wait on the same job, as a daily retry makes, send one on. Tell the person about the others and let them close those.
 
-## Spaces and groups
+## Spaces, groups and leads
 
 - `irie ctl spaces` lists the spaces and how many sessions each holds. `irie ctl spaces new NAME`, `rename SPACE NAME`, `move SPACE [BEFORE]` and `remove SPACE` change them.
 - `irie ctl space NAME [SESSION...]` moves sessions, by id or name, to the space of that name, and makes the space when none has that name. `--group GROUP` moves a whole group. It is one step of the history, so one undo takes it back.
 - `irie ctl group NAME [SESSION...]`, `irie ctl ungroup [SESSION...]` and `irie ctl nest GROUP [INTO]` do the same for groups. A path such as `Work/Irie` makes a group inside another.
+- `irie ctl lead LEAD [SESSION...]` puts sessions under another session, their lead, as an orchestrator's workers: the list draws them under its card, and they go wherever it goes. `irie ctl unlead [SESSION...]` takes them out, where they stay. With no SESSION, both act on the session they run in. A session goes at most four leads deep, and only under one of its own space. One undo takes either back.
 
 ## Start new work
 
-`irie ctl spawn --name NAME [@REPO] [+PROFILE] - < brief.md` starts a session and prints its id. Make the brief stand on its own. Give the person's words as they said them, where to start reading, what to leave alone, and how to finish and report. `--group NAME` puts the new session in a group.
+`irie ctl spawn --name NAME [@REPO] [+PROFILE] - < brief.md` starts a session and prints its id. Make the brief stand on its own. Give the person's words as they said them, where to start reading, what to leave alone, and how to finish and report. `--group NAME` puts the new session in a group. It goes under the session you run in, as your worker; `--lead SESSION` puts it under another, and `--lead none` starts it on its own.
 
 ## Limits
 
