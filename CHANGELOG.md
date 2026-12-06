@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.13.0](https://github.com/irie-people/irie/compare/v1.12.0...v1.13.0) (2026-12-06)
+
+
+### Features
+
+* **sidebar:** put sessions under a lead, drawn under its card like its helpers ([c8749e7](https://github.com/irie-people/irie/commit/c8749e7af9c8163862b49bd622ce79beaa335d16))
+* **tools:** live.sh --no-app installs all but Irie.app, for a Mac without Xcode ([b4299a9](https://github.com/irie-people/irie/commit/b4299a9080820788da128f0d399d4fa843ed17e6))
+
+
+### Bug Fixes
+
+* **core:** keep a session five seconds while its pane is missing from tmux's list ([eab2b5d](https://github.com/irie-people/irie/commit/eab2b5dcfffbd6074242b4a5e62a3e64c3b5a8e6))
+* **tools:** read a dead pane's pid as 0 in live.sh, so tmux 3.8 raises no false alarm ([99b7cae](https://github.com/irie-people/irie/commit/99b7caef18f1039bede847be4cc15a277818dc0d))
+
 ## [1.12.0](https://github.com/irie-people/irie/compare/v1.11.0...v1.12.0) (2026-12-03)
 
 
