@@ -22,6 +22,8 @@
 # fails leaves the install in place and says why.
 #
 #   tools/live.sh             install this checkout
+#   tools/live.sh --no-app    install it but leave Irie.app as it is, on a Mac
+#                             that can't build the app (no Xcode)
 #   tools/live.sh --rollback  swap the previous irie back in
 set -eu
 cd "$(git rev-parse --show-toplevel)"
@@ -245,6 +247,14 @@ catch_up() {
 	IRIE_LIVE_MERGES=$((n + 1)) exec sh tools/live.sh
 }
 
+# --no-app is kept in the environment, so the run again after a catch-up's
+# merge keeps it.
+if [ "${1:-}" = --no-app ]; then
+	IRIE_LIVE_NO_APP=1
+	export IRIE_LIVE_NO_APP
+	shift
+fi
+
 if [ "${1:-}" = --rollback ]; then
 	take_lock 600
 	if [ ! -e "$bin.prev" ]; then
@@ -316,11 +326,15 @@ if [ -n "$code" ]; then
 	sh tools/heavy.sh $$ live
 fi
 
-# Irie.app builds while the tests run, not after them.
+# Irie.app builds while the tests run, not after them. With --no-app the app
+# stays as it is, its stamp too, so the next install with it builds the app.
 newapp=
+appleft=
 if [ "$(uname)" = Darwin ] && [ -d mac ] && { [ -d "$app" ] || [ -n "$(app_pids)" ]; }; then
 	built=$(cat "$appstamp" 2>/dev/null || true)
-	if [ ! -d "$app" ] || [ -z "$built" ] || ! git diff --quiet "$built" HEAD -- mac tools/mkicon 2>/dev/null; then
+	if [ -n "${IRIE_LIVE_NO_APP:-}" ]; then
+		appleft=1
+	elif [ ! -d "$app" ] || [ -z "$built" ] || ! git diff --quiet "$built" HEAD -- mac tools/mkicon 2>/dev/null; then
 		newapp="mac/build/$BRAND_NAME.app"
 		# An install that stopped after building, as at a full lock queue,
 		# leaves the app beside a note of the sources it was built from, the
@@ -528,6 +542,8 @@ if [ -n "$pids" ]; then
 	say "$BRAND_NAME.app is rebuilt and relaunched"
 elif [ -n "$newapp" ]; then
 	say "$BRAND_NAME.app is rebuilt in $app"
+elif [ -n "$appleft" ]; then
+	say "$BRAND_NAME.app is left as it was (--no-app)"
 fi
 
 # The push comes last, so that a slow or refused one never holds back the
