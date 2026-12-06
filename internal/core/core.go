@@ -211,6 +211,7 @@ type session struct {
 	shell     bool       // its pane lives on as the user's shell, its agent ended (host.Spec.Shell)
 	lastExit  *host.Exit // the exit.json of the host that runs its pane now, once read (shellExit)
 	shown     bool
+	missing   time.Time // when its pane was first missing from tmux's list, until it is back (sync)
 	track     track
 	quiet     int        // counts the session's events and messages; a close-when-done timer fires only if it has not moved
 	tally     tokenTally // read from the transcripts track names
@@ -642,6 +643,10 @@ func (c *Core) snapshot() (tmux.Snapshot, error) {
 
 var sessionID = regexp.MustCompile(`^s[0-9a-z]{12}$`)
 
+// missingGrace is how long a session stays in the registry while its pane
+// is missing from tmux's list, in case it comes back (sync).
+const missingGrace = 5 * time.Second
+
 // sync brings the registry in line with the agent panes in s.
 func (c *Core) sync(s tmux.Snapshot) {
 	slot := s.SlotPane()
@@ -671,8 +676,19 @@ func (c *Core) sync(s tmux.Snapshot) {
 		x.shown = slot != nil && (slot.ID == p.ID || slot.Role == tmux.RolePlaceholder && !c.rawView() && c.selected == x.id) ||
 			c.split == x.id && c.appViews > 0
 	}
-	for id := range c.sessions {
-		if !seen[id] {
+	// A session whose pane is missing goes once it has been missing for
+	// missingGrace: live panes have been left out of tmux's list for a
+	// moment, under heavy load. A session dropped then came back adopted
+	// afresh, out of its space, group and lead, and its team had been
+	// ended (followTeams). A close takes its session out at once.
+	now := time.Now()
+	for id, x := range c.sessions {
+		switch {
+		case seen[id]:
+			x.missing = time.Time{}
+		case x.missing.IsZero():
+			x.missing = now
+		case now.Sub(x.missing) >= missingGrace:
 			delete(c.sessions, id)
 		}
 	}
