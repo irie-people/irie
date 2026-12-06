@@ -104,6 +104,8 @@ final class Store {
     private(set) var canPin = false
     /// Whether the core keeps your groups (Groups.swift).
     private(set) var canGroup = false
+    /// Whether the core puts sessions under a lead (Leads.swift).
+    private(set) var canLead = false
     /// Whether the core has the trod bot (DESIGN §4.10).
     private(set) var canTrod = false
     /// The core gives a boost of Gabriel's (DESIGN §4.11).
@@ -515,6 +517,7 @@ final class Store {
                 canPark = hello.features.contains("park")
                 canPin = hello.features.contains("pin")
                 canGroup = hello.features.contains("group")
+                canLead = hello.features.contains("lead")
                 canTrod = hello.features.contains("trod")
                 canBoost = hello.features.contains("gabriel")
                 canBoostAlways = hello.features.contains("boost-always")
@@ -927,6 +930,7 @@ final class Store {
         canPark = true
         canGroup = true
         groups = Fixture.groups
+        canLead = true
         canTrod = true
         canBoost = true
         canBoostAlways = true
@@ -999,7 +1003,10 @@ final class Store {
     /// Changes the rows at once, ahead of the core's frames, which then
     /// confirm or correct them (Controls.swift).
     func preview(_ change: (inout [Session]) -> Void) {
+        let was = sessions
         change(&sessions)
+        // The cards under a lead go with it (Leads.swift).
+        if canLead { Self.carryCrews(&sessions, from: was) }
         sessions.sort(by: Self.before)
     }
 

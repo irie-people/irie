@@ -83,6 +83,9 @@ func TestReadTurnsWordsIntoOps(t *testing.T) {
 		{":group", "s1", "", OpGroup, GroupArgs{Do: GroupNew, Sessions: []string{"s1"}}},
 		{":group Steak cards", "s1", "", OpGroup, GroupArgs{Do: GroupAdd, Name: "Steak cards", Sessions: []string{"s1"}}},
 		{":ungroup", "s2", "", OpGroup, GroupArgs{Do: GroupRemove, Sessions: []string{"s2"}}},
+		{":lead parser", "s1", "", OpLead, LeadArgs{Sessions: []string{"s1"}, Lead: "s2"}},
+		{":lead s2", "s1", "", OpLead, LeadArgs{Sessions: []string{"s1"}, Lead: "s2"}},
+		{":lead login", "s2", "", OpLead, LeadArgs{Sessions: []string{"s2"}, Lead: "s1"}},
 		{":reopen", "", "", OpReopen, ReopenArgs{}},
 		{":undo", "", "", OpUndo, UndoArgs{}},
 		{"  :redo  ", "", "", OpRedo, UndoArgs{}},
@@ -197,6 +200,9 @@ func TestReadRefusesInWords(t *testing.T) {
 		{":unpark", "s1", "", CodeBadArgs, "must be parked"},
 		{":group", "", "", CodeBadArgs, ":group takes the selected session"},
 		{":ungroup", "s1", "", CodeBadArgs, "must be in a group"},
+		{":lead parser", "", "", CodeBadArgs, ":lead takes the selected session"},
+		{":lead fix login", "s1", "", CodeNotFound, "No other session of this machine's is \"fix login\""},
+		{":unlead", "s1", "", CodeBadArgs, "must be under a lead"},
 		{":prio", "", "", CodeBadArgs, ":prio acts on the selected session"},
 		{":move", "s1", "", CodeBadArgs, "the selected session under Outside " + brand.Name + ", or one you name"},
 		{":move nothing-here", "", "", CodeNotFound, "No session outside " + brand.Name + " is called “nothing-here”"},
@@ -395,6 +401,12 @@ func TestSaidWordsWhatHappened(t *testing.T) {
 			InputResult{Did: InputAnswered, Op: OpGroup, Session: login, Text: "fix login is in Steak already."}},
 		{"ungroup", Step{Op: OpGroup, Args: GroupArgs{Do: GroupRemove}, Session: parser}, GroupResult{Sessions: []string{"s2"}}, nil,
 			InputResult{Did: InputRan, Op: OpGroup, Session: parser, Text: "Took parser out of its group. :undo puts it back."}},
+		{"lead", Step{Op: OpLead, Session: login, Lead: parser}, LeadResult{Sessions: []string{"s1"}, Steps: 1}, nil,
+			InputResult{Did: InputRan, Op: OpLead, Session: login, Text: "Put fix login under parser, which it now goes along with. :unlead takes it out."}},
+		{"under it already", Step{Op: OpLead, Session: login, Lead: parser}, LeadResult{}, nil,
+			InputResult{Did: InputAnswered, Op: OpLead, Session: login, Text: "fix login is under parser already."}},
+		{"unlead", Step{Op: OpLead, Session: login}, LeadResult{Sessions: []string{"s1"}, Steps: 1}, nil,
+			InputResult{Did: InputRan, Op: OpLead, Session: login, Text: "Took fix login out from under its lead. :undo puts it back."}},
 		{"move", Step{Op: OpMove, Outside: &v.Outside[0]}, MoveResult{Session: Session{ID: "s7", Name: "api"}}, nil,
 			InputResult{Did: InputRan, Op: OpMove, Session: &Session{ID: "s7", Name: "api"}, Text: "Moved api into " + brand.Name + "."}},
 		{"markets", Step{Op: OpMarkets, Args: MarketsArgs{}}, MarketsResult{State: PartReady, Page: "/home/alice/maps/index.html", Text: "Your market map is ~/maps/index.html."}, nil,
@@ -514,5 +526,28 @@ func TestAPluginsWordStartsASession(t *testing.T) {
 		if IsCommand(name) {
 			t.Errorf("IsCommand(%q) = true", name)
 		}
+	}
+}
+
+// :unlead takes the selected session out from under its lead, and :lead
+// puts it under the session it names, never itself.
+func TestReadLeadsAndUnleads(t *testing.T) {
+	v := view()
+	v.Sessions[1].Lead = "s1"
+	st, err := Read(InputArgs{Text: ":unlead", Session: "s2"}, v)
+	if err != nil || st.Op != OpLead || !reflect.DeepEqual(st.Args, LeadArgs{Sessions: []string{"s2"}}) || st.Lead != nil {
+		t.Errorf(":unlead: %+v, %v", st, err)
+	}
+	st, err = Read(InputArgs{Text: ":lead fix login", Session: "s2"}, v)
+	if err != nil || st.Lead == nil || st.Lead.ID != "s1" {
+		t.Errorf(":lead fix login: %+v, %v", st, err)
+	}
+	// Another machine's session neither goes under one nor leads one.
+	v.Sessions = append(v.Sessions, Session{ID: "Asahi/s9", Name: "kiosk", Host: "Asahi"})
+	if _, err := Read(InputArgs{Text: ":lead kiosk", Session: "s1"}, v); code(err) != CodeNotFound {
+		t.Errorf(":lead kiosk: %v", err)
+	}
+	if _, err := Read(InputArgs{Text: ":lead parser", Session: "Asahi/s9"}, v); code(err) != CodeBadArgs {
+		t.Errorf(":lead from another machine's session: %v", err)
 	}
 }

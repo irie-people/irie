@@ -48,6 +48,10 @@ struct Session: Codable, Identifiable, Equatable {
     var space: String?
     /// The group of yours it is in; nil or "" for none (Groups.swift).
     var group: String?
+    /// The session it is under, its lead, while that is open and in its
+    /// place: the list draws it under the lead's card, a step in, as the
+    /// lead's helpers (Leads.swift).
+    var lead: String?
     var frozen: Date?
     var freezing: Bool?
     var priority: Int?
@@ -81,7 +85,7 @@ struct Session: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, agent, state, reason, detail, command, tail, warnings, created, cwd, repo, worktree, branch, copied, profile, pane, shown, subagents, team, subs, tokens
-        case order, parked, pinned, space, group, frozen, freezing, priority, loose, trod, hue, tutor, host, rebuilds, cold, lock
+        case order, parked, pinned, space, group, lead, frozen, freezing, priority, loose, trod, hue, tutor, host, rebuilds, cold, lock
         case exitCode = "exit_code"
         case vendorId = "vendor_id"
     }

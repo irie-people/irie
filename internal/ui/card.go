@@ -227,7 +227,13 @@ func (m Model) card(it item, indent int, selected, hovered bool) []string {
 		lines = append(lines, m.padded(edge, fill, piece{"↳ ", p.muted, false}, piece{kind, p.ink, false}, piece{"  " + printable(sub.Detail), c, false}))
 	}
 	lines = append(lines, m.boxBottom(edge))
+	// Under a lead, a ↳ by its name, as by a helper's (leadSteps).
+	under := indent >= indentStep && m.leadSteps(s) > 0
 	for i := range lines {
+		if under && i == 1 {
+			lines[i] = blank(p.sidebar, indent-indentStep) + spread(p.sidebar, indentStep, piece{"↳", p.muted, false}) + lines[i]
+			continue
+		}
 		lines[i] = blank(p.sidebar, indent) + lines[i]
 	}
 	return lines
@@ -309,17 +315,41 @@ const indentStep = 2
 // indent is how many columns in from the list's other entries entry it is
 // drawn: a step for each of your groups its sessions are in, a step less
 // for a group's header, so a group's sessions sit a step in from its
-// header, as a folder's files do. It stops at a third of the pane, so a
-// deep group in a narrow pane leaves room for names.
+// header, as a folder's files do, and a step more for each lead a session
+// is under (leadSteps). It stops at a third of the pane, so a deep group in
+// a narrow pane leaves room for names.
 func (m Model) indent(it item) int {
 	if it.group == nil {
 		return 0
 	}
 	d := it.group.depth
-	if it.kind == itemGroup {
+	switch it.kind {
+	case itemGroup:
 		d--
+	case itemSession:
+		d += m.leadSteps(m.sessions[it.s])
 	}
 	return min(max(d, 0), m.width/3/indentStep) * indentStep
+}
+
+// leadSteps is how many leads the List view draws session s under (DESIGN
+// §4.1, "Under a lead"): those above it in the list, as many deep as the
+// core keeps. The core gives a session its lead while the lead is open and
+// in the same place, so it comes just after the lead, with those under it.
+// The Repo view sorts by repo and draws none.
+func (m Model) leadSteps(s ipc.Session) int {
+	if m.view != byList {
+		return 0
+	}
+	n := 0
+	for l := s.Lead; l != "" && n < ipc.MaxLeadDepth; n++ {
+		i := m.index(l)
+		if i < 0 {
+			break
+		}
+		l = m.sessions[i].Lead
+	}
+	return n
 }
 
 // entry draws list entry i: its lines on screen.
@@ -340,7 +370,11 @@ func (m Model) entry(items []item, i int) []string {
 	}
 	if m.compact() {
 		s := m.sessions[it.s]
-		marks := append([]piece{{spaces(in), m.pal.ink, false}}, m.marks(s)...)
+		pad := piece{spaces(in), m.pal.ink, false}
+		if in >= indentStep && m.leadSteps(s) > 0 {
+			pad = piece{spaces(in-indentStep) + "↳ ", m.pal.muted, false}
+		}
+		marks := append([]piece{pad}, m.marks(s)...)
 		return []string{m.row(marks, m.look(s).name, s.Name, age(m.now().Sub(s.Created)), selected, hovered)}
 	}
 	return m.card(it, in, selected, hovered)

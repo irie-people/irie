@@ -130,6 +130,7 @@ extension Store {
                 for i in rows.indices {
                     guard let old = was.first(where: { $0.id == rows[i].id }) else { continue }
                     rows[i].order = old.order
+                    rows[i].lead = old.lead
                     if rows[i].id == s.id { rows[i].parked = s.parked }
                 }
             }

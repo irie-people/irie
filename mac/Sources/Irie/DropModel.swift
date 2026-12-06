@@ -22,6 +22,14 @@ import Foundation
 // lands in. Under the list's last card the drop goes to the top of the
 // list, last, or, moved right, last in the groups that end there.
 //
+// Cards under a lead (Leads.swift) are a step in from it, as the cards of a
+// group are, and the same travel picks among the leads too, as an
+// outline's indent does: between two cards a drop goes no further out than
+// the card below, nor further in than under the card above, a step right
+// of the card above going under it. Dropped among a lead's cards, a card
+// goes under that lead; dropped where no lead is, it comes out from under
+// its own. What a card carries goes with it: the cards under it.
+//
 // This is the pure part, so it is tested on its own (mac/test.sh): the
 // rows, their frames and the pointer go in, and where the hold would land
 // comes out.
@@ -45,6 +53,8 @@ enum DropModel {
     static let beside: CGFloat = 3
     /// Groups go this deep at most (ipc.MaxGroupDepth).
     static let maxDepth = 8
+    /// And leads this deep (ipc.MaxLeadDepth).
+    static let maxLeads = 4
 
     /// A row of the list as the sidebar draws it.
     struct Row: Equatable {
@@ -71,19 +81,27 @@ enum DropModel {
         var sessions: [String] = []
         /// A paired machine's card, which never moves here.
         var peer = false
+        /// A card's leads, the cards it is drawn under, the outermost
+        /// first; none for a header.
+        var leads: [String] = []
 
         /// How many groups are around it.
         var depth: Int { chain.count }
         /// How many groups are around what comes just before it: for an
         /// open group's header, its own group is not one of them.
         var outerDepth: Int { kind == .header && open ? chain.count - 1 : chain.count }
+        /// How far in it is drawn: its groups and its leads.
+        var level: Int { chain.count + leads.count }
+        /// How far in what comes just before it is, at least.
+        var outerLevel: Int { outerDepth + leads.count }
     }
 
     /// What the drag holds.
     enum Hold: Equatable {
         /// This Mac's cards, by id: whether the dragged one is pinned or
-        /// parked, the group it is in, and its repo's section id.
-        case cards([String], pinned: Bool, parked: Bool, group: String?, repo: String)
+        /// parked, the group it is in, its repo's section id, and the
+        /// card it is under.
+        case cards([String], pinned: Bool, parked: Bool, group: String?, repo: String, lead: String? = nil)
         /// A group of yours, by its header.
         case group(String)
     }
@@ -124,6 +142,8 @@ enum DropModel {
         var canPark = true
         /// The List view, with your groups in it; else the Repo view.
         var listView = true
+        /// The core puts cards under a lead.
+        var canLead = false
     }
 
     /// Where the hold would land.
@@ -138,6 +158,10 @@ enum DropModel {
             case parked(before: String?)
             /// Among its repo's cards, in the Repo view.
             case repo(before: String?)
+            /// Under card lead, its group and Pinned or Parked with it:
+            /// just before card before of those under it, else just after
+            /// what holds after, else last.
+            case lead(String, before: String?, after: String?)
         }
 
         var place: Place
@@ -145,7 +169,8 @@ enum DropModel {
         /// as the group it lands in; nil when a folded group's header lights
         /// alone.
         var line: CGPoint?
-        /// The header lit, by its sidebar id, for a drop inside its group.
+        /// The header lit, by its sidebar id, for a drop inside its group,
+        /// or the cards under a lead (Crew.litID), for a drop under it.
         var lit: String?
         /// Whether the hold is there already, so the drop changes nothing.
         var same = false
@@ -164,9 +189,11 @@ enum DropModel {
     /// The rows that go with the hold, by id, and the sessions among them.
     static func moving(_ rows: [Row], _ hold: Hold) -> (rows: Set<String>, sessions: Set<String>) {
         switch hold {
-        case let .cards(ids, _, _, _, _):
+        case let .cards(ids, _, _, _, _, _):
+            // The cards under one go with it.
             let set = Set(ids)
-            return (Set(rows.filter { $0.kind == .card && set.contains($0.id) }.map(\.id)), set)
+            let rs = Set(rows.filter { $0.kind == .card && (set.contains($0.id) || $0.leads.contains(where: set.contains)) }.map(\.id))
+            return (rs, set.union(rs))
         case let .group(g):
             var ids = Set<String>(), ss = Set<String>()
             for r in rows {
@@ -212,19 +239,30 @@ enum DropModel {
     static func landing(at p: CGPoint, travel: CGFloat, rows: [Row], frames: [String: CGRect], hold: Hold,
                         tree: Tree, rules: Rules, inset: CGFloat, indent: CGFloat) -> Landing?
     {
-        if case let .cards(ids, _, _, _, _) = hold, ids.isEmpty { return nil }
+        if case let .cards(ids, _, _, _, _, _) = hold, ids.isEmpty { return nil }
         let (movingRows, movingSessions) = moving(rows, hold)
         guard let (i, f) = nearest(rows, frames, p) else { return nil }
         let row = rows[i]
 
         // The group the hold is in now, whether it is pinned or parked, and
         // its repo's section.
-        let holdGroup: String?, holdPinned: Bool, holdParked: Bool, holdRepo: String?
+        let holdGroup: String?, holdPinned: Bool, holdParked: Bool, holdRepo: String?, holdLead: String?
         switch hold {
-        case let .cards(_, pinned, parked, group, repo):
-            (holdGroup, holdPinned, holdParked, holdRepo) = (group, pinned, parked, repo)
+        case let .cards(_, pinned, parked, group, repo, lead):
+            (holdGroup, holdPinned, holdParked, holdRepo, holdLead) = (group, pinned, parked, repo, lead)
         case let .group(g):
-            (holdGroup, holdPinned, holdParked, holdRepo) = (tree.parent[g].flatMap { $0.isEmpty ? nil : $0 }, false, false, nil)
+            (holdGroup, holdPinned, holdParked, holdRepo, holdLead) = (tree.parent[g].flatMap { $0.isEmpty ? nil : $0 }, false, false, nil, nil)
+        }
+        // Whether the hold may go under a card, how many leads deep the
+        // cards it carries go under it, and how many leads it is under.
+        var leadable = false, height = 0, holdLevel = 0
+        if case let .cards(ids, _, _, _, _, _) = hold {
+            leadable = rules.canLead && rules.listView
+            let held = Set(ids)
+            for r in rows where r.kind == .card && movingRows.contains(r.id) {
+                if let k = r.leads.firstIndex(where: held.contains) { height = max(height, r.leads.count - k) }
+                if held.contains(r.id), let l = holdLead, r.leads.last == l { holdLevel = r.leads.count }
+            }
         }
 
         // The rows before and after a place, passing over what moves and
@@ -292,16 +330,16 @@ enum DropModel {
             if let g = h.group {
                 guard rules.listView, fits(g) else { return nil }
                 return Landing(place: .list(into: g, before: before, after: nil), line: line, lit: h.id,
-                               same: already && holdGroup == g && !holdPinned && !holdParked)
+                               same: already && holdGroup == g && !holdPinned && !holdParked && holdLead == nil)
             }
             guard case .cards = hold else { return nil }
             switch h.section {
             case pinned:
                 guard rules.canPin else { return nil }
-                return Landing(place: .pinned(before: before), line: line, lit: h.id, same: already && holdPinned)
+                return Landing(place: .pinned(before: before), line: line, lit: h.id, same: already && holdPinned && holdLead == nil)
             case parked:
                 guard rules.canPark else { return nil }
-                return Landing(place: .parked(before: before), line: line, lit: h.id, same: already && holdParked)
+                return Landing(place: .parked(before: before), line: line, lit: h.id, same: already && holdParked && holdLead == nil)
             default:
                 guard h.section.hasPrefix("repo:"), h.section == holdRepo else { return nil }
                 return Landing(place: .repo(before: before), line: line, lit: h.id,
@@ -369,34 +407,61 @@ enum DropModel {
             return p.y
         }
 
-        switch section {
-        case pinned:
-            guard case .cards = hold, rules.canPin else { return nil }
-            return Landing(place: .pinned(before: beforeCard(in: pinned)), line: CGPoint(x: x(0), y: lineY()),
-                           same: holdPinned && sits(between: a, b))
-        case parked:
-            guard case .cards = hold, rules.canPark else { return nil }
-            return Landing(place: .parked(before: beforeCard(in: parked)), line: CGPoint(x: x(0), y: lineY()),
-                           same: holdParked && sits(between: a, b))
-        case list:
-            guard rules.listView else { return nil }
-            let lo = rb?.section == list ? rb?.outerDepth ?? 0 : 0
-            let hi = ra?.section == list ? ra?.depth ?? 0 : 0
+        // How far in the drop goes in section s, groups and leads counted
+        // alike (Row.level), between the two rows: no further out than the
+        // row below, nor further in than under the card above; nil where
+        // the hold can't go between them. The steps in are the groups and
+        // leads of the row above, then the card itself; groups is how many
+        // of them are groups.
+        func span(_ s: String) -> (d: Int, path: [String], groups: Int)? {
+            let lo = rb?.section == s ? rb?.outerLevel ?? 0 : 0
+            var path: [String] = [], groups = 0
+            if let ra, ra.section == s {
+                path = ra.chain + ra.leads
+                groups = ra.chain.count
+                if leadable, ra.kind == .card, !ra.peer { path.append(ra.id) }
+            }
+            let hi = leadable ? min(path.count, groups + maxLeads - height) : groups
             guard lo <= hi else { return nil }
             var d: Int
             switch side {
-            case .deep: d = hi
+            case .deep: d = ra?.section == s ? min(ra?.level ?? 0, hi) : 0
             case .shallow: d = lo
             case .top: d = 0
-            case .own: d = tree.level(holdGroup)
+            case .own: d = (s == list ? tree.level(holdGroup) : 0) + holdLevel
             }
-            d = min(max(d + steps(travel), lo), hi)
+            return (min(max(d + steps(travel), lo), hi), path, groups)
+        }
+        // Under the card at step d of path: just before the card below of
+        // those under it, else just after the card above.
+        func under(_ d: Int, _ path: [String], _ s: String) -> Landing {
+            let lead = path[d - 1]
+            let before = rb.flatMap { $0.kind == .card && $0.section == s && $0.leads.last == lead ? $0.id : nil }
+            let after = ra.flatMap { $0.leads.contains(lead) ? $0.id : nil }
+            return Landing(place: .lead(lead, before: before, after: after), line: CGPoint(x: x(d), y: lineY()),
+                           lit: Crew.litID(lead), same: holdLead == lead && sits(between: a, b))
+        }
+
+        switch section {
+        case pinned:
+            guard case .cards = hold, rules.canPin, let (d, path, groups) = span(pinned) else { return nil }
+            if d > groups { return under(d, path, pinned) }
+            return Landing(place: .pinned(before: beforeCard(in: pinned)), line: CGPoint(x: x(0), y: lineY()),
+                           same: holdPinned && holdLead == nil && sits(between: a, b))
+        case parked:
+            guard case .cards = hold, rules.canPark, let (d, path, groups) = span(parked) else { return nil }
+            if d > groups { return under(d, path, parked) }
+            return Landing(place: .parked(before: beforeCard(in: parked)), line: CGPoint(x: x(0), y: lineY()),
+                           same: holdParked && holdLead == nil && sits(between: a, b))
+        case list:
+            guard rules.listView, let (d, path, groups) = span(list) else { return nil }
+            if d > groups { return under(d, path, list) }
             let into: String? = d == 0 ? nil : ra?.chain[d - 1]
             guard fits(into) else { return nil }
             let before = rb?.section == list ? anchor(b) : nil
             let after = ra?.section == list ? anchor(a) : nil
             return Landing(place: .list(into: into, before: before, after: after), line: CGPoint(x: x(d), y: lineY()),
-                           same: into == holdGroup && !holdPinned && !holdParked && sits(between: a, b))
+                           same: into == holdGroup && !holdPinned && !holdParked && holdLead == nil && sits(between: a, b))
         default:
             guard case .cards = hold, section.hasPrefix("repo:"), section == holdRepo else { return nil }
             return Landing(place: .repo(before: beforeCard(in: section)), line: CGPoint(x: x(0), y: lineY()),

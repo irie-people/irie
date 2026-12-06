@@ -267,6 +267,7 @@ type Session struct {
 	Pinned   bool       `json:"pinned,omitempty"`   // in the Pinned group at the top of the list
 	Space    string     `json:"space,omitempty"`    // the space it is in (spaces.go); "" for the first
 	Group    string     `json:"group,omitempty"`    // the group it is in (groups.go); "" for none
+	Lead     string     `json:"lead,omitempty"`     // the session it is under, while that is open and in its place (leads.go)
 	Priority int        `json:"priority,omitempty"` // 1 while it is promoted
 	Frozen   *time.Time `json:"frozen,omitempty"`   // when it was frozen, while it is
 	Freezing bool       `json:"freezing,omitempty"` // frozen, but its agent runs until its next tool call
@@ -1250,6 +1251,13 @@ type SpawnArgs struct {
 	// Continues), or, for a jot with ui.new_tabs = "next", the group of the
 	// session it goes beside; else in none.
 	Group string `json:"group,omitempty"`
+	// Lead is the session the new one goes under (DESIGN §4.1, "Under a
+	// lead"): the session whose agent started it, which irie ctl spawn
+	// sends; a Delegate goes under its Parent without one. It goes under
+	// it, last among those under it, while it starts in the lead's space
+	// and group; a Space or Group other than the lead's, or Top, starts it
+	// on its own. A task the user types never has one.
+	Lead string `json:"lead,omitempty"`
 	// Top sends the new session to the top (DESIGN §4.1, "Pinned"): first
 	// in Pinned, over every card, and boosted (§4.3), as the user's own pin
 	// and boost would, wherever ui.new_tabs puts the rest. A jot sent to the

@@ -288,6 +288,9 @@ func (c *Core) peerRows(from int) []ipc.Session {
 			if s.Parent != "" {
 				s.Parent = name + "/" + s.Parent
 			}
+			if s.Lead != "" {
+				s.Lead = name + "/" + s.Lead
+			}
 			where := "on " + name
 			if !p.up {
 				t := p.since

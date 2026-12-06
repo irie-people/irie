@@ -66,6 +66,25 @@ enum Snapshot {
                 let top = firstCardTop(rep, below: titlebar)
                 print("\(name): title bar \(fmt(titlebar)) pt, first card at \(top.map(fmt) ?? "?") pt")
             }
+            // Two sessions the selected one's agent started, under its card
+            // and its helpers, the second with one of its own under it,
+            // just after it in the list's one order, as the core keeps them
+            // (Leads.swift), with the notes folded to give the list room.
+            store.loadFixture(Fixture.withLeads, selection: Fixture.selected)
+            store.mode = .list
+            store.folded = []
+            store.parkedOpen = false
+            for (base, dark) in [("list-leads", false), ("list-leads-dark", true)] {
+                UserDefaults.standard.setVolatileDomain([Palette.defaultsKey: Palette.standard.id, "showTerminal": true, DetailsPanel.heightKey: DetailsPanel.compact,
+                                                         DetailsPanel.minimizedKey: true, NotesPanel.openKey: false, NotesPanel.draftKey: ""],
+                                                        forName: UserDefaults.argumentDomain)
+                Theme.use(Palette.standard.id)
+                let (rep, _) = window(ContentView().environment(store), dark: dark, width: 1100, height: 720)
+                let name = base + ".png"
+                try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+                print(name)
+            }
+
             // The selected session beside its teammates, as the terminal shows
             // an agent team, in a wide window and a narrow one.
             store.mode = .repo
@@ -1326,6 +1345,22 @@ enum Fixture {
     static let groups = [GroupInfo(id: "girie0000000", name: "Work"),
                          GroupInfo(id: "gmacapp00000", name: "Mac app", parent: "girie0000000"),
                          GroupInfo(id: "glooks000000", name: "Looks", parent: "gmacapp00000")]
+
+    /// The sessions, with bigup-m0 and try-the-login under the selected
+    /// one, its lead, and write-the-changelog under try-the-login, each
+    /// just after its lead in the list's order, as the core keeps them
+    /// (Leads.swift).
+    static var withLeads: [Session] {
+        var rows = sessions
+        let crew = ["s05bigupm000": selected, "s07stalled01": selected, "s09starting": "s07stalled01"]
+        for i in rows.indices { rows[i].lead = crew[rows[i].id] }
+        let under = ["s05bigupm000", "s07stalled01", "s09starting"]
+        let moved = under.compactMap { id in rows.first { $0.id == id } }
+        rows.removeAll { under.contains($0.id) }
+        if let at = rows.firstIndex(where: { $0.id == selected }) { rows.insert(contentsOf: moved, at: at + 1) }
+        for i in rows.indices { rows[i].order = i }
+        return rows
+    }
 
     static var sessions: [Session] {
         let now = Date()

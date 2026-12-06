@@ -70,10 +70,11 @@ func (c *Core) control(op string, raw json.RawMessage) (result any, ok bool, err
 		if err := decode(raw, &a); err != nil {
 			return nil, true, err
 		}
-		// Only a move that changed the order is a step of the history.
-		step, err := c.reorder(a)
+		// Only a move that changed the order, or took the session out from
+		// under its lead, is a step of the history.
+		kind, step, err := c.reorder(a)
 		if err == nil && step != nil {
-			c.recordAction(actReorder, a.Session, step)
+			c.recordAction(kind, a.Session, step)
 		}
 		return nil, true, err
 	case ipc.OpPark, ipc.OpUnpark:

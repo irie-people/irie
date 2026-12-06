@@ -19,9 +19,9 @@ import (
 	"github.com/irie-people/irie/internal/ipc"
 )
 
-// pin pins a session (on) or unpins it, and puts it last in Pinned, or
-// first among the rest; or, for a drag across Pinned's edge, just before
-// a.Before. Pinning one that is pinned already, or unpinning one that is
+// pin pins a session (on) or unpins it, with those under it, and puts it
+// last in Pinned, or first among the rest; or, for a drag across Pinned's
+// edge, just before a.Before. One under a lead comes out from under it. Pinning one that is pinned already, or unpinning one that is
 // not, changes nothing. When it changed something, step is what undoing
 // and redoing it need: the sessions that came after it before and now,
 // and whether the pin unparked it. It records no step of its own: the op
@@ -43,6 +43,10 @@ func (c *Core) pin(a ipc.ParkArgs, on bool) (step map[string]any, err error) {
 	if x.track.pinned == on {
 		return nil, nil
 	}
+	// Pinned or unpinned on its own, it comes out from under its lead,
+	// which stays (leads.go).
+	loose := c.loosen([]string{x.id})
+	defer func() { c.keepLoose(loose, map[string]map[string]any{x.id: step}) }()
 	from, unparks := c.nextOf(x.id), on && x.track.parked
 	if unparks {
 		c.setParked(x.id, false)
@@ -63,8 +67,8 @@ func (c *Core) pin(a ipc.ParkArgs, on bool) (step map[string]any, err error) {
 	return step, nil
 }
 
-// setPinned pins or unpins session id, and reports whether that changed
-// anything. The caller holds c.mu.
+// setPinned pins or unpins session id, with those under it (leads.go),
+// and reports whether that changed anything. The caller holds c.mu.
 func (c *Core) setPinned(id string, on bool) bool {
 	x := c.sessions[id]
 	if x == nil || x.track.pinned == on {
@@ -74,7 +78,13 @@ func (c *Core) setPinned(id string, on bool) bool {
 	if !on {
 		kind = event.UIUnpinned
 	}
+	crew := c.crewOf(id)
 	c.record(x, event.Event{Source: event.SourceUser, Kind: kind})
+	for _, y := range c.sessions {
+		if crew[y.id] && y.track.pinned != on {
+			c.record(y, event.Event{Source: event.SourceUser, Kind: kind})
+		}
+	}
 	return true
 }
 

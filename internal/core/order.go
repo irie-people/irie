@@ -112,20 +112,38 @@ func (c *Core) setOrder(ids []string) {
 	}
 }
 
-// reorder puts a session just before another in the list, or last. When
-// that moved it, step is what undoing it needs (§4.5): the sessions that
-// came after it before, and those that do now.
-func (c *Core) reorder(a ipc.ReorderArgs) (step map[string]any, err error) {
+// reorder puts a session just before another in the list, or last. One
+// under a lead that goes elsewhere than among those under it comes out
+// from under it (leads.go). When that moved it, step is what undoing it
+// needs (§4.5), of kind: for a reorder, the sessions that came after it
+// before, and those that do now, with the lead it left; for one that only
+// came out from under its lead, where it stays, that step's (actLead).
+func (c *Core) reorder(a ipc.ReorderArgs) (kind string, step map[string]any, err error) {
 	c.mu.Lock()
+	defer func() {
+		frames := c.changes()
+		c.mu.Unlock()
+		c.publish(frames)
+	}()
+	x := c.sessions[a.Session]
+	var loose map[string]loosened
+	if l := c.leadOf(x); l != "" && (a.Before == "" || !c.crewOf(l)[a.Before] || c.crewOf(a.Session)[a.Before]) {
+		loose = c.loosen([]string{a.Session})
+	}
 	from, was := c.nextOf(a.Session), c.fullOrder()
 	err = c.putBefore(a.Session, a.Before)
-	if err == nil && !slices.Equal(was, c.fullOrder()) {
-		step = map[string]any{"from": from, "to": c.nextOf(a.Session)}
+	switch {
+	case err != nil:
+	case !slices.Equal(was, c.fullOrder()):
+		kind, step = actReorder, map[string]any{"from": from, "to": c.nextOf(a.Session)}
+	case loose[a.Session].lead != "":
+		// Out from under its lead, where it is.
+		l := loose[a.Session].lead
+		kind, step = actLead, map[string]any{"from": l, "from_name": c.nameOf(l), "to": ""}
+		delete(loose, a.Session)
 	}
-	frames := c.changes()
-	c.mu.Unlock()
-	c.publish(frames)
-	return step, err
+	c.keepLoose(loose, map[string]map[string]any{a.Session: step})
+	return kind, step, err
 }
 
 // placeAnchors is how many of the sessions after one a step keeps to find
@@ -133,14 +151,25 @@ func (c *Core) reorder(a ipc.ReorderArgs) (step map[string]any, err error) {
 const placeAnchors = 3
 
 // nextOf are the sessions that follow session id in the order, the nearest
-// first, placeAnchors of them at most. The caller holds c.mu.
+// first, placeAnchors of them at most: past those under it (leads.go),
+// which go where it goes. The caller holds c.mu.
 func (c *Core) nextOf(id string) []string {
 	ids := c.fullOrder()
 	i := slices.Index(ids, id)
 	if i < 0 {
 		return []string{}
 	}
-	return slices.Clone(ids[i+1 : min(len(ids), i+1+placeAnchors)])
+	crew := c.crewOf(id)
+	out := []string{}
+	for _, s := range ids[i+1:] {
+		if len(out) == placeAnchors {
+			break
+		}
+		if !crew[s] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // placeFor is where putting id back by next puts it: in the order without
@@ -158,8 +187,10 @@ func placeFor(ids []string, id string, next []string) (rest []string, at int) {
 // placed reports whether session id is where putting it back by next would
 // put it. The caller holds c.mu.
 func (c *Core) placed(id string, next []string) bool {
-	ids := c.fullOrder()
-	_, at := placeFor(ids, id, next)
+	// Those under it follow it, wherever it goes.
+	crew := c.crewOf(id)
+	ids := slices.DeleteFunc(c.fullOrder(), func(s string) bool { return crew[s] })
+	_, at := placeFor(ids, id, slices.DeleteFunc(slices.Clone(next), func(s string) bool { return crew[s] }))
 	return slices.Index(ids, id) == at
 }
 
@@ -167,7 +198,9 @@ func (c *Core) placed(id string, next []string) bool {
 // records it as reordered by the user, as undo and redo are the user's.
 // The caller holds c.mu.
 func (c *Core) putBack(id string, next []string) {
-	rest, at := placeFor(c.fullOrder(), id, next)
+	// Those under it follow it (together), so none of them marks its place.
+	crew := c.crewOf(id)
+	rest, at := placeFor(c.fullOrder(), id, slices.DeleteFunc(slices.Clone(next), func(s string) bool { return crew[s] }))
 	c.setOrder(slices.Insert(rest, at, id))
 	if x := c.sessions[id]; x != nil {
 		before := ""
@@ -277,9 +310,10 @@ func (c *Core) toEnd(id string) {
 	c.setOrder(append(ids, id))
 }
 
-// park parks a session (on) or unparks it, and puts it last in the order,
-// so it goes to the end of the group it joins, Parked or the rest; or,
-// for a drag across Parked's edge, just before a.Before. Parking one that
+// park parks a session (on) or unparks it, with those under it, and puts
+// it last in the order, so it goes to the end of the group it joins,
+// Parked or the rest; or, for a drag across Parked's edge, just before
+// a.Before. One under a lead comes out from under it. Parking one that
 // is parked already, or unparking one that is not, changes nothing and
 // moves nothing. When it changed something, step is what undoing and
 // redoing it need (§4.5): the sessions that came after it before, and
@@ -295,6 +329,10 @@ func (c *Core) park(a ipc.ParkArgs, on bool) (step map[string]any, err error) {
 	if a.Before != "" && c.sessions[a.Before] == nil {
 		return nil, ipc.Errorf(ipc.CodeNotFound, "no session %q", a.Before)
 	}
+	// Parked or unparked on its own, it comes out from under its lead,
+	// which stays (leads.go).
+	loose := c.loosen([]string{a.Session})
+	defer func() { c.keepLoose(loose, map[string]map[string]any{a.Session: step}) }()
 	from := c.nextOf(a.Session)
 	// Parking a pinned session unpins it (pin.go).
 	unpins := on && c.sessions[a.Session] != nil && c.sessions[a.Session].track.pinned
@@ -317,8 +355,8 @@ func (c *Core) park(a ipc.ParkArgs, on bool) (step map[string]any, err error) {
 	return step, nil
 }
 
-// setParked parks or unparks session id, and reports whether that changed
-// anything. The caller holds c.mu.
+// setParked parks or unparks session id, with those under it, and reports
+// whether that changed anything. The caller holds c.mu.
 func (c *Core) setParked(id string, on bool) (bool, error) {
 	x := c.sessions[id]
 	if x == nil {
@@ -331,7 +369,14 @@ func (c *Core) setParked(id string, on bool) (bool, error) {
 	if !on {
 		kind = event.UIUnparked
 	}
+	// Those under it go with it (leads.go).
+	crew := c.crewOf(id)
 	c.record(x, event.Event{Source: event.SourceUser, Kind: kind})
+	for _, y := range c.sessions {
+		if crew[y.id] && y.track.parked != on {
+			c.record(y, event.Event{Source: event.SourceUser, Kind: kind})
+		}
+	}
 	return true, nil
 }
 

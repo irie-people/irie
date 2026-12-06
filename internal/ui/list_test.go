@@ -702,3 +702,32 @@ func TestFoldingAGroupHidesTheGroupsInsideIt(t *testing.T) {
 		t.Errorf("after a frame: %q, want %q", got, want)
 	}
 }
+
+// The List view draws a session under its lead a step in, with a ↳ by its
+// name as by a helper's, and one under that a step further; the Repo view
+// draws none.
+func TestTheListViewDrawsASessionUnderItsLead(t *testing.T) {
+	rows := repoSessions()
+	rows[1].Lead, rows[2].Lead = "s1", "s2"
+	steps := map[string]int{"web-fix": 0, "scratch-notes": 1, "irie-theme": 2, "fork-docs": 0}
+	for _, c := range []struct{ w, h, name int }{{34, 80, 5}, {22, 40, 3}} {
+		m := repoModel(t, c.w, c.h)
+		m = send(m, keyMsg("v"))
+		m = send(m, FrameMsg{Frame: ipc.Frame{T: ipc.FrameSnapshot, Sessions: rows, Header: &ipc.Header{}}})
+		for name, n := range steps {
+			if got, want := column(t, m, name), c.name+indentStep*n; got != want {
+				t.Errorf("%d×%d: %s starts at column %d, want %d:\n%s", c.w, c.h, name, got, want, strings.Join(screen(t, m), "\n"))
+			}
+			if line := screen(t, m)[lineOf(t, m, name)]; strings.Contains(line, "↳") != (n > 0) {
+				t.Errorf("%d×%d: %s's line %q", c.w, c.h, name, line)
+			}
+		}
+		// The Repo view sorts by repo and draws no lead.
+		m = send(m, keyMsg("v"))
+		for _, it := range m.items() {
+			if it.kind == itemSession && m.indent(it) != 0 {
+				t.Errorf("%d×%d: the Repo view draws %s %d in", c.w, c.h, m.sessions[it.s].Name, m.indent(it))
+			}
+		}
+	}
+}

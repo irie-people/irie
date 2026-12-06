@@ -303,13 +303,19 @@ func (c *Core) groupNameOf(id string) string {
 	return ""
 }
 
-// setGroup puts x in group id ("" for none), and reports whether that moved
-// it. The caller holds c.mu.
+// setGroup puts x in group id ("" for none), with those under it
+// (leads.go), and reports whether that moved it. The caller holds c.mu.
 func (c *Core) setGroup(x *session, id, source string) bool {
 	if c.groupOf(x) == id {
 		return false
 	}
+	crew := c.crewOf(x.id)
 	c.record(x, event.Event{Source: source, Kind: event.UIGrouped, Data: map[string]any{"group": id}})
+	for _, y := range c.sessions {
+		if crew[y.id] && c.groupOf(y) != id {
+			c.record(y, event.Event{Source: source, Kind: event.UIGrouped, Data: map[string]any{"group": id}})
+		}
+	}
 	return true
 }
 
@@ -646,9 +652,17 @@ func (c *Core) putBlock(ids, next []string) {
 // of theirs is. Only sessions of a group apart from the rest of it move,
 // to where a sidebar draws them anyway, so a move worked out on the order
 // lands where it shows and a group never splits; pinned, parked and closed
-// sessions keep their places. setOrder runs every order through it. The
-// caller holds c.mu.
+// sessions keep their places. Then those under a lead come just after
+// it (crewTogether, leads.go), which keeps each group together, as they
+// share its group. setOrder runs every order through it. The caller holds
+// c.mu.
 func (c *Core) together(ids []string) []string {
+	return c.crewTogether(c.groupsTogether(ids))
+}
+
+// groupsTogether is ids with each of your groups' sessions in the rest of
+// the list kept together (together). The caller holds c.mu.
+func (c *Core) groupsTogether(ids []string) []string {
 	if len(c.groups) == 0 {
 		return ids
 	}
@@ -1053,12 +1067,14 @@ func (c *Core) notePlaces(steps []groupStep, was map[string][]string) {
 		for _, t := range steps[i+1:] {
 			later[t.id] = true
 		}
+		// Those under it go with it, so none of them marks its place.
+		crew := c.crewOf(s.id)
 		now := []string{}
 		for _, id := range order[slices.Index(order, s.id)+1:] {
 			if len(now) == placeAnchors {
 				break
 			}
-			if !later[id] {
+			if !later[id] && !crew[id] {
 				now = append(now, id)
 			}
 		}
@@ -1091,13 +1107,13 @@ func (c *Core) renameInHistory(id, name string) {
 			if a.Data == nil {
 				continue
 			}
-			for _, k := range []string{"from", "to", "group"} {
+			for _, k := range []string{"from", "to", "group", "from_group", "to_group"} {
 				if a.str(k) == id {
 					a.Data[k+"_name"] = name
 					changed = true
 				}
 			}
-			for _, k := range []string{"from_groups", "to_groups", "group_groups", "nest_groups"} {
+			for _, k := range []string{"from_groups", "to_groups", "group_groups", "nest_groups", "from_group_groups", "to_group_groups"} {
 				shot, _ := a.Data[k].([]any)
 				for _, e := range shot {
 					if m, ok := e.(map[string]any); ok && m["id"] == id {
@@ -1134,6 +1150,14 @@ func (c *Core) groupOp(a ipc.GroupArgs) (ipc.GroupResult, error) {
 	verb, named, was, label := "", "", "", ""
 	if a.Do != ipc.GroupList {
 		c.tidyOrder()
+	}
+	// Those under a lead go with it, and one moved without its lead comes
+	// out from under it (leads.go).
+	var loose map[string]loosened
+	switch a.Do {
+	case ipc.GroupNew, ipc.GroupAdd, ipc.GroupRemove, ipc.GroupMove:
+		a.Sessions = c.rootsOf(a.Sessions)
+		loose = c.loosen(a.Sessions)
 	}
 	err := func() error {
 		for _, s := range []string{a.Before, a.After} {
@@ -1303,6 +1327,13 @@ func (c *Core) groupOp(a ipc.GroupArgs) (ipc.GroupResult, error) {
 	if named != "" {
 		label = fmt.Sprintf("%s %q", verb, cmp.Or(c.groupNameOf(named), was))
 	}
+	moved := map[string]map[string]any{}
+	for _, s := range steps {
+		if s.kind != actNest {
+			moved[s.id] = s.data
+		}
+	}
+	c.keepLoose(loose, moved)
 	if err == nil && a.Do != ipc.GroupList {
 		c.tidyOrder()
 		c.saveGroups()

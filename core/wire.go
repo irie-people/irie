@@ -85,6 +85,8 @@ type (
 	JamItem           = ipc.JamItem
 	JamDevice         = ipc.JamDevice
 	JamLink           = ipc.JamLink
+	LeadArgs          = ipc.LeadArgs
+	LeadResult        = ipc.LeadResult
 	LessonsArgs       = ipc.LessonsArgs
 	LessonsResult     = ipc.LessonsResult
 	LinkArgs          = ipc.LinkArgs
@@ -447,6 +449,8 @@ const (
 	JamCanLists          = ipc.JamCanLists
 	JamCanSearch         = ipc.JamCanSearch
 	JamCanDevices        = ipc.JamCanDevices
+	OpLead               = ipc.OpLead
+	MaxLeadDepth         = ipc.MaxLeadDepth
 	OpLessons            = ipc.OpLessons
 	LessonsReport        = ipc.LessonsReport
 	LessonsEvidence      = ipc.LessonsEvidence

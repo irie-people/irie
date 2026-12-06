@@ -80,6 +80,7 @@ type track struct {
 	pinned   bool         // ui.pinned, until ui.unpinned
 	space    string       // the space of the last ui.spaced (spaces.go)
 	group    string       // the group of the last ui.grouped (groups.go)
+	lead     string       // the session of the last ui.led, which it is under (leads.go)
 
 	// The session's transcripts, then its finished subagents', in the
 	// order the hooks named them: what the token tally reads. own are the
@@ -337,6 +338,8 @@ func (t *track) apply(e event.Event) {
 		t.space = e.Str("space")
 	case event.UIGrouped:
 		t.group = e.Str("group")
+	case event.UILed:
+		t.lead = e.Str("lead")
 	}
 }
 

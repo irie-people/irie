@@ -133,7 +133,8 @@ type ChainOrg struct {
 
 // ChainCard is a session as a version keeps it: its id; the name you gave
 // it, and none when Irie or its agent named it; whether it is pinned or
-// parked; and its space and group, "" for the first space and for none.
+// parked; its space and group, "" for the first space and for none; and
+// the session it is under, "" for none.
 type ChainCard struct {
 	ID     string `json:"id"`
 	Name   string `json:"name,omitempty"`
@@ -141,4 +142,5 @@ type ChainCard struct {
 	Parked bool   `json:"parked,omitempty"`
 	Space  string `json:"space,omitempty"`
 	Group  string `json:"group,omitempty"`
+	Lead   string `json:"lead,omitempty"`
 }

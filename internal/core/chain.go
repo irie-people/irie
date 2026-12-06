@@ -62,7 +62,7 @@ const (
 var orgKinds = map[string]bool{
 	actReorder: true, actPark: true, actUnpark: true, actPin: true, actUnpin: true,
 	actGroup: true, actUngroup: true, actNest: true, actSpace: true, actRename: true,
-	actRestore: true,
+	actRestore: true, actLead: true,
 }
 
 // orgChain is the chain as the core keeps it: its store, its newest
@@ -184,7 +184,7 @@ func (c *Core) orgNow() ipc.ChainOrg {
 	o := ipc.ChainOrg{Spaces: slices.Clone(c.spaces), Groups: slices.Clone(c.groups)}
 	for _, id := range c.openOrder() {
 		x := c.sessions[id]
-		card := ipc.ChainCard{ID: id, Pinned: x.track.pinned, Parked: x.track.parked, Space: c.spaceOf(x), Group: c.groupOf(x)}
+		card := ipc.ChainCard{ID: id, Pinned: x.track.pinned, Parked: x.track.parked, Space: c.spaceOf(x), Group: c.groupOf(x), Lead: c.leadOf(x)}
 		if x.named {
 			card.Name = x.name
 		}
@@ -1183,7 +1183,7 @@ func (c *Core) restoreTarget(o ipc.ChainOrg) (t ipc.ChainOrg, kept map[string]bo
 
 // applyOrg makes the organisation t, which restoreTarget made: its spaces
 // and groups, made again with their ids should they be gone; then each of
-// its cards' pin or park, space, group and name, and their order, in the
+// its cards' pin or park, space, group, lead and name, and their order, in the
 // places the open sessions take, the closed ones keeping theirs. A group
 // of kept is numbered should another group beside it have its name. The
 // caller holds c.mu.
@@ -1198,6 +1198,11 @@ func (c *Core) applyOrg(t ipc.ChainOrg, kept map[string]bool) {
 	}
 	c.groups = slices.Clone(t.Groups)
 	c.fixGroups()
+	// Each card takes its own place: none goes with its lead's until all
+	// are placed, and then each goes under the lead it had (leads.go).
+	for _, card := range t.Cards {
+		c.setLead(c.sessions[card.ID], "", event.SourceUser)
+	}
 	for _, card := range t.Cards {
 		x := c.sessions[card.ID]
 		if x == nil {
@@ -1227,6 +1232,11 @@ func (c *Core) applyOrg(t ipc.ChainOrg, kept map[string]bool) {
 	for i, g := range c.groups {
 		if kept[g.ID] {
 			c.groups[i].Name = c.groupName(g.Name, g.ID, g.Parent, c.groupSpace(g.ID))
+		}
+	}
+	for _, card := range t.Cards {
+		if x := c.sessions[card.ID]; x != nil && card.Lead != "" && !c.isUnder(card.Lead, x) {
+			c.setLead(x, card.Lead, event.SourceUser)
 		}
 	}
 	full := c.fullOrder()

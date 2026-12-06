@@ -824,7 +824,14 @@ func (c *Core) undoStep(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 		c.steps.hist.finish(dir, top.ID, settled)
 		c.saveState()
 		c.journalStep(dir, top, before, before, ipc.ChoiceSettle)
+		// Taken as done, its session is under the lead it was then, too.
+		var frames []ipc.Frame
+		releaded := c.relead(dir, top)
+		if c.reseat(dir, top) || releaded {
+			frames = c.changes()
+		}
 		unlock()
+		c.publish(frames)
 		c.publishHistory()
 		res.Did = ipc.DidSettle
 		return res, nil
@@ -849,20 +856,41 @@ func (c *Core) undoStep(dir string, a ipc.UndoArgs) (ipc.UndoResult, error) {
 		unlock()
 		return res, nil
 	}
+	// A step that took its session out from under its lead puts it back
+	// under it first, so that it goes back among those under it, or takes
+	// it out again before it moves (leads.go).
+	var frames []ipc.Frame
+	if c.relead(dir, top) {
+		frames = c.changes()
+	}
 	unlock()
+	c.publish(frames)
 
 	done, err := eff.do(c, top)
 	if err != nil {
 		c.log.Warn("history", "dir", dir, "action", top.Label, "err", err)
+		if frames != nil {
+			c.mu.Lock()
+			c.relead(map[string]string{dirUndo: dirRedo, dirRedo: dirUndo}[dir], top)
+			frames = c.changes()
+			c.mu.Unlock()
+			c.publish(frames)
+		}
 		return res, err
 	}
 	c.mu.Lock()
+	// Back under its lead, where it was among those under it.
+	frames = nil
+	if c.reseat(dir, done) {
+		frames = c.changes()
+	}
 	done.Label = kind.labelOf(done)
 	done.Moved = time.Now().UTC().Truncate(time.Millisecond)
 	c.steps.hist.finish(dir, top.ID, done)
 	c.saveState()
 	c.journalStep(dir, done, before, c.whereIs(top.Session), a.Choice)
 	c.mu.Unlock()
+	c.publish(frames)
 	c.publishHistory()
 	c.log.Info("history", "dir", dir, "action", done.Label)
 	res.Label, res.Did = done.Label, ipc.DidUndo

@@ -84,14 +84,20 @@ func (c *Core) spaceOf(x *session) string {
 	return c.spaceKey(x.track.space)
 }
 
-// putInSpace puts x in space id ("" for the first), and reports whether
-// that moved it. The caller holds c.mu.
+// putInSpace puts x in space id ("" for the first), with those under it
+// (leads.go), and reports whether that moved it. The caller holds c.mu.
 func (c *Core) putInSpace(x *session, id string) bool {
 	id = c.spaceKey(id)
 	if c.spaceOf(x) == id {
 		return false
 	}
+	crew := c.crewOf(x.id)
 	c.record(x, event.Event{Source: event.SourceUser, Kind: event.UISpaced, Data: map[string]any{"space": id}})
+	for _, y := range c.sessions {
+		if crew[y.id] && c.spaceOf(y) != id {
+			c.record(y, event.Event{Source: event.SourceUser, Kind: event.UISpaced, Data: map[string]any{"space": id}})
+		}
+	}
 	return true
 }
 
@@ -261,6 +267,10 @@ func (c *Core) spaceOp(a ipc.SpaceArgs) (ipc.SpaceResult, error) {
 		c.mu.Unlock()
 		return ipc.SpaceResult{}, err
 	}
+	// Those under a lead go with it, and one moved without its lead comes
+	// out from under it (leads.go).
+	a.Sessions = c.rootsOf(a.Sessions)
+	loose := c.loosen(a.Sessions)
 	// A group goes with every session in it or in a group inside it, as
 	// they are now: one that joined it a moment ago, which the client
 	// asking may not have heard of yet, goes too.
@@ -321,6 +331,11 @@ func (c *Core) spaceOp(a ipc.SpaceArgs) (ipc.SpaceResult, error) {
 		named = gs[0]
 	}
 	name := c.groupNameOf(named)
+	data := map[string]map[string]any{}
+	for _, id := range moved {
+		data[id] = map[string]any{"from": from[id], "to": to}
+	}
+	c.keepLoose(loose, data)
 	frames := c.changes()
 	c.mu.Unlock()
 	c.publish(frames)
@@ -328,7 +343,7 @@ func (c *Core) spaceOp(a ipc.SpaceArgs) (ipc.SpaceResult, error) {
 		c.publishHeader()
 	}
 	c.recordEach(actSpace, moved, func(id string) map[string]any {
-		d := map[string]any{"from": from[id], "to": to}
+		d := data[id]
 		if chain, ok := left[id]; ok {
 			g := chain[len(chain)-1]
 			d["group"], d["group_name"], d["group_groups"] = g.ID, g.Name, shotOf(chain)

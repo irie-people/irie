@@ -268,15 +268,17 @@ private struct SessionList: View {
         }
     }
 
-    /// A group's cards, each with its helpers. Each card is drawn again only
-    /// when what it shows changed (SessionCard.==): a frame about one
-    /// session redraws one card, not the list.
+    /// A group's cards, each with its helpers, and the cards under it, if
+    /// it is a lead (CrewTree). Each card is drawn again only when what it
+    /// shows changed (SessionCard.==): a frame about one session redraws
+    /// one card, not the list.
     @ViewBuilder private func cards(_ g: SessionGroup, now: Date) -> some View {
-        let last = g.sessions.count - 1
-        ForEach(Array(g.sessions.enumerated()), id: \.element.id) { i, s in
+        let first = g.sessions.first?.id, last = g.sessions.last?.id
+        let crew = Crew(g.sessions, drawn: store.mode == .list)
+        ForEach(g.sessions.filter { crew.leads[$0.id] == nil }) { s in
             SessionCard(session: s, selected: s.id == store.selection && store.outsideSelection == nil,
                         picked: store.picked.contains(s.id),
-                        listFocused: listFocused, now: now, first: i == 0, last: i == last)
+                        listFocused: listFocused, now: now, first: s.id == first, last: s.id == last)
                 .equatable()
                 .id(CardPlace(group: g.id, session: s.id))
                 .dropRow(s.id)
@@ -287,6 +289,9 @@ private struct SessionList: View {
                 HelperRows(session: s)
                     .equatable()
                     .dropRow(s.id)
+            }
+            if crew.under[s.id] != nil {
+                CrewTree(lead: s.id, crew: crew, group: g.id, first: first, last: last, listFocused: listFocused, now: now)
             }
         }
     }
@@ -328,20 +333,28 @@ private struct GroupTree: View {
     var body: some View {
         // Its rail lights while a drop aims inside it (Drops.swift).
         let lit = store.drop?.lit == SessionGroup.userID(node.id) && store.drop?.same == false
+        // A card under a lead of the group is drawn under the lead's card.
+        let crew = Crew(node.items.compactMap(\.card))
         VStack(alignment: .leading, spacing: 6) {
             ForEach(node.items) { item in
                 switch item {
                 case let .card(s):
-                    SessionCard(session: s, selected: s.id == store.selection && store.outsideSelection == nil,
-                                picked: store.picked.contains(s.id), listFocused: listFocused, now: now,
-                                first: s.id == order.first?.id, last: s.id == order.last?.id)
-                        .equatable()
-                        .id(CardPlace(group: group, session: s.id))
-                        .dropRow(s.id)
-                    if HelperRows.has(s) {
-                        HelperRows(session: s)
+                    if crew.leads[s.id] == nil {
+                        SessionCard(session: s, selected: s.id == store.selection && store.outsideSelection == nil,
+                                    picked: store.picked.contains(s.id), listFocused: listFocused, now: now,
+                                    first: s.id == order.first?.id, last: s.id == order.last?.id)
                             .equatable()
+                            .id(CardPlace(group: group, session: s.id))
                             .dropRow(s.id)
+                        if HelperRows.has(s) {
+                            HelperRows(session: s)
+                                .equatable()
+                                .dropRow(s.id)
+                        }
+                        if crew.under[s.id] != nil {
+                            CrewTree(lead: s.id, crew: crew, group: group, first: order.first?.id, last: order.last?.id,
+                                     listFocused: listFocused, now: now)
+                        }
                     }
                 case let .group(sub):
                     let g = SessionGroup.of(sub)
@@ -364,6 +377,57 @@ private struct GroupTree: View {
         }
         // Faded while its header drags it.
         .opacity(store.draggingGroup == node.id ? 0.45 : 1)
+    }
+}
+
+/// The cards under a lead's card (Leads.swift): each with its helpers and
+/// the cards under it in turn, a step in, off a rail in the lead's colour
+/// that hangs from its card, as a group's cards hang from its header, so
+/// they read as the lead's, as its helpers do.
+@MainActor
+private struct CrewTree: View {
+    @Environment(Store.self) private var store
+    let lead: String
+    let crew: Crew
+    /// The group its cards' places name (CardPlace).
+    let group: String
+    /// The first and last cards of the list it is in, which the Move keys
+    /// walk.
+    let first: String?
+    let last: String?
+    let listFocused: Bool
+    let now: Date
+
+    var body: some View {
+        // Its rail lights while a drop aims under its lead (Drops.swift).
+        let lit = store.drop?.lit == Crew.litID(lead) && store.drop?.same == false
+        let ink = crew.byID[lead].flatMap { Look.agentInk($0) }
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(crew.under[lead] ?? []) { s in
+                SessionCard(session: s, selected: s.id == store.selection && store.outsideSelection == nil,
+                            picked: store.picked.contains(s.id), listFocused: listFocused, now: now,
+                            first: s.id == first, last: s.id == last)
+                    .equatable()
+                    .id(CardPlace(group: group, session: s.id))
+                    .dropRow(s.id)
+                if HelperRows.has(s) {
+                    HelperRows(session: s)
+                        .equatable()
+                        .dropRow(s.id)
+                }
+                if crew.under[s.id] != nil {
+                    CrewTree(lead: s.id, crew: crew, group: group, first: first, last: last, listFocused: listFocused, now: now)
+                }
+            }
+        }
+        .padding(.leading, ListLayout.indent)
+        // The rail hangs from the lead's card down past the last card
+        // under it.
+        .overlay(alignment: .leading) {
+            Capsule().fill(lit ? Theme.accent : (ink ?? Theme.muted).opacity(ink == nil ? 0.3 : 0.55)).frame(width: 2)
+                .padding(.leading, ListLayout.rail - 1).padding(.top, -6).padding(.bottom, 3)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -881,7 +945,7 @@ private struct GroupHeader: View {
 
     private var help: String {
         if group.id == SessionGroup.pinned {
-            return "Kept at hand, at the top. No close but yours of one alone reaches them: not Close Others, Close Below, Close All Finished nor close when done. Drag one out, or Unpin it, to put it back."
+            return "Kept at hand, at the top. No close but yours of one alone reaches them: not Close Others, Close Below, Close All Finished nor close when done, but for a card pinned only with the card it is under, which still closes when its work is through. Drag one out, or Unpin it, to put it back."
         }
         if group.id == SessionGroup.parked {
             return "Out of the way, and still running. Unpark one with its P button, z, or a drag out of Parked; ⌘Z takes back the last park."
@@ -1446,6 +1510,7 @@ private struct Actions: View {
         }
         Divider()
         GroupMenu(list: [session])
+        LeadMenu(list: [session])
         Divider()
         Button("Close") { store.close(session) }
         CloseManyItems(session: session)

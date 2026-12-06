@@ -90,6 +90,12 @@ enum GroupItem: Equatable, Identifiable {
         case let .group(g): SessionGroup.userID(g.id)
         }
     }
+
+    /// Its card, nil for a group.
+    var card: Session? {
+        if case let .card(s) = self { return s }
+        return nil
+    }
 }
 
 /// A group in a menu of groups: the group, and how far in it is.
@@ -466,6 +472,7 @@ extension Store {
                             rows[i].group = old.group
                             rows[i].pinned = old.pinned
                             rows[i].parked = old.parked
+                            rows[i].lead = old.lead
                         }
                     }
                 }

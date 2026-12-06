@@ -388,6 +388,8 @@ func (c *Core) spawnProfile(a ipc.SpawnArgs, named bool, profileName string, pro
 		if a.Top {
 			c.toTop(x.id)
 		}
+		// Then under the lead that started it (leads.go).
+		c.placeUnder(x.id, a)
 	}
 	if err == nil && pl.repo != "" {
 		c.addRecent(pl.repo)

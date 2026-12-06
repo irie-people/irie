@@ -43,6 +43,7 @@ extension Store {
                         rows[i].pinned = old.pinned
                         rows[i].parked = old.parked
                         rows[i].order = old.order
+                        rows[i].lead = old.lead
                     }
                 }
             }
@@ -134,8 +135,9 @@ extension Store {
     }
 
     /// Close All Finished: the core closes every session whose work is
-    /// through, but the pinned, the parked and another machine's, after one
-    /// question when commits of any of them have not landed (mayClose).
+    /// through, but the pinned, the parked (but for one only with its lead,
+    /// Leads.swift) and another machine's, after one question when commits
+    /// of any of them have not landed (mayClose).
     func closeFinished() {
         Task {
             let args = CloseArgs(finished: true, space: spaces.isEmpty ? nil : space)
@@ -413,9 +415,11 @@ struct PickedActions: View {
         if moves {
             Menu("Move") { SpaceItems(list: list) }
         }
-        // New Group, Move to Group and Move Out, for all of them.
+        // New Group, Move to Group and Move Out, for all of them, and Put
+        // Under and Take Out.
         GroupMenu(list: list)
-        if store.canPark || pins || moves || store.canGroup { Divider() }
+        LeadMenu(list: list)
+        if store.canPark || pins || moves || store.canGroup || store.canLead { Divider() }
         Button("Close \(n) Sessions") { store.closeMany(list) }
         Button("Deselect") { store.pickNone() }
     }

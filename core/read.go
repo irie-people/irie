@@ -19,7 +19,7 @@ import (
 
 // Commands are what a task bar takes after a colon (DESIGN §4.2), as the
 // error for an unknown one lists them.
-const Commands = ":rename NAME, :move [NAME], :close, :reopen, :undo, :redo, :setup [local|switch|anon|browser|privacy|vpn], :plugins, :models, :vpn [on|off|use VPN|lockdown on|off|time|PLACE], :rate good|bad, :route TASK, :bench [^HOST] [+PROFILE] [@REPO] TASK, :freeze [all], :thaw [all], :prio [REASON], :park, :unpark, :pin, :unpin, :group [NAME], :ungroup, :nest [NAME], :close others|below|finished, :fork [@TURN] [TASK], :write [TASK], :markets [TASK], :mail, :chat, :yoink [audio|720p] LINK, :jammin [spotify|music|files] [play|pause|next|previous], :open FILE[:LINE]"
+const Commands = ":rename NAME, :move [NAME], :close, :reopen, :undo, :redo, :setup [local|switch|anon|browser|privacy|vpn], :plugins, :models, :vpn [on|off|use VPN|lockdown on|off|time|PLACE], :rate good|bad, :route TASK, :bench [^HOST] [+PROFILE] [@REPO] TASK, :freeze [all], :thaw [all], :prio [REASON], :park, :unpark, :pin, :unpin, :group [NAME], :ungroup, :nest [NAME], :lead NAME, :unlead, :close others|below|finished, :fork [@TURN] [TASK], :write [TASK], :markets [TASK], :mail, :chat, :yoink [audio|720p] LINK, :jammin [spotify|music|files] [play|pause|next|previous], :open FILE[:LINE]"
 
 // builtCommands are Commands without the commands and :setup guides of
 // the plugins this build leaves out (DESIGN §4.17), as the error for an
@@ -115,6 +115,8 @@ type Step struct {
 	Session *Session
 	// Outside is the session outside Irie that :move brings in.
 	Outside *OutsideSession
+	// Lead is the session :lead puts Session under.
+	Lead *Session
 }
 
 // Read reads what a person typed, against what their client showed them,
@@ -395,6 +397,25 @@ func command(name, arg string, in InputArgs, v View) (Step, error) {
 			return Step{}, Errorf(CodeBadArgs, ":ungroup takes the selected session, which must be in a group.")
 		}
 		return step(OpGroup, GroupArgs{Do: GroupRemove, Sessions: []string{sel.ID}}, sel)
+	case name == OpLead && arg != "":
+		// :lead NAME puts the selected session under the session of that
+		// id or name, its lead (DESIGN §4.1, "Under a lead").
+		if sel == nil || sel.Host != "" {
+			return Step{}, Errorf(CodeBadArgs, ":lead takes the selected session, which must be one of this machine's.")
+		}
+		l := leadNamed(v.Sessions, arg, sel.ID)
+		if l == nil {
+			return Step{}, Errorf(CodeNotFound, "No other session of this machine's is %q, to go under.", arg)
+		}
+		st, _ := step(OpLead, LeadArgs{Sessions: []string{sel.ID}, Lead: l.ID}, sel)
+		st.Lead = l
+		return st, nil
+	case name == "unlead" && arg == "":
+		// :unlead takes the selected session out from under its lead.
+		if sel == nil || sel.Lead == "" {
+			return Step{}, Errorf(CodeBadArgs, ":unlead takes the selected session, which must be under a lead.")
+		}
+		return step(OpLead, LeadArgs{Sessions: []string{sel.ID}}, sel)
 	case name == "nest":
 		// :nest NAME puts the selected group, or the selected session's,
 		// with what it holds, inside the group of that name or path,
@@ -751,6 +772,15 @@ func Said(st Step, result any, err error) (InputResult, error) {
 		default:
 			r.Text = "Put " + name + " in the group " + in + "."
 		}
+	case OpLead:
+		switch {
+		case st.Lead == nil:
+			r.Text = "Took " + name + " out from under its lead. :undo puts it back."
+		case as[LeadResult](result).Steps == 0:
+			r.Did, r.Text = InputAnswered, name+" is under "+st.Lead.Name+" already."
+		default:
+			r.Text = "Put " + name + " under " + st.Lead.Name + ", which it now goes along with. :unlead takes it out."
+		}
 	default:
 		r.Text = "Done."
 	}
@@ -1005,4 +1035,22 @@ func SplitFilePos(name string, exists func(string) bool) (file string, line, col
 		}
 	}
 	return name, 0, 0
+}
+
+// leadNamed is the session :lead NAME goes under: this machine's session
+// with id or name q, else the best match of q's words (FindSession), never
+// self.
+func leadNamed(sessions []Session, q, self string) *Session {
+	var ours []Session
+	for _, s := range sessions {
+		if s.Host == "" && s.ID != self {
+			ours = append(ours, s)
+		}
+	}
+	for i, s := range ours {
+		if s.ID == q || strings.EqualFold(s.Name, q) {
+			return &ours[i]
+		}
+	}
+	return FindSession(ours, q)
 }

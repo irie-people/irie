@@ -207,7 +207,8 @@ extension Store {
     private var hold: DropModel.Hold? {
         if let g = draggingGroup { return .group(g) }
         guard let id = dragging, let s = sessions.first(where: { $0.id == id }), s.peerName == nil else { return nil }
-        return .cards(Array(heldCards), pinned: s.isPinned, parked: s.isParked, group: s.groupKey, repo: "repo:" + (s.repo ?? ""))
+        return .cards(Array(heldCards), pinned: s.isPinned, parked: s.isParked, group: s.groupKey, repo: "repo:" + (s.repo ?? ""),
+                      lead: s.leadKey)
     }
 
     /// Your groups, each with the group it is in.
@@ -215,16 +216,24 @@ extension Store {
         DropModel.Tree(parent: Dictionary(groups.map { ($0.id, $0.parentKey ?? "") }, uniquingKeysWith: { a, _ in a }))
     }
 
-    /// The list's rows as the sidebar draws them now, in order.
+    /// The list's rows as the sidebar draws them now, in order: the cards
+    /// under a lead just after it, each with those under it (Crew).
     func dropRows() -> [DropModel.Row] {
         var out: [DropModel.Row] = []
         let gs = drawnGroups
         let lastList = canGroup && mode == .list ? gs.last(where: { $0.bare || $0.userGroup != nil })?.id : nil
         func walk(_ node: GroupNode, _ chain: [String]) {
+            let crew = Crew(node.items.compactMap(\.card))
             for item in node.items {
                 switch item {
                 case let .card(s):
-                    out.append(DropModel.Row(id: s.id, kind: .card, section: DropModel.list, chain: chain, sessions: [s.id]))
+                    guard crew.leads[s.id] == nil else { continue }
+                    var block: [Session] = []
+                    crew.walk(s, into: &block)
+                    for c in block {
+                        out.append(DropModel.Row(id: c.id, kind: .card, section: DropModel.list, chain: chain, sessions: [c.id],
+                                                 leads: crew.leads[c.id] ?? []))
+                    }
                 case let .group(sub):
                     let g = SessionGroup.of(sub), open = isOpen(g)
                     out.append(DropModel.Row(id: g.id, kind: .header, section: DropModel.list, chain: open ? chain + [sub.id] : chain,
@@ -245,8 +254,10 @@ extension Store {
                     out.append(DropModel.Row(id: g.id, kind: .header, section: section, open: open, sessions: g.sessions.map(\.id)))
                 }
                 if open {
-                    for s in g.sessions {
-                        out.append(DropModel.Row(id: s.id, kind: .card, section: section, sessions: [s.id], peer: s.peerName != nil))
+                    let crew = Crew(g.sessions, drawn: mode == .list)
+                    for s in crew.drawn(g.sessions) {
+                        out.append(DropModel.Row(id: s.id, kind: .card, section: section, sessions: [s.id], peer: s.peerName != nil,
+                                                 leads: crew.leads[s.id] ?? []))
                     }
                 }
             }
@@ -261,7 +272,8 @@ extension Store {
         guard let hold else { return nil }
         let travel = dragStart.map { NSEvent.mouseLocation.x - $0.x } ?? 0
         return DropModel.landing(at: p, travel: travel, rows: dropRows(), frames: dropFrames, hold: hold, tree: dropTree,
-                                 rules: DropModel.Rules(canGroup: canGroup, canPin: canPin, canPark: canPark, listView: mode == .list),
+                                 rules: DropModel.Rules(canGroup: canGroup, canPin: canPin, canPark: canPark, listView: mode == .list,
+                                                        canLead: canLead),
                                  inset: ListLayout.inset, indent: ListLayout.indent)
     }
 
@@ -302,11 +314,16 @@ extension Store {
             return
         }
         guard let card, sessions.contains(where: { $0.id == card }) else { return }
+        // One under another the drag holds goes with it, as the cards under
+        // it do (Leads.swift).
         var cards = drawnGroups.flatMap(\.sessions).filter { held.contains($0.id) }
         if cards.isEmpty { cards = sessions.filter { held.contains($0.id) } }
+        cards.removeAll { c in leadChain(c.id).contains(where: held.contains) }
         guard !cards.isEmpty else { return }
         pickNone()
         switch l.place {
+        case let .lead(lead, before, after):
+            putUnder(cards, lead: lead, before: before, after: after)
         case let .pinned(before):
             place(cards, before: before) { $0.isPinned ? .reorder : .pin(true) }
         case let .parked(before):
@@ -336,6 +353,12 @@ extension Store {
         let was = sessions
         let ids = Set(cards.map(\.id))
         let ops = cards.map(op)
+        // One under a lead that goes anywhere but among those under it
+        // comes out from under it (Leads.swift).
+        let loose = Set(zip(cards, ops).filter { c, op in
+            if case .reorder = op { return comesOut(c, before: before) }
+            return false
+        }.map(\.0.id))
         preview { rows in
             var moved = rows.filter { ids.contains($0.id) }
             rows.removeAll { ids.contains($0.id) }
@@ -348,7 +371,7 @@ extension Store {
                     moved[i].parked = on
                     if on { moved[i].pinned = false }
                 case .reorder:
-                    break
+                    if loose.contains(moved[i].id) { moved[i].lead = nil }
                 }
             }
             let at = before.flatMap { b in rows.firstIndex { $0.id == b } }
@@ -365,7 +388,10 @@ extension Store {
                     } catch {
                         preview { rows in
                             for i in rows.indices {
-                                if let old = was.first(where: { $0.id == rows[i].id }) { rows[i].order = old.order }
+                                if let old = was.first(where: { $0.id == rows[i].id }) {
+                                    rows[i].order = old.order
+                                    rows[i].lead = old.lead
+                                }
                             }
                         }
                         say("Couldn’t move \(c.name): \(error.localizedDescription)", error: true)

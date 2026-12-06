@@ -75,6 +75,9 @@ const (
 	// UIReordered records that the user put a session elsewhere in the
 	// list, by dragging it or moving it up or down (DESIGN §4.1).
 	UIReordered = "ui.reordered"
+	// UILed records the session a session went under, its lead, or ""
+	// when it came out from under one (DESIGN §4.1, "Under a lead").
+	UILed = "ui.led"
 	// Outcomes teach the router how accurate each profile is (DESIGN §6.4):
 	// the user's rating of a session, and a task run again on a more
 	// accurate profile, which says the first session fell short. A
@@ -136,7 +139,7 @@ func init() {
 		SpawnRequested, SpawnFailed, SessionStarted, PromptSubmitted, ToolStarted, ToolFinished, ToolFailed,
 		InputNeeded, TurnEnded, TurnFailed, SubagentStarted, SubagentFinished, SessionEnded, PaneExited,
 		GateSet, GateHeld, GateReleased, FreezeOn, FreezeOff, PrioritySet, NoteQueued, NoteDelivered,
-		UIRenamed, UIParked, UIUnparked, UIPinned, UIUnpinned, UISubStopped, UISpaced, UIGrouped, UIClosed, UIReopened, UIUndo, UIRedo, UIShown, UIReordered,
+		UIRenamed, UIParked, UIUnparked, UIPinned, UIUnpinned, UISubStopped, UISpaced, UIGrouped, UILed, UIClosed, UIReopened, UIUndo, UIRedo, UIShown, UIReordered,
 		OutcomeRated, OutcomeEscalated, RouteFailover, DelegateTimedOut, RouteFallback, ModelSwitched, DogNudged, TrodSent, BoostOn, BoostOff, RestOn, RestOff, CacheRebuilt,
 		WorktreeDropped, WorktreeRestored,
 	} {

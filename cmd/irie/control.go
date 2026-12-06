@@ -56,6 +56,13 @@ const controlUsage = `  ` + brand.Slug + ` ctl freeze SESSION|--all          sto
   ` + brand.Slug + ` ctl nest GROUP [INTO]             put a group, with what it holds, inside
                                          another, by id, name or path, or with
                                          no INTO back at the top of the list
+  ` + brand.Slug + ` ctl lead LEAD [SESSION...]        put sessions under session LEAD, which
+                                         the sidebars draw them under, a step
+                                         in, as its helpers, and which they then
+                                         go along with: by id or name, or with
+                                         none the one this runs in
+  ` + brand.Slug + ` ctl unlead [SESSION...]           take sessions out from under their
+                                         leads, each just after its lead's
 `
 
 // ctlFreeze is `irie ctl freeze` (on) and `irie ctl thaw`.
@@ -301,6 +308,52 @@ func ctlUngroup(args []string) error {
 		return err
 	}
 	return ipc.Call(sock, 10*time.Second, ipc.OpGroup, ipc.GroupArgs{Do: ipc.GroupRemove, Sessions: ids}, nil)
+}
+
+// ctlLead is `irie ctl lead LEAD [SESSION...]`: the sessions go under the
+// session LEAD (DESIGN §4.1, "Under a lead"), as one step of the history.
+// With no session it puts the one it runs in under LEAD.
+func ctlLead(args []string) error {
+	if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+		return errors.New("usage: " + brand.Slug + " ctl lead LEAD [SESSION...]")
+	}
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	lead, err := groupTargets(sock, "lead", args[:1])
+	if err != nil {
+		return err
+	}
+	ids, err := groupTargets(sock, "lead", args[1:])
+	if err != nil {
+		return err
+	}
+	var r ipc.LeadResult
+	if err := ipc.Call(sock, 10*time.Second, ipc.OpLead, ipc.LeadArgs{Lead: lead[0], Sessions: ids}, &r); err != nil {
+		return err
+	}
+	fmt.Printf("under %s: %d moved\n", args[0], len(r.Sessions))
+	return nil
+}
+
+// ctlUnlead is `irie ctl unlead [SESSION...]`: the sessions come out from
+// under their leads, as one step of the history.
+func ctlUnlead(args []string) error {
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	ids, err := groupTargets(sock, "unlead", args)
+	if err != nil {
+		return err
+	}
+	var r ipc.LeadResult
+	if err := ipc.Call(sock, 10*time.Second, ipc.OpLead, ipc.LeadArgs{Sessions: ids}, &r); err != nil {
+		return err
+	}
+	fmt.Printf("%d taken out\n", len(r.Sessions))
+	return nil
 }
 
 // groupTargets are the sessions args name, by id or name, or with none the
