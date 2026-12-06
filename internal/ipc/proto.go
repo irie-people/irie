@@ -1969,7 +1969,8 @@ const (
 	FramePing = "ping"
 	// FrameCard asks the Mac app to show a card of Kind beside the session
 	// ID (OpCard), a code card with the file Path open at Line and Col when
-	// it has them. Only the app's subscriptions get it.
+	// it has them, a plugin's card with its web pane Pane at Address. Only
+	// the app's subscriptions get it.
 	FrameCard = "card"
 )
 
@@ -1991,6 +1992,8 @@ type Frame struct {
 	Path     string           `json:"path,omitempty"`     // card: a code card's file
 	Line     int              `json:"line,omitempty"`     // card: a code card's cursor line, from 1
 	Col      int              `json:"col,omitempty"`      // card: a code card's cursor column, from 1
+	Pane     string           `json:"pane,omitempty"`     // card: a plugin card's web pane, PLUGIN.PANE
+	Address  string           `json:"address,omitempty"`  // card: the page a plugin card opens, on its pane's origin
 
 	Conversation *Conversation `json:"conversation,omitempty"` // conversation
 	Screen       *Screen       `json:"screen,omitempty"`       // screen
@@ -2116,13 +2119,15 @@ func (f Frame) MarshalJSON() ([]byte, error) {
 		}{f.T, sc})
 	case FrameCard:
 		return json.Marshal(struct {
-			T    string `json:"t"`
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
-			Path string `json:"path,omitempty"`
-			Line int    `json:"line,omitempty"`
-			Col  int    `json:"col,omitempty"`
-		}{f.T, f.ID, f.Kind, f.Path, f.Line, f.Col})
+			T       string `json:"t"`
+			ID      string `json:"id"`
+			Kind    string `json:"kind"`
+			Path    string `json:"path,omitempty"`
+			Line    int    `json:"line,omitempty"`
+			Col     int    `json:"col,omitempty"`
+			Pane    string `json:"pane,omitempty"`
+			Address string `json:"address,omitempty"`
+		}{f.T, f.ID, f.Kind, f.Path, f.Line, f.Col, f.Pane, f.Address})
 	}
 	return nil, fmt.Errorf("ipc: unknown frame type %q", f.T)
 }

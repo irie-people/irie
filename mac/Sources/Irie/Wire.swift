@@ -272,11 +272,14 @@ struct Frame: Decodable {
     var notepad: Notepad?
     /// A card frame: show a card of this kind beside the session id
     /// (Rolodex.swift, `irie ctl card`); for a code card, the file to open
-    /// on it and the line and column to go to (`irie ctl open`).
+    /// on it and the line and column to go to (`irie ctl open`); for a
+    /// plugin's card, its web pane and the page of it to open.
     var kind: String?
     var path: String?
     var line: Int?
     var col: Int?
+    var pane: String?
+    var address: String?
 }
 
 /// What a snapshot says besides its rows.

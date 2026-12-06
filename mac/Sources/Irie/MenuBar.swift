@@ -319,6 +319,14 @@ struct IrieCommands: Commands {
                 ForEach(PaneKind.offered(f.plugins)) { k in
                     Button(k.title, action: run { store.newPane(k) })
                 }
+                // Each plugin's web pane, as a card of its own.
+                let webs = Store.panes(of: f.plugins).filter(\.isWeb)
+                if !webs.isEmpty {
+                    Divider()
+                    ForEach(webs) { p in
+                        Button(p.title, action: run { store.newPane(.plugin, pane: p) })
+                    }
+                }
             }
             .disabled(f.name == nil)
             // The palettes, yours after Irie's, Make a Theme, and the
