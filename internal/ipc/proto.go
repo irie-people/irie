@@ -480,6 +480,40 @@ type TrodHand struct {
 // one as it comes, so a new arch agent needs no change to any client.
 type ArchResult struct {
 	Agents []ArchAgent `json:"agents"`
+	Sleep  *ArchSleep  `json:"sleep,omitempty"` // their sleep, `irie ctl sleep`
+}
+
+// ArchSleep is the arch agents' sleep (DESIGN §4.11): once a night, in the
+// trod bot's hours (trod.start to trod.end) once the user has been away
+// trod.away, each gets better at his job with plain code and the local
+// models on this computer, at no tokens. A night job, such as Mikael's
+// training, runs in it through `irie ctl sleep --turn`.
+type ArchSleep struct {
+	Asleep bool      `json:"asleep"`          // they sleep now
+	Night  time.Time `json:"night"`           // the night it is, or the last one: when its hours start
+	Until  time.Time `json:"until"`           // when that night's hours end
+	Away   string    `json:"away,omitempty"`  // how long the user must have been away first, such as "15m"
+	Idle   string    `json:"idle,omitempty"`  // since the user's last keyboard or mouse input, when read
+	Model  string    `json:"model,omitempty"` // the local model they sleep with, "" for the best that fits
+	// Turn is the night job that has the machine now, when one has: one at
+	// a time, so two never load models at once.
+	Turn     *SleepTurn `json:"turn,omitempty"`
+	Sleepers []Sleeper  `json:"sleepers"` // each arch agent and night job, and his last night
+}
+
+// SleepTurn is the night job that has the turn on the machine.
+type SleepTurn struct {
+	Name  string    `json:"name"`
+	PID   int       `json:"pid,omitempty"`
+	Since time.Time `json:"since"`
+}
+
+// Sleeper is an arch agent, or a night job, in their sleep.
+type Sleeper struct {
+	Name  string    `json:"name"`           // gabriel, raphael and raguel, or a night job's name
+	Job   bool      `json:"job,omitempty"`  // a night job run by `irie ctl sleep --turn`, not the core
+	Night time.Time `json:"night,omitzero"` // the night he last slept
+	Note  string    `json:"note,omitempty"` // what came of it, in a line
 }
 
 // ArchAgent is one arch agent as a client shows him.

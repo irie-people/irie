@@ -69,6 +69,7 @@ var archTable = map[string]archEntry{
 			{Key: "arch.raphael.every", Kind: ipc.ArchDuration, Label: "Look over your Mac every", Help: "0s for only when you ask. " + brand.Raffi + " looks in the background, so your work comes first."},
 			{Key: "arch.raphael.known", Kind: ipc.ArchLines, Label: "Startup items you know", Help: "By label, plist or program: " + brand.Raffi + " no longer flags them. It's mine adds one."},
 			{Key: "arch.raphael.rest", Kind: ipc.ArchBool, Label: "Rest idle cards while memory is short", Help: "Their agents end and the cards stay, conversation and all. Opening one, or a message to it, starts its agent again."},
+			{Key: "arch.raphael.lessons", Kind: ipc.ArchBool, Label: "Draft lessons in " + brand.His + " sleep", Help: "Once a night while you’re away, a local model on this computer drafts lessons from what agents failed at most, for you to keep or turn down. It costs no tokens, and waits while lessons of " + brand.His + " wait for your word."},
 		},
 		now: (*Core).raphaelNow,
 	},
@@ -89,6 +90,9 @@ func (c *Core) archList() ipc.ArchResult {
 			}
 		}
 		r.Agents = append(r.Agents, ag)
+	}
+	if c.paths.State != "" {
+		r.Sleep = c.sleepReport(time.Now())
 	}
 	return r
 }

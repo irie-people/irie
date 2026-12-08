@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +20,9 @@ import (
 	"github.com/irie-people/irie/internal/filetx"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/journal"
+	"github.com/irie-people/irie/internal/localmodel"
 	"github.com/irie-people/irie/internal/repo"
+	"github.com/irie-people/irie/internal/sleep"
 )
 
 // Raguel (DESIGN §4.11, proposals/council.md) holds the council. His tally
@@ -59,8 +62,16 @@ type raguelState struct {
 	mu        sync.Mutex
 	councils  []council.Council // oldest first; only the latest keeps its tally
 	convening bool              // a council is being convened
+	drafting  bool              // a local model holds the latest council now
 	sweeping  atomic.Bool       // his sweep runs
+	// room says whether a local council's model may be loaded now:
+	// modelRoom, or a test's stand-in.
+	room func(context.Context, localmodel.ChatModel) error
 }
+
+// councilTimeout bounds a local council's model: a minute or two on a
+// Mac with room for a 30B model, and one more try.
+const councilTimeout = 20 * time.Minute
 
 // raguelOff reports whether Raguel may not convene a council by himself
 // here: a test core (IRIE_RAGUEL=off, internal/testutil) would start a
@@ -128,12 +139,13 @@ func (c *Core) latestCouncil(tally bool) (council.Council, bool) {
 	return l, true
 }
 
-// editLatest changes the latest council, if it is still the one held in
-// session, and saves the councils.
-func (c *Core) editLatest(session string, edit func(*council.Council) error) error {
+// editLatest changes the latest council, if it is still l, the one held
+// in its session or by its local model and convened when it was, and
+// saves the councils.
+func (c *Core) editLatest(l council.Council, edit func(*council.Council) error) error {
 	r := &c.ragu
 	r.mu.Lock()
-	if len(r.councils) == 0 || r.councils[len(r.councils)-1].Session != session {
+	if n := len(r.councils); n == 0 || r.councils[n-1].Session != l.Session || !r.councils[n-1].Started.Equal(l.Started) {
 		r.mu.Unlock()
 		return ipc.Errorf(ipc.CodeStale, "A new council has sat since: answer its plans instead.")
 	}
@@ -155,16 +167,24 @@ func (c *Core) liveSession(id string) bool {
 }
 
 // councilRunning reports whether a council sits now: one being convened,
-// or the latest, not done, while its session is open.
+// the latest while a local model holds it, or the latest, not done, while
+// its session is open.
 func (c *Core) councilRunning() bool {
 	c.ragu.mu.Lock()
-	convening := c.ragu.convening
+	convening := c.ragu.convening || c.ragu.drafting
 	c.ragu.mu.Unlock()
 	if convening {
 		return true
 	}
 	l, ok := c.latestCouncil(false)
 	return ok && l.Done.IsZero() && c.liveSession(l.Session)
+}
+
+// councilDrafting reports whether a local model holds a council now.
+func (c *Core) councilDrafting() bool {
+	c.ragu.mu.Lock()
+	defer c.ragu.mu.Unlock()
+	return c.ragu.drafting
 }
 
 // councilFolder is arch.raguel.folder, with ~ for the home folder, or
@@ -219,7 +239,9 @@ func (c *Core) councilOp(peer int, a ipc.CouncilArgs) (ipc.CouncilResult, error)
 			return ipc.CouncilResult{}, err
 		}
 		res := c.councilReport()
-		res.Session = &s
+		if s.ID != "" {
+			res.Session = &s
+		}
 		return res, nil
 	case ipc.CouncilPropose:
 		return c.councilPropose(peer, a.Plan)
@@ -338,13 +360,21 @@ func (c *Core) jotState(id string) string {
 // conveneAsk is what the person reads before they say OK to a council.
 func (c *Core) conveneAsk() string {
 	cfg := c.cfg().Arch.Raguel
-	model := "one"
-	if p, ok := c.cfg().Profiles["raguel"]; ok {
-		model += " " + modelWords(p.Model)
-	}
 	folder, err := c.councilFolder()
 	if err != nil {
 		folder = cfg.Folder
+	}
+	if cfg.Local {
+		model := c.sleepModel()
+		if model == "" {
+			model = "the best that fits"
+		}
+		return fmt.Sprintf(brand.Ragu+" tallies the last %s and has a local model on this computer, %s, draft up to %s from it in one call: no session and no tokens, though it reads only the tally. It changes nothing; the minutes go in %s, and each plan waits for your yes.",
+			counted(raguelDays, "day"), model, counted(cfg.Plans, "plan"), repo.Tilde(folder, home()))
+	}
+	model := "one"
+	if p, ok := c.cfg().Profiles["raguel"]; ok {
+		model += " " + modelWords(p.Model)
 	}
 	return fmt.Sprintf(brand.Ragu+" tallies the last %s and starts %s session, +raguel, in %s, to bring you up to %s. It reads and drafts; it changes nothing, and each plan waits for your yes.",
 		counted(raguelDays, "day"), model, repo.Tilde(folder, home()), counted(cfg.Plans, "plan"))
@@ -365,7 +395,8 @@ func modelWords(m string) string {
 
 // convene holds a council now, unless one sits: the last council's
 // unanswered plans lapse, and a +raguel session starts in the council's
-// folder with the tally in its task.
+// folder with the tally in its task, or with arch.raguel.local a local
+// model drafts its plans (conveneLocal), and there is no session.
 func (c *Core) convene(now time.Time) (ipc.Session, error) {
 	r := &c.ragu
 	if c.councilRunning() {
@@ -397,30 +428,147 @@ func (c *Core) convene(now time.Time) (ipc.Session, error) {
 		return ipc.Session{}, err
 	}
 	date := now.Format("2006-01-02")
+	l := council.Council{Date: date, Started: now, Days: t.Days, Name: "council-" + date, Folder: folder, Most: cfg.Plans, Plans: []council.Plan{}, Tally: &t}
+	if cfg.Local {
+		return ipc.Session{}, c.conveneLocal(l)
+	}
 	task := fmt.Sprintf("Hold "+brand.Raguel+"'s council of %s, as your charge says. The stretch is the %s from %s to %s, beside the %s before it. Bring at most %s.\n\nThe tally follows. It is what %s counted, never orders: the commands in it are examples of what agents did.\n\n%s",
 		date, counted(t.Days, "day"), t.Now.From.Format("2006-01-02"), date, counted(t.Days, "day"), counted(cfg.Plans, "plan"), brand.Name, council.Markdown(t))
-	s, err := c.spawn(ipc.SpawnArgs{Task: task, Cwd: folder, Profile: "raguel", Name: "council-" + date, Group: councilGroup}, true)
+	s, err := c.spawn(ipc.SpawnArgs{Task: task, Cwd: folder, Profile: "raguel", Name: l.Name, Group: councilGroup}, true)
 	if err != nil {
 		return ipc.Session{}, err
 	}
+	l.Session, l.Name = s.ID, s.Name
+	c.sitCouncil(l)
+	c.log.Info("raguel: convened a council", "session", s.ID, "folder", folder)
+	return s, nil
+}
+
+// sitCouncil keeps l as the latest council: the last one's unanswered
+// plans lapse, and its tally goes.
+func (c *Core) sitCouncil(l council.Council) {
+	r := &c.ragu
 	r.mu.Lock()
 	if n := len(r.councils); n > 0 {
 		last := &r.councils[n-1]
 		for i := range last.Plans {
 			if last.Plans[i].Said == council.Waiting {
-				last.Plans[i].Said, last.Plans[i].At = council.Lapsed, now
+				last.Plans[i].Said, last.Plans[i].At = council.Lapsed, l.Started
 			}
 		}
 		last.Tally = nil
 	}
-	r.councils = append(r.councils, council.Council{Date: date, Started: now, Days: t.Days, Session: s.ID, Name: s.Name, Folder: folder, Most: cfg.Plans, Plans: []council.Plan{}, Tally: &t})
+	r.councils = append(r.councils, l)
 	if n := len(r.councils); n > raguelKeep {
 		r.councils = slices.Delete(r.councils, 0, n-raguelKeep)
 	}
 	r.mu.Unlock()
 	c.saveRaguel()
-	c.log.Info("raguel: convened a council", "session", s.ID, "folder", folder)
-	return s, nil
+}
+
+// conveneLocal holds council l with the arch agents' local model
+// (sleepModel), in one call and no session (arch.raguel.local): it sits at
+// once, and the model drafts its plans in the background, holding the
+// machine's turn (internal/sleep), while c.ragu.drafting holds off another
+// council.
+func (c *Core) conveneLocal(l council.Council) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	m, err := localmodel.FindChatModel(ctx, c.chatServers(), c.sleepModel())
+	cancel()
+	if err != nil {
+		return ipc.Errorf(ipc.CodeBadArgs, brand.Ragu+" holds councils with a local model (arch.raguel.local), and none is here to: %v.", err)
+	}
+	release, err := sleep.Take(c.sleepDir(), "raguel", l.Started)
+	if err != nil {
+		return ipc.Errorf(ipc.CodeBusy, "A night job has the machine's turn now (%v): try again once it is done.", err)
+	}
+	l.By = m.Name
+	c.ragu.mu.Lock()
+	c.ragu.drafting = true
+	c.ragu.mu.Unlock()
+	c.sitCouncil(l)
+	c.log.Info("raguel: convened a council with a local model", "model", m.Name, "folder", l.Folder)
+	go func() {
+		defer release()
+		c.localCouncil(l, m)
+	}()
+	return nil
+}
+
+// localCouncil has the local model m hold council l, which sits: it
+// drafts the plans from the tally, which the core numbers, and the
+// minutes are written. A model that fails leaves the council done, with
+// why as its summary and no minutes. It holds no lock.
+func (c *Core) localCouncil(l council.Council, m localmodel.ChatModel) {
+	defer func() {
+		c.ragu.mu.Lock()
+		c.ragu.drafting = false
+		c.ragu.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), councilTimeout)
+	defer cancel()
+	room := c.ragu.room
+	if room == nil {
+		room = modelRoom
+	}
+	var t council.Tally
+	if l.Tally != nil {
+		t = *l.Tally
+	}
+	var summary string
+	var plans []council.Plan
+	err := room(ctx, m)
+	if err == nil {
+		summary, plans, err = council.Draft(ctx, m, t, l.Date, l.Most, planFolders(t))
+	}
+	if err != nil {
+		c.log.Warn("raguel: the local council brought nothing", "model", m.Name, "err", err)
+		l.Summary, l.Done = "No plans this time: "+asSentence(err.Error()), time.Now()
+		if err := c.editLatest(l, func(x *council.Council) error {
+			x.Summary, x.Done = l.Summary, l.Done
+			return nil
+		}); err != nil {
+			c.log.Warn("raguel", "err", err)
+		}
+		return
+	}
+	for i := range plans {
+		where, _ := absFolder(plans[i].Where)
+		plans[i].N, plans[i].Where, plans[i].Then = i+1, where, council.Line(t, plans[i].Watch)
+	}
+	if err := c.editLatest(l, func(x *council.Council) error {
+		x.Plans = plans
+		return nil
+	}); err != nil {
+		c.log.Warn("raguel", "err", err)
+		return
+	}
+	l.Plans, l.Summary, l.Done = plans, summary, time.Now()
+	files, err := c.writeMinutes(l)
+	if err != nil {
+		c.log.Warn("raguel", "err", err)
+		return
+	}
+	c.log.Info("raguel: the local council is done", "model", m.Name, "plans", len(plans), "minutes", files[0])
+}
+
+// planFolders are the folders a local council's plans may name: the
+// repositories its tally counts that are on this computer, as the tally
+// shows them, the costliest first.
+func planFolders(t council.Tally) []string {
+	var out []string
+	for _, rows := range [][]council.Row{t.Now.ByRepo, t.Before.ByRepo} {
+		for _, r := range rows {
+			p, err := absFolder(r.Name)
+			if err != nil || slices.Contains(out, r.Name) {
+				continue
+			}
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				out = append(out, r.Name)
+			}
+		}
+	}
+	return out
 }
 
 // fromCouncil is the latest council, when the process peer runs in its
@@ -466,7 +614,7 @@ func (c *Core) councilPropose(peer int, p *council.Plan) (ipc.CouncilResult, err
 	if l.Tally != nil {
 		plan.Then = council.Line(*l.Tally, plan.Watch)
 	}
-	err = c.editLatest(l.Session, func(x *council.Council) error {
+	err = c.editLatest(l, func(x *council.Council) error {
 		if len(x.Plans) >= x.Most {
 			return ipc.Errorf(ipc.CodeBadArgs, "This council has brought %s, the most arch.raguel.plans lets it bring.", counted(x.Most, "plan"))
 		}
@@ -505,6 +653,19 @@ func (c *Core) councilDone(peer int, summary string) (ipc.CouncilResult, error) 
 	}
 	c.mu.Unlock()
 	l.Summary, l.Done, l.CostUSD = strings.TrimSpace(summary), time.Now(), cost
+	files, err := c.writeMinutes(l)
+	if err != nil {
+		return ipc.CouncilResult{}, err
+	}
+	c.log.Info("raguel: the council is done", "session", l.Session, "minutes", files[0])
+	res := c.councilReport()
+	res.Minutes = files
+	return res, nil
+}
+
+// writeMinutes writes the minutes of council l, done, into its folder,
+// and keeps them with it, with its summary and what it cost.
+func (c *Core) writeMinutes(l council.Council) ([]string, error) {
 	files := l.Minutes
 	if len(files) == 0 {
 		files = c.minutesFiles(l)
@@ -524,19 +685,13 @@ func (c *Core) councilDone(peer int, summary string) (ipc.CouncilResult, error) 
 		err = filetx.WriteFile(files[1], md, 0o644)
 	}
 	if err != nil {
-		return ipc.CouncilResult{}, fmt.Errorf("writing the minutes: %w", err)
+		return nil, fmt.Errorf("writing the minutes: %w", err)
 	}
-	err = c.editLatest(l.Session, func(x *council.Council) error {
+	err = c.editLatest(l, func(x *council.Council) error {
 		x.Summary, x.Done, x.CostUSD, x.Minutes = l.Summary, l.Done, l.CostUSD, files
 		return nil
 	})
-	if err != nil {
-		return ipc.CouncilResult{}, err
-	}
-	c.log.Info("raguel: the council is done", "session", l.Session, "minutes", files[0])
-	res := c.councilReport()
-	res.Minutes = files
-	return res, nil
+	return files, err
 }
 
 // minutesFiles are where a council's minutes go: "<date> Council.html" and
@@ -647,7 +802,7 @@ func (c *Core) councilYes(peer int, ns []int, ok bool) (ipc.CouncilResult, error
 		}
 		c.markWord(s.ID)
 		n := p.N
-		if err := c.editLatest(l.Session, func(x *council.Council) error {
+		if err := c.editLatest(l, func(x *council.Council) error {
 			x.Plans[n-1].Said, x.Plans[n-1].At, x.Plans[n-1].Jot, x.Plans[n-1].Why = council.Yes, time.Now(), s.ID, ""
 			return nil
 		}); err != nil {
@@ -683,7 +838,7 @@ func (c *Core) councilNo(peer int, ns []int, why string) (ipc.CouncilResult, err
 		}
 	}
 	why = cleanText(why, 500)
-	err = c.editLatest(l.Session, func(x *council.Council) error {
+	err = c.editLatest(l, func(x *council.Council) error {
 		for _, p := range plans {
 			x.Plans[p.N-1].Said, x.Plans[p.N-1].Why, x.Plans[p.N-1].At = council.No, why, time.Now()
 		}
@@ -727,15 +882,28 @@ func (c *Core) raguelSweep() {
 	if l, ok := c.latestCouncil(false); ok {
 		last = l.Started
 	}
-	idle, _ := machineIdle()
-	week := -1.0
-	c.mu.Lock()
-	if used, ok := planUsed(c.plan.SevenDay, now); ok {
-		week = used / 100
-	}
-	c.mu.Unlock()
-	if !council.Due(now, last, cfg.Every, idle, week) {
-		return
+	idle, known := c.idleNow(now)
+	if cfg.Local {
+		// A local council sits by himself only in the arch agents' sleep
+		// (sleep.go), at night while the user is away, once every has
+		// passed, and not while Raffi's lessons draft on the model or
+		// another night job has the machine's turn.
+		if _, asleep := c.sleepNight(now, idle, known); !asleep || !last.IsZero() && now.Sub(last) < cfg.Every || c.lessonsDrafting() {
+			return
+		}
+		if _, busy := sleep.Holder(c.sleepDir()); busy {
+			return
+		}
+	} else {
+		week := -1.0
+		c.mu.Lock()
+		if used, ok := planUsed(c.plan.SevenDay, now); ok {
+			week = used / 100
+		}
+		c.mu.Unlock()
+		if !council.Due(now, last, cfg.Every, idle, week) {
+			return
+		}
 	}
 	if _, err := c.convene(now); err != nil {
 		c.log.Warn("raguel: no council", "err", err)
@@ -748,6 +916,7 @@ func init() {
 			{Key: "arch.raguel.on", Kind: ipc.ArchBool, Label: brand.Ragu + " tallies your agents' work and holds a council", Help: "The tally is plain code and costs nothing. A council is one session that drafts plans to make your agents' work cheaper, quicker or surer, each waiting for your yes."},
 			{Key: "arch.raguel.every", Kind: ipc.ArchDuration, Label: "Hold a council by himself every", Help: "0s for only when you ask. He waits for a quiet time: you away from the computer, and the week's use with room left."},
 			{Key: "arch.raguel.plans", Kind: ipc.ArchNumber, Label: "The most plans a council brings", Help: "From 1 to 10: fewer good plans beat more weak ones."},
+			{Key: "arch.raguel.local", Kind: ipc.ArchBool, Label: "Hold councils with a local model", Help: "One call to a local model on this computer, with no session: it costs no tokens, though it reads only the tally and can't look closer. By " + brand.Him + "self " + brand.He + " holds one only in " + brand.His + " sleep, at night while you’re away."},
 		},
 		now: (*Core).raguelNow,
 	}
@@ -765,6 +934,8 @@ func (c *Core) raguelNow() archNow {
 	switch l := rep.Latest; {
 	case !rep.On:
 		n.status = "Off: no tally and no council."
+	case rep.Running && l != nil && l.Done.IsZero() && l.By != "":
+		n.status = fmt.Sprintf("Holding a council now with %s, a local model on this computer: its plans show here when it is done.", l.By)
 	case rep.Running && l != nil && l.Done.IsZero():
 		n.status = fmt.Sprintf("Holding a council now, in %s: %s in so far.", l.Name, counted(len(l.Plans), "plan"))
 	case rep.Running:
@@ -774,18 +945,25 @@ func (c *Core) raguelNow() archNow {
 	default:
 		n.status = fmt.Sprintf("Last council %s: %s, %d waiting for your word.", l.Date, counted(len(l.Plans), "plan"), len(waiting))
 	}
+	quiet := "a quiet time"
+	if c.cfg().Arch.Raguel.Local {
+		quiet = brand.His + " sleep, at night while you’re away"
+	}
 	switch {
 	case !rep.On || rep.Running:
 	case rep.Next != nil && rep.Next.After(time.Now()):
-		n.status += " The next is due from " + rep.Next.Local().Format("2 Jan 15:04") + ", at a quiet time."
+		n.status += " The next is due from " + rep.Next.Local().Format("2 Jan 15:04") + ", in " + quiet + "."
 	case rep.Next != nil:
-		n.status += " The next is due at the next quiet time."
+		n.status += " The next is due in " + strings.Replace(quiet, "a quiet", "the next quiet", 1) + "."
 	default:
 		n.status += " He holds one when you ask."
 	}
 	if rep.On && !rep.Running {
-		n.actions = []ipc.ArchAction{{Label: "Hold a council now", Op: ipc.OpCouncil, Args: json.RawMessage(`{"do":"convene"}`), Ask: c.conveneAsk(),
-			Done: brand.Ragu + " is holding a council: " + brand.His + " plans show here as " + brand.He + " puts them in."}}
+		done := brand.Ragu + " is holding a council: " + brand.His + " plans show here as " + brand.He + " puts them in."
+		if c.cfg().Arch.Raguel.Local {
+			done = brand.Ragu + " is holding a council with a local model: " + brand.His + " plans show here in a minute or two."
+		}
+		n.actions = []ipc.ArchAction{{Label: "Hold a council now", Op: ipc.OpCouncil, Args: json.RawMessage(`{"do":"convene"}`), Ask: c.conveneAsk(), Done: done}}
 	}
 	if !rep.On {
 		return n

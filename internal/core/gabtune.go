@@ -459,9 +459,8 @@ func (c *Core) maybeTune(now time.Time, st gabState, g config.Gabriel) {
 	if !g.On || !g.Tune || gabrielOff() || !proc.CanBackground || g.Busy > 0 && g.Calm > 0 {
 		return
 	}
-	n := c.cfg().Trod
-	night, _, in := n.Shift(now)
-	if !in || n.Away > 0 && st.idleKnown && st.idle < n.Away {
+	night, asleep := c.sleepNight(now, st.idle, st.idleKnown)
+	if !asleep {
 		return
 	}
 	c.mu.Lock()

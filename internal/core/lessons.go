@@ -150,7 +150,7 @@ func (c *Core) lessonsOp(peer int, a ipc.LessonsArgs) (ipc.LessonsResult, error)
 				return ipc.LessonsResult{}, ipc.Errorf(ipc.CodeBadArgs, "%s Say OK to it first.", draftAsk(days))
 			}
 			asked, _ := c.agentOf(peer)
-			if err := c.draftLessons(days, a.Model, a.Journal, asked); err != nil {
+			if err := c.draftLessons(days, a.Model, a.Journal, asked, time.Time{}, nil); err != nil {
 				return ipc.LessonsResult{}, err
 			}
 			return c.lessonsReport(), nil
@@ -267,20 +267,34 @@ func keepAsk(b lessons.Book, ns []int) string {
 
 // draftLessons has a local model draft lessons from the evidence of the
 // last days, in the background, and keeps them waiting for the user's
-// word; asked is the session that asked for them, "" for the user. One
-// draft runs at a time.
-func (c *Core) draftLessons(days int, model string, journalOnly bool, asked string) error {
+// word; asked is the session that asked for them, "" for the user. night
+// is the night of Raffi's sleep when he drafts by himself, which the book
+// keeps at once, so he drafts once that night whatever comes of it, and
+// zero when someone asked. done, when set, is called once the draft ends,
+// or at once if none starts. One draft runs at a time.
+func (c *Core) draftLessons(days int, model string, journalOnly bool, asked string, night time.Time, done func()) error {
+	if done == nil {
+		done = func() {}
+	}
 	st := &c.lessons
 	st.mu.Lock()
 	if st.drafting {
 		st.mu.Unlock()
+		done()
 		return ipc.Errorf(ipc.CodeBusy, "A draft is under way: its lessons show in `%s ctl lessons` and "+brand.Raffi+"'s row when it is done.", brand.Slug)
 	}
 	st.drafting = true
-	kept := st.book.Texts()
+	if !night.IsZero() {
+		st.book.Night = night
+	}
+	kept, turned := st.book.Texts(), slices.Clone(st.book.Turned)
 	st.mu.Unlock()
+	if !night.IsZero() {
+		c.saveLessons()
+	}
 	servers := c.chatServers() // none while local models are off here (localhere.go)
 	go func() {
+		defer done()
 		now := time.Now()
 		ev, err := lessons.Gather(c.paths.Journal(), now.Add(-time.Duration(days)*24*time.Hour), now, !journalOnly)
 		read := err == nil
@@ -299,7 +313,7 @@ func (c *Core) draftLessons(days int, model string, journalOnly bool, asked stri
 					room = modelRoom
 				}
 				if err = room(ctx, m); err == nil {
-					drafts, err = lessons.Draft(ctx, m, ev, kept, now)
+					drafts, err = lessons.Draft(ctx, m, ev, kept, turned, now)
 				}
 			}
 			cancel()
@@ -308,6 +322,9 @@ func (c *Core) draftLessons(days int, model string, journalOnly bool, asked stri
 		switch {
 		case err == nil:
 			st.book.Take(drafts, ev, by, asked, now)
+		case read && !night.IsZero() && errors.Is(err, lessons.ErrNothing):
+			// A night with nothing to learn from is no problem to show.
+			st.book.Watch(ev)
 		case read:
 			st.book.Watch(ev)
 			fallthrough
@@ -317,9 +334,51 @@ func (c *Core) draftLessons(days int, model string, journalOnly bool, asked stri
 		st.drafting = false
 		st.mu.Unlock()
 		c.saveLessons()
-		c.log.Info("lessons: drafted", "lessons", len(drafts), "by", by, "kinds", len(ev.Kinds), "transcripts", ev.Transcripts, "err", err)
+		c.log.Info("lessons: drafted", "lessons", len(drafts), "by", by, "kinds", len(ev.Kinds), "transcripts", ev.Transcripts, "night", !night.IsZero(), "err", err)
 	}()
 	return nil
+}
+
+// lessonsDrafting reports whether a draft of lessons is under way.
+func (c *Core) lessonsDrafting() bool {
+	c.lessons.mu.Lock()
+	defer c.lessons.mu.Unlock()
+	return c.lessons.drafting
+}
+
+// lessonsNight is Raffi's sleep (sleep.go): once a night while the user
+// is away, he drafts lessons by himself from the last lessonsDays, with
+// the arch agents' local model (sleepModel, arch.raphael.lessons). He
+// lets a night go by while lessons of his wait for the user's word, so
+// drafts never pile up unread, while Ragu's council drafts on the same
+// model or another night job has the machine's turn, and where no local
+// model runs on this computer. It holds no lock.
+func (c *Core) lessonsNight(now time.Time) {
+	if !c.cfg().Arch.Raphael.Lessons || c.paths.State == "" {
+		return
+	}
+	night, _, in := c.cfg().Trod.Shift(now)
+	if !in {
+		return
+	}
+	st := &c.lessons
+	st.mu.Lock()
+	skip := st.drafting || !st.book.Night.Before(night) || len(st.book.Waiting()) > 0
+	st.mu.Unlock()
+	if skip || c.councilDrafting() || len(c.chatServers()) == 0 {
+		return
+	}
+	idle, known := c.idleNow(now)
+	if _, asleep := c.sleepNight(now, idle, known); !asleep {
+		return
+	}
+	release, ok := c.takeTurn("raphael", now)
+	if !ok {
+		return
+	}
+	if err := c.draftLessons(lessonsDays, c.sleepModel(), false, "", night, release); err != nil {
+		c.log.Warn("lessons: no draft tonight", "err", err)
+	}
 }
 
 // modelRoom says whether the local model m may be loaded now to draft:

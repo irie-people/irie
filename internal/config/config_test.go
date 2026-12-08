@@ -152,7 +152,7 @@ func TestDefaultsMatchDesign(t *testing.T) {
 	if want := (Arch{
 		Mikael:  Mikael{On: true, Door: true, Good: []string{}},
 		Gabriel: Gabriel{On: true, Outside: true, Away: 5 * time.Minute, Word: 10 * time.Minute, Heavy: 50, Spare: GabrielSpare(), Boost: time.Hour, Guard: true, Tune: true},
-		Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true},
+		Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true, Lessons: true},
 		Raguel:  Raguel{On: true, Every: 0, Plans: 5, Folder: ""},
 	}); !reflect.DeepEqual(c.Arch, want) {
 		t.Errorf("arch = %+v, want %+v", c.Arch, want)
@@ -956,11 +956,11 @@ func TestArchGabrielFromTheFile(t *testing.T) {
 }
 
 func TestArchRaguelFromTheFile(t *testing.T) {
-	c, err := Load(writeFile(t, "[arch.raguel]\nevery = \"168h\"\nplans = 3\nfolder = \"~/Notes/Council\"\n"))
+	c, err := Load(writeFile(t, "[arch.raguel]\nevery = \"168h\"\nplans = 3\nfolder = \"~/Notes/Council\"\nlocal = true\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Raguel{On: true, Every: 168 * time.Hour, Plans: 3, Folder: "~/Notes/Council"}); c.Arch.Raguel != want {
+	if want := (Raguel{On: true, Every: 168 * time.Hour, Plans: 3, Folder: "~/Notes/Council", Local: true}); c.Arch.Raguel != want {
 		t.Errorf("arch.raguel = %+v, want %+v", c.Arch.Raguel, want)
 	}
 	// +raguel runs as him, on Opus at high effort.

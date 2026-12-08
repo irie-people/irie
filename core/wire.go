@@ -147,6 +147,9 @@ type (
 	TrodArgs          = ipc.TrodArgs
 	TrodHand          = ipc.TrodHand
 	ArchResult        = ipc.ArchResult
+	ArchSleep         = ipc.ArchSleep
+	SleepTurn         = ipc.SleepTurn
+	Sleeper           = ipc.Sleeper
 	ArchAgent         = ipc.ArchAgent
 	ArchAction        = ipc.ArchAction
 	ArchItem          = ipc.ArchItem

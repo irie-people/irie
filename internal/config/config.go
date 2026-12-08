@@ -419,6 +419,11 @@ type Raphael struct {
 	// agents end, and their cards stay, conversation and all, until they
 	// are opened or sent a message (DESIGN §4.3).
 	Rest bool `toml:"rest"`
+	// Lessons is whether he drafts lessons by himself in his sleep: once a
+	// night while you are away, a local model on this computer drafts them
+	// from what agents failed at most, and they wait for your pick (DESIGN
+	// §4.11). It costs no tokens.
+	Lessons bool `toml:"lessons"`
 }
 
 // Raguel is the arch agent who holds the council. He tallies what the
@@ -431,6 +436,11 @@ type Raguel struct {
 	Every  time.Duration `toml:"every"`  // how often he holds a council by himself; 0 = only when asked
 	Plans  int           `toml:"plans"`  // the most plans a council brings, from 1 to MaxRaguelPlans
 	Folder string        `toml:"folder"` // where the council works and the minutes go; "" = ~/Documents/<Irie> Council
+	// Local holds the council with a local model on this computer, in one
+	// call and no session, rather than a +raguel session: it costs no
+	// tokens, but it reads only the tally, and it sits by himself only in
+	// the arch agents' sleep, at night while you are away (DESIGN §4.11).
+	Local bool `toml:"local"`
 }
 
 // MaxRaguelPlans is the most plans a council may bring.
@@ -1157,7 +1167,7 @@ func Default() Config {
 		Arch: Arch{
 			Mikael:  Mikael{On: true, Door: true, Good: []string{}},
 			Gabriel: Gabriel{On: true, Outside: true, Away: 5 * time.Minute, Word: 10 * time.Minute, Heavy: 50, Spare: GabrielSpare(), Boost: time.Hour, Guard: true, Tune: true},
-			Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true},
+			Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true, Lessons: true},
 			Raguel:  Raguel{On: true, Plans: 5},
 		},
 		Remote:   Remote{Port: DefaultRemotePort},

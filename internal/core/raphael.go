@@ -208,6 +208,7 @@ func (c *Core) raphaelSweep() {
 	if every || low {
 		c.raphaelBegin(false)
 	}
+	c.lessonsNight(now)
 }
 
 // raphaelInput is what a look needs: the person's home and known startup

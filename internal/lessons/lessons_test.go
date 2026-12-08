@@ -319,7 +319,7 @@ func TestADraftHoldsTheModelToTheEvidence(t *testing.T) {
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 	m := localmodel.ChatModel{URL: srv.URL, Name: "qwen3:4b"}
-	got, err := Draft(context.Background(), m, ev, []string{"Check the network first."}, t0)
+	got, err := Draft(context.Background(), m, ev, []string{"Check the network first."}, nil, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +361,7 @@ func TestADraftWithNoLessonIsAskedForOnceMore(t *testing.T) {
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 	m := localmodel.ChatModel{URL: srv.URL, Name: "qwen3:4b"}
-	got, err := Draft(context.Background(), m, ev, nil, t0)
+	got, err := Draft(context.Background(), m, ev, nil, nil, t0)
 	if err != nil || len(got) != 1 || len(f.asked) != 2 {
 		t.Fatalf("got %+v, %v after %d chats", got, err, len(f.asked))
 	}
@@ -371,10 +371,10 @@ func TestADraftWithNoLessonIsAskedForOnceMore(t *testing.T) {
 	f = &fakeOllama{replies: []string{`{"lessons":[{"lesson":"Never.","kinds":[7]}]}`}}
 	srv2 := httptest.NewServer(f)
 	defer srv2.Close()
-	if _, err := Draft(context.Background(), localmodel.ChatModel{URL: srv2.URL, Name: "qwen3:4b"}, ev, nil, t0); err == nil || !strings.Contains(err.Error(), "cites none of the kinds") {
+	if _, err := Draft(context.Background(), localmodel.ChatModel{URL: srv2.URL, Name: "qwen3:4b"}, ev, nil, nil, t0); err == nil || !strings.Contains(err.Error(), "cites none of the kinds") {
 		t.Errorf("a draft that cites nothing twice: %v", err)
 	}
-	if _, err := Draft(context.Background(), localmodel.ChatModel{URL: srv2.URL, Name: "qwen3:4b"}, Evidence{}, nil, t0); !errors.Is(err, ErrNothing) {
+	if _, err := Draft(context.Background(), localmodel.ChatModel{URL: srv2.URL, Name: "qwen3:4b"}, Evidence{}, nil, nil, t0); !errors.Is(err, ErrNothing) {
 		t.Errorf("a draft from no evidence: %v", err)
 	}
 }
@@ -446,5 +446,38 @@ func TestWhatCameOfAKeptLessonIsCountedAgain(t *testing.T) {
 	}
 	if b.Evidence == nil || b.Evidence.failed != nil {
 		t.Errorf("the book keeps the evidence without its calls: %+v", b.Evidence)
+	}
+}
+
+// TestATurnedDownLessonNeverComesBack: the book keeps the words of what
+// the user said no to, the latest MostTurned, and a draft is told them
+// and never brings one again, as a nightly draft would otherwise.
+func TestATurnedDownLessonNeverComesBack(t *testing.T) {
+	ev := someEvidence()
+	var b Book
+	b.Take([]Lesson{{N: 1, Text: "Wait with Monitor.", Kinds: ev.Kinds[1:2]}, {N: 2, Text: "Retry a lookup once.", Kinds: ev.Kinds[2:]}}, ev, "qwen3:4b", "", t0)
+	if err := b.No([]int{1, 1}, time.Time{}, t0); err != nil {
+		t.Fatal(err)
+	}
+	b.Take([]Lesson{{N: 1, Text: "Wait with Monitor.", Kinds: ev.Kinds[1:2]}}, ev, "qwen3:4b", "", t0)
+	if err := b.No([]int{1}, time.Time{}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Turned) != 1 || b.Turned[0] != "Wait with Monitor." {
+		t.Fatalf("turned: %q", b.Turned)
+	}
+	for i := range MostTurned + 3 {
+		b.Take([]Lesson{{N: 1, Text: fmt.Sprint("Lesson ", i), Kinds: ev.Kinds[:1]}}, ev, "qwen3:4b", "", t0)
+		b.No([]int{1}, time.Time{}, t0)
+	}
+	if len(b.Turned) != MostTurned || b.Turned[0] != "Lesson 3" || b.Turned[MostTurned-1] != fmt.Sprint("Lesson ", MostTurned+2) {
+		t.Errorf("the turned kept: %d, from %q", len(b.Turned), b.Turned[0])
+	}
+	if p := Prompt(ev, []string{"Kept one."}, []string{"Wait with Monitor."}); !strings.Contains(p, "\nLessons the user turned down:\n- Wait with Monitor.\n") {
+		t.Errorf("the prompt:\n%s", p)
+	}
+	_, err := parse(`{"lessons":[{"lesson":"wait with monitor","kinds":[2]}]}`, ev, nil, []string{"Wait with Monitor."})
+	if err == nil || !strings.Contains(err.Error(), "turned down") {
+		t.Errorf("a turned-down lesson drafted again: %v", err)
 	}
 }
