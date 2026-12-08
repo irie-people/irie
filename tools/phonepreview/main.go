@@ -4,6 +4,7 @@
 //
 //	go run ./tools/phonepreview                          serve it at http://127.0.0.1:7487/
 //	go run ./tools/phonepreview -dir internal/remote/web  the checkout's files, read afresh on each load
+//	go run ./tools/phonepreview -link https://example.com/links/  a link of your own in the home screen's header, as remote.link gives it
 //
 // It runs the real gateway (internal/remote) over plain HTTP, against the
 // Windows app's fake core (internal/winapp/fixture), with a conversation and
@@ -37,6 +38,7 @@ import (
 func main() {
 	addr := flag.String("addr", "127.0.0.1:7487", "where to serve the app")
 	dir := flag.String("dir", "", "serve the app's files from this folder, read afresh on each load, rather than the ones built in")
+	flag.StringVar(&link, "link", "", "a page the home screen links to from its header, as remote.link gives it")
 	flag.Parse()
 
 	tmp, err := os.MkdirTemp("", "phonepreview")
@@ -132,6 +134,7 @@ type core struct {
 var (
 	spaces = []ipc.Space{{ID: "pshop", Name: "Shop"}, {ID: "pgames", Name: "Games"}, {ID: "presearch", Name: "Research"}}
 	groups = []ipc.Group{{ID: "gdreams", Name: "Dreams"}, {ID: "gnight", Name: "Night runs", Parent: "gdreams"}}
+	link   string // -link: the header's link, as remote.link gives it
 )
 
 func newCore() *core {
@@ -302,6 +305,9 @@ func (c *core) Subscribe(raw json.RawMessage) (<-chan ipc.Frame, func(), error) 
 						h := *f.Header
 						h.Spaces = spaces
 						h.Groups = append(slices.Clone(h.Groups), groups...)
+						if link != "" {
+							h.Link = &ipc.Link{Label: "Links", URL: link}
+						}
 						f.Header = &h
 					}
 				}

@@ -1060,6 +1060,26 @@ func TestFallbackModel(t *testing.T) {
 	}
 }
 
+// TestRemoteLink: remote.link is a page the phone app's home screen links
+// to, which must be an http or https address.
+func TestRemoteLink(t *testing.T) {
+	c, err := Load(writeFile(t, "[remote]\nlink = \"https://example.com/links/\"\nlink_label = \"Alice's links\"\n"))
+	if err != nil || c.Remote.Link != "https://example.com/links/" || c.Remote.LinkLabel != "Alice's links" {
+		t.Fatalf("remote.link = %q, %q, %v", c.Remote.Link, c.Remote.LinkLabel, err)
+	}
+	for body, want := range map[string]string{
+		"[remote]\nlink = \"javascript:alert(1)\"\n":                          "must be an http or https address",
+		"[remote]\nlink = \"example.com/links/\"\n":                           "must be an http or https address",
+		"[remote]\nlink = \"https:///links/\"\n":                              "must be an http or https address",
+		"[remote]\nlink = \"https://example.com/\"\nlink_label = \"a\\nb\"\n": "must be one line of at most 20 characters",
+		"[remote]\nlink_label = \"Alice's links and more\"\n":                 "must be one line of at most 20 characters",
+	} {
+		if _, err := Load(writeFile(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", body, err, want)
+		}
+	}
+}
+
 // TestRemotePanes: remote.panes names the panes phones reach, each at a
 // port of its own that isn't the phone app's or another pane's.
 func TestRemotePanes(t *testing.T) {

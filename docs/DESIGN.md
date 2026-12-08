@@ -2135,6 +2135,8 @@ on = false                    # serve it on this machine's local network; the co
 port = 7387                   # its one port: the app over HTTPS, the setup page over plain HTTP
 name = ""                     # what the phone calls this machine; "" = its computer name (macOS) or host name
 listen = ""                   # the address to listen on; "" = every address of this machine
+link = ""                     # a page of your own the home screen links to from its header, such as your links page (PHONE.md §4)
+link_label = ""               # the words on that link, at most 20 characters; "" = Links
 # [remote.panes]              # web panes of the plugins folder that phones reach, each over HTTPS at a port of its own (PHONE.md §2.2)
 # "invoices.invoices" = 7390  # a pane's id, its plugin's name, a dot and the pane's: the port
 

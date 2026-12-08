@@ -929,6 +929,16 @@ type Header struct {
 	// Tells is the news the arch agents tell the person once, which no
 	// client has shown yet, oldest first (Tell).
 	Tells []Tell `json:"tells,omitempty"`
+	// Link is remote.link: a page of the person's own that the phone app's
+	// home screen links to from its header.
+	Link *Link `json:"link,omitempty"`
+}
+
+// Link is a page for a client to link to: the words on the link, and the
+// page's http or https address.
+type Link struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
 }
 
 // Boost is Gabriel's boost as the header gives it: the user's focus gets

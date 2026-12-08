@@ -139,6 +139,14 @@ svg { display: block; }
 .needs-pill[aria-pressed="true"] { background: rgba(236, 240, 230, .14); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(236, 240, 230, .25); padding-left: 13px; }
 .needs-pill .pill-dot svg { width: 14px; height: 14px; }
 .needs-pill:active { transform: scale(.95); }
+.bar-link {
+  display: inline-flex; align-items: center; min-height: 34px; padding: 0 13px; border-radius: 17px;
+  background: rgba(236, 240, 230, .14); color: var(--ink); text-decoration: none;
+  font: 650 14.5px/1 var(--round); white-space: nowrap;
+  box-shadow: inset 0 0 0 1px rgba(236, 240, 230, .25);
+  transition: transform .12s;
+}
+.bar-link:active { transform: scale(.95); }
 
 .machine-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px 0 2px; margin: 0 -2px; }
 .machine-chips::-webkit-scrollbar { display: none; }

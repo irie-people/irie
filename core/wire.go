@@ -175,6 +175,7 @@ type (
 	Subs              = ipc.Subs
 	Teammate          = ipc.Teammate
 	Header            = ipc.Header
+	Link              = ipc.Link
 	Boost             = ipc.Boost
 	Load              = ipc.Load
 	Window            = ipc.Window

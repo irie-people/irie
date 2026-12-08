@@ -465,6 +465,10 @@ type Remote struct {
 	Port   int    `toml:"port"`   // its one port: the app over HTTPS, and its setup page over plain HTTP
 	Name   string `toml:"name"`   // what the phone calls this machine; "" = its host name
 	Listen string `toml:"listen"` // the address to listen on, such as 192.168.1.20; "" = every address of this machine
+	// Link is a page of the person's own that the phone app's home screen
+	// links to from its header, such as their links page; "" = none.
+	Link      string `toml:"link"`
+	LinkLabel string `toml:"link_label"` // the words on it; "" = Links
 	// Panes are the web panes of the plugins folder that phones reach,
 	// each over HTTPS at a port of its own (docs/PHONE.md §2.2): a pane's
 	// id, its plugin's name, a dot and the pane's, and the port, as
@@ -1909,8 +1913,16 @@ func (c Config) Validate() error {
 		}
 	}
 	rm := c.Remote
-	if rm.Port < 2 || rm.Port > 65535 {
-		bad("remote.port = %d: must be a port from 2 to 65535, since the setup page takes the one below", rm.Port)
+	if rm.Port < 1 || rm.Port > 65535 {
+		bad("remote.port = %d: must be a port from 1 to 65535", rm.Port)
+	}
+	if rm.Link != "" {
+		if u, err := url.Parse(rm.Link); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			bad("remote.link = %q: must be an http or https address, such as https://example.com/links/", rm.Link)
+		}
+	}
+	if strings.ContainsFunc(rm.LinkLabel, unicode.IsControl) || utf8.RuneCountInString(rm.LinkLabel) > 20 {
+		bad("remote.link_label = %q: must be one line of at most 20 characters", rm.LinkLabel)
 	}
 	if rm.Listen != "" && net.ParseIP(rm.Listen) == nil {
 		bad("remote.listen = %q: must be an IP address of this machine, or empty for all of them", rm.Listen)

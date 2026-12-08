@@ -123,6 +123,25 @@ export function normalize(address) {
 }
 
 /**
+ * The page remote.link names, which the home screen links to from its
+ * header: that of the first machine whose header has one, and only at an
+ * http or https address. {label, url}, or null when none has one.
+ */
+export function headerLink(headers) {
+  for (const hd of headers || []) {
+    const l = hd && hd.link;
+    if (!l || typeof l.url !== 'string') continue;
+    try {
+      const u = new URL(l.url);
+      if (/^https?:$/.test(u.protocol)) return { label: String(l.label || 'Links'), url: u.href };
+    } catch {
+      // Not an address: the next machine's, if it has one.
+    }
+  }
+  return null;
+}
+
+/**
  * A subscription: POST /api/subscribe, read as lines, one frame each. It
  * reconnects with backoff (0.5 s to 8 s) when the stream ends, as it does
  * when the core restarts, and takes 40 s without a byte as a dead stream.

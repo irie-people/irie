@@ -6,7 +6,7 @@
 // session one is about. Bump VERSION whenever this file or the shell's file
 // list changes.
 
-const VERSION = 'irie-shell-7';
+const VERSION = 'irie-shell-8';
 const SHELL = [
   './', 'index.html', 'app.css', 'app.js',
   'js/ui.js', 'js/look.js', 'js/net.js', 'js/md.js', 'js/conv.js', 'js/term.js', 'js/list.js', 'js/push.js', 'js/zen.js',

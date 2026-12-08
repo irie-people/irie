@@ -248,6 +248,13 @@ func (c *Core) headerNow() ipc.Header {
 	h.Theme = c.appColors
 	h.Zen = c.zenHeader()
 	h.Tells = c.tellsNow(time.Now())
+	if r := cfg.Remote; r.Link != "" {
+		label := r.LinkLabel
+		if label == "" {
+			label = "Links"
+		}
+		h.Link = &ipc.Link{Label: label, URL: r.Link}
+	}
 	return h
 }
 

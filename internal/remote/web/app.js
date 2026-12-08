@@ -6,7 +6,7 @@
 import { h, $, ICON, sheet, actions, ask, toast, closeSheet, openSheet } from './js/ui.js';
 import * as L from './js/look.js';
 import { esc } from './js/md.js';
-import { loadMachines, saveMachines, call, pair, info, forget, normalize, host, Stream } from './js/net.js';
+import { loadMachines, saveMachines, call, pair, info, forget, normalize, host, headerLink, Stream } from './js/net.js';
 import { SessionView, grow, looseWords } from './js/conv.js';
 import * as List from './js/list.js';
 import * as Push from './js/push.js';
@@ -582,12 +582,14 @@ function buildPair(target) {
 function buildHome() {
   refs.needsPill = h('button', { class: 'needs-pill', hidden: true, onclick: () => setFilter(!S.filter) });
   refs.chips = h('div', { class: 'machine-chips', role: 'list' });
+  // The page remote.link names, such as the person's links page.
+  refs.link = h('a', { class: 'bar-link', hidden: true, target: '_blank', rel: 'noopener noreferrer' });
   const header = h('header', { class: 'bar home-bar on-dark' },
     h('div', { class: 'title-row' },
       h('h1', { class: 'large-title' }, h('span', { class: 'title-mark', html: L.sun('sun') }),
         // A long name (up to 30 characters) shrinks, then trails off.
         h('span', { class: 'title-name' + (BRAND.length > 12 ? ' long' : ''), title: BRAND }, BRAND)),
-      refs.needsPill),
+      refs.needsPill, refs.link),
     refs.chips);
   refs.filterNote = h('div', { class: 'filter-note', hidden: true });
   refs.sections = h('div', { class: 'sections' });
@@ -624,6 +626,10 @@ function renderHome() {
   for (const c of all) for (const s of c.sessions.values()) if (L.loud(L.look(s))) loudN++;
   if (S.filter && loudN === 0) S.filter = false;
   refs.needsPill.hidden = loudN === 0;
+  const link = headerLink(all.map((c) => c.header));
+  refs.link.hidden = !link;
+  if (link && refs.link.getAttribute('href') !== link.url) refs.link.setAttribute('href', link.url);
+  if (link && refs.link.textContent !== link.label) refs.link.textContent = link.label;
   const pillText = S.filter ? 'Show all' : `${loudN} need${loudN === 1 ? 's' : ''} you`;
   if (refs.needsPill.textContent !== pillText) {
     refs.needsPill.replaceChildren(S.filter ? '' : h('span', { class: 'pill-dot', html: L.glyph('needs') }), pillText);
