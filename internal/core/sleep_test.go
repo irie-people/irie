@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -127,52 +128,304 @@ func TestRaffiDraftsLessonsOnceANightInHisSleep(t *testing.T) {
 	// Asleep, once.
 	away(c, sleepNow, time.Hour)
 	night(sleepNow)
-	r := c.lessonsReport()
-	b := bookOf(t, r)
-	if f.count() != 1 || len(b.Waiting()) != 1 || !b.Night.Equal(sleepNow.Add(-30*time.Minute)) || b.By != "qwen3:4b" {
+	b := bookOf(t, c.lessonsReport())
+	if f.count() != 1 || len(b.Waiting()) != 1 || !b.Night.Equal(sleepNow.Add(-30*time.Minute)) || b.By != "qwen3:4b" || b.Tries != 1 {
 		t.Fatalf("the night's draft: %d chats, %+v", f.count(), b)
 	}
 	if _, held := sleep.Holder(c.sleepDir()); held {
 		t.Error("the turn is held after the draft")
 	}
-	// Not twice a night, and not while his lessons wait for the user.
+	// Not twice a night.
 	away(c, sleepNow.Add(time.Hour), time.Hour)
 	night(sleepNow.Add(time.Hour))
+	if f.count() != 1 {
+		t.Fatalf("drafted twice a night: %d chats", f.count())
+	}
+	// Every night, though his lesson still waits for the user: the new
+	// draft takes its place.
+	f.say(`{"lessons":[{"lesson":"Read a file whole before you edit it.","kinds":[1]}]}`)
 	away(c, sleepNow.Add(24*time.Hour), time.Hour)
 	night(sleepNow.Add(24 * time.Hour))
-	if f.count() != 1 {
-		t.Fatalf("drafted again: %d chats", f.count())
+	if b := bookOf(t, c.lessonsReport()); f.count() != 2 || len(b.Waiting()) != 1 || b.Waiting()[0].Text != "Read a file whole before you edit it." {
+		t.Fatalf("the next night: %d chats, %+v", f.count(), b)
 	}
-	// Once the user said no, the next night drafts, told what they turned
-	// down.
+	// Once the user said no, the next night is told what they turned down.
 	if _, err := c.lessonsOp(0, ipc.LessonsArgs{Do: ipc.LessonsNo, Lessons: []int{1}}); err != nil {
 		t.Fatal(err)
 	}
 	f.say(`{"lessons":[{"lesson":"Read the file first, then edit it.","kinds":[1]}]}`)
-	night(sleepNow.Add(24 * time.Hour))
+	away(c, sleepNow.Add(48*time.Hour), time.Hour)
+	night(sleepNow.Add(48 * time.Hour))
 	asked := f.lastAsked()
-	if f.count() != 2 || len(asked) < 2 || !strings.Contains(asked[1].Content, "Lessons the user turned down:\n- Read a file before you edit it.") {
-		t.Errorf("the second night: %d chats, asked %+v", f.count(), asked)
+	if f.count() != 3 || len(asked) < 2 || !strings.Contains(asked[1].Content, "Lessons the user turned down:\n- Read a file whole before you edit it.") {
+		t.Errorf("the third night: %d chats, asked %+v", f.count(), asked)
 	}
 	// While another night job has the turn, he waits.
-	c.lessonsOp(0, ipc.LessonsArgs{Do: ipc.LessonsNo, Lessons: []int{1}})
 	release, err := sleep.Take(c.sleepDir(), "mikael", sleepNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	away(c, sleepNow.Add(48*time.Hour), time.Hour)
-	night(sleepNow.Add(48 * time.Hour))
+	away(c, sleepNow.Add(72*time.Hour), time.Hour)
+	night(sleepNow.Add(72 * time.Hour))
 	release()
-	if f.count() != 2 {
+	if f.count() != 3 {
 		t.Errorf("drafted in another job's turn: %d chats", f.count())
 	}
 	// arch.raphael.lessons false keeps him from drafting by himself.
 	cfg := sleepConfig(srv.URL)
 	cfg.Arch.Raphael.Lessons = false
 	c.useConfig(cfg)
-	night(sleepNow.Add(48 * time.Hour))
-	if f.count() != 2 {
+	night(sleepNow.Add(72 * time.Hour))
+	if f.count() != 3 {
 		t.Errorf("drafted with arch.raphael.lessons off: %d chats", f.count())
+	}
+}
+
+// sleeperNamed is the sleeper of that name in r.
+func sleeperNamed(t *testing.T, r *ipc.ArchSleep, name string) ipc.Sleeper {
+	t.Helper()
+	for _, s := range r.Sleepers {
+		if s.Name == name {
+			return s
+		}
+	}
+	t.Fatalf("no %s in %+v", name, r.Sleepers)
+	return ipc.Sleeper{}
+}
+
+func TestRaffiTriesAgainWhenANightComesToNothing(t *testing.T) {
+	f := &cardOllama{reply: "I can't."}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := bareCore(t, sleepConfig(srv.URL))
+	c.lessons.room = func(context.Context, localmodel.ChatModel) error { return nil }
+	failTwice(t, c)
+	try := func(at time.Time) {
+		t.Helper()
+		away(c, at, time.Hour)
+		c.lessonsNight(at)
+		waitFor(t, "the draft", func() bool { return !c.lessonsDrafting() })
+	}
+	raffi := func(at time.Time) ipc.Sleeper {
+		t.Helper()
+		away(c, at, time.Hour)
+		return sleeperNamed(t, c.sleepReport(at), "raphael")
+	}
+	// A draft that comes to nothing for a fault leaves his night unspent,
+	// and his line says when he tries again.
+	try(sleepNow)
+	per := f.count()
+	b := bookOf(t, c.lessonsReport())
+	if per == 0 || !b.Night.IsZero() || b.Tries != 1 || !b.Tried.Equal(sleepNow) || b.Problem == "" {
+		t.Fatalf("a night's draft that failed: %d chats, %+v", per, b)
+	}
+	if s := raffi(sleepNow.Add(time.Minute)); !s.Due || s.Note != b.Problem+" He tries again at 00:00." {
+		t.Errorf("his line: %+v", s)
+	}
+	// Not again for half an hour, then again, four tries a night at most.
+	try(sleepNow.Add(sleepRetry - time.Minute))
+	if f.count() != per {
+		t.Fatalf("tried again within %v: %d chats", sleepRetry, f.count())
+	}
+	for i := 1; i <= sleepTries; i++ {
+		try(sleepNow.Add(time.Duration(i) * sleepRetry))
+	}
+	if f.count() != sleepTries*per {
+		t.Fatalf("not %d tries a night: %d chats, %d a try", sleepTries, f.count(), per)
+	}
+	if s := raffi(sleepNow.Add(3 * time.Hour)); s.Due || !strings.HasSuffix(s.Note, " He tries again in his next sleep.") {
+		t.Errorf("his line once his tries are spent: %+v", s)
+	}
+	// A draft the core's restart cut off counts as a try too.
+	c.lessons.mu.Lock()
+	c.lessons.book.Problem = ""
+	c.lessons.mu.Unlock()
+	if s := raffi(sleepNow.Add(3 * time.Hour)); s.Note != "His draft was cut off before it was done. He tries again in his next sleep." {
+		t.Errorf("his line after a restart: %+v", s)
+	}
+	// The next night he tries afresh, and a draft that comes to an end
+	// spends it.
+	f.say(`{"lessons":[{"lesson":"Read a file before you edit it.","kinds":[1]}]}`)
+	try(sleepNow.Add(24 * time.Hour))
+	b = bookOf(t, c.lessonsReport())
+	if !b.Night.Equal(sleepNow.Add(24*time.Hour-30*time.Minute)) || b.Tries != 1 || b.Problem != "" || len(b.Waiting()) != 1 {
+		t.Fatalf("the next night: %+v", b)
+	}
+	if s := raffi(sleepNow.Add(24*time.Hour + time.Minute)); s.Due || s.Note != "1 lesson waiting for your word" {
+		t.Errorf("his line once he slept: %+v", s)
+	}
+}
+
+func TestALocalCouncilIsDueOnItsNightAndSitsAgainAfterAFault(t *testing.T) {
+	trod := sleepConfig("").Trod
+	night := sleepNow.Add(-30 * time.Minute) // 23:00 on 8 Dec
+	week := 7 * 24 * time.Hour
+	sat := func(at time.Time) council.Council {
+		return council.Council{Started: at, By: "qwen3:4b", Done: at.Add(time.Minute), Summary: "A quiet week."}
+	}
+	failed := func(at time.Time) council.Council {
+		l := sat(at)
+		l.Fault = true
+		return l
+	}
+	for _, x := range []struct {
+		what      string
+		cs        []council.Council
+		tried     time.Time
+		tries     int
+		now       time.Time
+		due, sits bool
+	}{
+		{what: "the first", now: sleepNow, due: true, sits: true},
+		{what: "a week of nights after one that sat late", cs: []council.Council{sat(night.AddDate(0, 0, -7).Add(7*time.Hour + 50*time.Minute))}, now: sleepNow, due: true, sits: true},
+		{what: "six nights after", cs: []council.Council{sat(night.AddDate(0, 0, -6))}, now: sleepNow},
+		{what: "one that sat tonight", cs: []council.Council{sat(night.Add(10 * time.Minute))}, now: sleepNow},
+		{what: "a session's council a week ago", cs: []council.Council{{Started: night.AddDate(0, 0, -7), Session: "s0000000000a1", Done: night.AddDate(0, 0, -7)}}, now: sleepNow, due: true, sits: true},
+		{what: "a fault ten minutes ago", cs: []council.Council{failed(sleepNow.Add(-10 * time.Minute))}, now: sleepNow, due: true},
+		{what: "a fault half an hour ago", cs: []council.Council{failed(night)}, now: sleepNow, due: true, sits: true},
+		{what: "one a restart cut off", cs: []council.Council{{Started: night.Add(5 * time.Minute), By: "qwen3:4b"}}, now: night.Add(40 * time.Minute), due: true, sits: true},
+		{what: "a try that could not sit, ten minutes ago", tried: sleepNow.Add(-10 * time.Minute), tries: 1, now: sleepNow, due: true},
+		{what: "four tries tonight", cs: []council.Council{failed(night), failed(night.Add(30 * time.Minute)), failed(night.Add(time.Hour))}, tried: night.Add(90 * time.Minute), tries: 4, now: night.Add(3 * time.Hour)},
+		{what: "four tries last night", cs: []council.Council{failed(night.Add(-24 * time.Hour)), failed(night.Add(-23 * time.Hour)), failed(night.Add(-22 * time.Hour)), failed(night.Add(-21 * time.Hour))}, tried: night.Add(-21 * time.Hour), tries: 4, now: sleepNow, due: true, sits: true},
+	} {
+		if got := localNight(trod, x.cs, night, x.now, week, x.tried, x.tries); got.due != x.due || got.sits != x.sits {
+			t.Errorf("%s: due %v and sits %v, not %v and %v", x.what, got.due, got.sits, x.due, x.sits)
+		}
+	}
+	// Every night with arch.raguel.every 24h, and never with 0.
+	if got := localNight(trod, []council.Council{sat(night.Add(-23 * time.Hour))}, night, sleepNow, 24*time.Hour, time.Time{}, 0); !got.sits || !got.next.Equal(night) {
+		t.Errorf("a nightly council the night after: %+v", got)
+	}
+	if got := localNight(trod, nil, night, sleepNow, 0, time.Time{}, 0); got.due {
+		t.Error("due with arch.raguel.every 0")
+	}
+}
+
+func TestRaguHoldsHisCouncilInHisSleepAndAgainAfterAFault(t *testing.T) {
+	f := &cardOllama{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c, _ := localCouncilCore(t, srv.URL)
+	week := 7 * 24 * time.Hour
+	cfg := *c.cfg()
+	cfg.Arch.Raguel.Every = week
+	c.useConfig(cfg)
+	c.ragu.room = func(context.Context, localmodel.ChatModel) error { return errors.New("not enough memory for qwen3:4b") }
+	sweep := func(at time.Time) {
+		t.Helper()
+		c.localSweep(at, time.Hour, true, week)
+		waitFor(t, "the council", func() bool { return !c.councilDrafting() })
+	}
+	councils := func() int {
+		c.ragu.mu.Lock()
+		defer c.ragu.mu.Unlock()
+		return len(c.ragu.councils)
+	}
+	// While you are here, none sits.
+	c.localSweep(sleepNow, time.Minute, true, week)
+	if councils() != 0 {
+		t.Fatal("a council sat while you were here")
+	}
+	// Asleep, his first sits; short of memory, it brings nothing for a
+	// fault, and he holds it again half an hour later.
+	sweep(sleepNow)
+	if got, _ := c.latestCouncil(false); councils() != 1 || !got.Failed() || !strings.Contains(got.Summary, "enough memory") {
+		t.Fatalf("a council short of memory: %+v", got)
+	}
+	sweep(sleepNow.Add(10 * time.Minute))
+	if councils() != 1 {
+		t.Fatalf("sat again within %v", sleepRetry)
+	}
+	c.ragu.room = func(context.Context, localmodel.ChatModel) error { return nil }
+	sweep(sleepNow.Add(sleepRetry))
+	if got, _ := c.latestCouncil(false); councils() != 2 || got.Failed() || !got.Started.Equal(sleepNow.Add(sleepRetry)) {
+		t.Fatalf("the second try: %+v", got)
+	}
+	// Once one sat, not again that night, nor before its night of the next
+	// week.
+	sweep(sleepNow.Add(2 * time.Hour))
+	sweep(sleepNow.Add(6 * 24 * time.Hour))
+	if councils() != 2 {
+		t.Fatalf("sat again before its night: %d councils", councils())
+	}
+	// A try with no local model to hold it counts as a try, and says why.
+	c.mu.Lock()
+	c.local.Model = "nosuch:1b"
+	c.mu.Unlock()
+	at := sleepNow.Add(week)
+	sweep(at)
+	away(c, at.Add(time.Minute), time.Hour)
+	s := sleeperNamed(t, c.sleepReport(at.Add(time.Minute)), "raguel")
+	if councils() != 2 || !s.Due || !strings.Contains(s.Note, "none is here to") || !strings.HasSuffix(s.Note, " He tries again at 00:00.") {
+		t.Errorf("a try with no model: %d councils, %+v", councils(), s)
+	}
+	c.ragu.mu.Lock()
+	tries := c.ragu.tries
+	c.ragu.mu.Unlock()
+	if tries != 1 {
+		t.Errorf("tries tonight: %d", tries)
+	}
+}
+
+func TestANightJobWaitsForTheArchAgentsWhoSleepYetTonight(t *testing.T) {
+	srv := httptest.NewServer(&cardOllama{})
+	defer srv.Close()
+	cfg := sleepConfig(srv.URL)
+	cfg.Arch.Raguel.Local, cfg.Arch.Raguel.Every = true, 7*24*time.Hour
+	c := bareCore(t, cfg)
+	night := sleepNow.Add(-30 * time.Minute)
+	due := func(at time.Time) (raffi, ragu, gabriel bool) {
+		t.Helper()
+		away(c, at, time.Hour)
+		r := c.sleepReport(at)
+		return sleeperNamed(t, r, "raphael").Due, sleeperNamed(t, r, "raguel").Due, sleeperNamed(t, r, "gabriel").Due
+	}
+	// In the night's hours, before they slept: Raffi and Ragu, not
+	// Gabriel, who takes no turn.
+	if raffi, ragu, gab := due(sleepNow); !raffi || !ragu || gab {
+		t.Errorf("before they slept: Raffi %v, Ragu %v, Gabriel %v", raffi, ragu, gab)
+	}
+	// Nor Ragu while a council sits, which he holds none beside.
+	c.ragu.mu.Lock()
+	c.ragu.convening = true
+	c.ragu.mu.Unlock()
+	if _, ragu, _ := due(sleepNow); ragu {
+		t.Error("Ragu due while a council sits")
+	}
+	if s := sleeperNamed(t, c.sleepReport(sleepNow), "raguel"); s.Note != "holding a council now" {
+		t.Errorf("Ragu's line while a council sits: %q", s.Note)
+	}
+	c.ragu.mu.Lock()
+	c.ragu.convening = false
+	c.ragu.mu.Unlock()
+	// Not by day.
+	if raffi, ragu, _ := due(sleepNow.Add(12 * time.Hour)); raffi || ragu {
+		t.Errorf("by day: Raffi %v, Ragu %v", raffi, ragu)
+	}
+	// Not once they slept, and Ragu says when his next sits.
+	c.lessons.mu.Lock()
+	c.lessons.book.Night = night
+	c.lessons.mu.Unlock()
+	c.ragu.mu.Lock()
+	c.ragu.councils = []council.Council{{Date: "2026-12-08", Started: night.Add(10 * time.Minute), By: "qwen3:4b", Done: night.Add(12 * time.Minute),
+		Plans: []council.Plan{{N: 1, Said: council.Waiting}, {N: 2, Said: council.No}}}}
+	c.ragu.mu.Unlock()
+	if raffi, ragu, _ := due(sleepNow); raffi || ragu {
+		t.Errorf("once they slept: Raffi %v, Ragu %v", raffi, ragu)
+	}
+	if s := sleeperNamed(t, c.sleepReport(sleepNow), "raguel"); s.Note != "2 plans, 1 waiting for your word. His next sits in the night of 15 Dec." {
+		t.Errorf("Ragu's line: %q", s.Note)
+	}
+	// A council a restart cut off sits again.
+	c.ragu.mu.Lock()
+	c.ragu.councils = append(c.ragu.councils, council.Council{Date: "2026-12-15", Started: night.AddDate(0, 0, 7).Add(5 * time.Minute), By: "qwen3:4b"})
+	c.ragu.mu.Unlock()
+	at := sleepNow.AddDate(0, 0, 7)
+	if _, ragu, _ := due(at); !ragu {
+		t.Error("a council cut off is not due again")
+	}
+	if s := sleeperNamed(t, c.sleepReport(at), "raguel"); s.Note != "His council was cut off before it was done. He tries again at 23:35." {
+		t.Errorf("Ragu's line after a restart: %q", s.Note)
 	}
 }
 
@@ -261,7 +514,7 @@ func TestALocalCouncilThatFailsSaysWhy(t *testing.T) {
 	}
 	waitFor(t, "the council", func() bool { return !c.councilDrafting() })
 	got, _ := c.latestCouncil(false)
-	if got.Done.IsZero() || !strings.HasPrefix(got.Summary, "No plans this time: Qwen3:4b: it is not a JSON object") || len(got.Minutes) != 0 || f.count() != 2 {
+	if got.Done.IsZero() || !strings.HasPrefix(got.Summary, "No plans this time: Qwen3:4b: it is not a JSON object") || len(got.Minutes) != 0 || f.count() != 2 || !got.Failed() {
 		t.Errorf("a council whose model failed: %+v after %d chats", got, f.count())
 	}
 	// Through the op, a council with nothing to name brings no session.
@@ -270,7 +523,7 @@ func TestALocalCouncilThatFailsSaysWhy(t *testing.T) {
 		t.Fatalf("convene: %+v, %v", r, err)
 	}
 	waitFor(t, "the council", func() bool { return !c.councilDrafting() })
-	if got, _ := c.latestCouncil(false); !strings.Contains(got.Summary, "counts no repository") || got.Started.Equal(l.Started) {
+	if got, _ := c.latestCouncil(false); !strings.Contains(got.Summary, "counts no repository") || got.Started.Equal(l.Started) || got.Failed() {
 		t.Errorf("a council with no repository: %+v", got)
 	}
 }
@@ -296,7 +549,7 @@ func TestTheSleepReportSaysWhoSleptAndWhoHasTheTurn(t *testing.T) {
 	if !r.Asleep || !r.Night.Equal(night) || r.Until.Hour() != 7 || r.Away != "15m0s" || r.Idle != "1h0m0s" || r.Turn == nil || r.Turn.Name != "game-architect" {
 		t.Fatalf("the report: %+v", r)
 	}
-	want := map[string]string{"gabriel": "8 Dec: held as it was.", "raphael": "Nothing to learn from yet.", "mikael": "done in 41 min"}
+	want := map[string]string{"gabriel": "held as it was.", "raphael": "Nothing to learn from yet.", "mikael": "done in 41 min"}
 	for _, s := range r.Sleepers {
 		if w, ok := want[s.Name]; !ok || s.Note != w || !s.Night.Equal(night) || s.Job != (s.Name == "mikael") {
 			t.Errorf("sleeper %+v", s)

@@ -325,3 +325,20 @@ func TestARowKeepsItsEarlierNumberPastTheEarlierTop(t *testing.T) {
 		t.Errorf("list:\n%s", got)
 	}
 }
+
+func TestALocalCouncilFailsForAFaultOrACutOff(t *testing.T) {
+	at := time.Date(2026, 12, 8, 23, 10, 0, 0, time.UTC)
+	for _, x := range []struct {
+		c    Council
+		want bool
+	}{
+		{Council{Started: at, By: "qwen3:4b", Done: at.Add(time.Minute), Summary: "A quiet week."}, false},
+		{Council{Started: at, By: "qwen3:4b", Done: at.Add(time.Minute), Fault: true}, true},
+		{Council{Started: at, By: "qwen3:4b"}, true},
+		{Council{Started: at, Session: "s0000000000a1"}, false},
+	} {
+		if got := x.c.Failed(); got != x.want {
+			t.Errorf("%+v: failed %v", x.c, got)
+		}
+	}
+}

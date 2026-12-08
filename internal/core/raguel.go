@@ -68,6 +68,12 @@ type raguelState struct {
 	// room says whether a local council's model may be loaded now:
 	// modelRoom, or a test's stand-in.
 	room func(context.Context, localmodel.ChatModel) error
+	// tried is when he last tried to hold a local council in his sleep,
+	// tries how many times that night, and fault why that try could not
+	// sit, "" once it did (localNight).
+	tried time.Time
+	tries int
+	fault string
 }
 
 // councilTimeout bounds a local council's model: a minute or two on a
@@ -524,9 +530,10 @@ func (c *Core) localCouncil(l council.Council, m localmodel.ChatModel) {
 	}
 	if err != nil {
 		c.log.Warn("raguel: the local council brought nothing", "model", m.Name, "err", err)
-		l.Summary, l.Done = "No plans this time: "+asSentence(err.Error()), time.Now()
+		// A council with no folder to name has nothing to try again for.
+		l.Summary, l.Done, l.Fault = "No plans this time: "+asSentence(err.Error()), time.Now(), !errors.Is(err, council.ErrNoFolder)
 		if err := c.editLatest(l, func(x *council.Council) error {
-			x.Summary, x.Done = l.Summary, l.Done
+			x.Summary, x.Done, x.Fault = l.Summary, l.Done, l.Fault
 			return nil
 		}); err != nil {
 			c.log.Warn("raguel", "err", err)
@@ -866,8 +873,9 @@ func planAsk(p council.Plan) string {
 }
 
 // raguelSweep convenes a council by himself when one is due: with him on,
-// arch.raguel.every above 0, none sitting, and council.Due saying so. One
-// runs at a time; the caller holds no lock.
+// arch.raguel.every above 0, none sitting, and council.Due saying so, or
+// with a local council, localNight. One runs at a time; the caller holds
+// no lock.
 func (c *Core) raguelSweep() {
 	r := &c.ragu
 	if !r.sweeping.CompareAndSwap(false, true) {
@@ -879,34 +887,62 @@ func (c *Core) raguelSweep() {
 		return
 	}
 	now := time.Now()
+	idle, known := c.idleNow(now)
+	if cfg.Local {
+		c.localSweep(now, idle, known, cfg.Every)
+		return
+	}
 	var last time.Time
 	if l, ok := c.latestCouncil(false); ok {
 		last = l.Started
 	}
-	idle, known := c.idleNow(now)
-	if cfg.Local {
-		// A local council sits by himself only in the arch agents' sleep
-		// (sleep.go), at night while the user is away, once every has
-		// passed, and not while Raffi's lessons draft on the model or
-		// another night job has the machine's turn.
-		if _, asleep := c.sleepNight(now, idle, known); !asleep || !last.IsZero() && now.Sub(last) < cfg.Every || c.lessonsDrafting() {
-			return
-		}
-		if _, busy := sleep.Holder(c.sleepDir()); busy {
-			return
-		}
-	} else {
-		week := -1.0
-		c.mu.Lock()
-		if used, ok := planUsed(c.plan.SevenDay, now); ok {
-			week = used / 100
-		}
-		c.mu.Unlock()
-		if !council.Due(now, last, cfg.Every, idle, week) {
-			return
-		}
+	week := -1.0
+	c.mu.Lock()
+	if used, ok := planUsed(c.plan.SevenDay, now); ok {
+		week = used / 100
+	}
+	c.mu.Unlock()
+	if !council.Due(now, last, cfg.Every, idle, week) {
+		return
 	}
 	if _, err := c.convene(now); err != nil {
+		c.log.Warn("raguel: no council", "err", err)
+	}
+}
+
+// localSweep holds a local council by himself, only in the arch agents'
+// sleep (sleep.go): at night while the user is away, in the night one is
+// due or again after a fault (localNight), and not while Raffi's lessons
+// draft on the model or another night job has the machine's turn. A try
+// that cannot sit, such as one with no local model here, counts as a try,
+// and he says why in his sleep's line.
+func (c *Core) localSweep(now time.Time, idle time.Duration, known bool, every time.Duration) {
+	r := &c.ragu
+	night, asleep := c.sleepNight(now, idle, known)
+	if !asleep || c.lessonsDrafting() {
+		return
+	}
+	r.mu.Lock()
+	ln := localNight(c.cfg().Trod, r.councils, night, now, every, r.tried, r.tries)
+	r.mu.Unlock()
+	if !ln.sits {
+		return
+	}
+	if _, busy := sleep.Holder(c.sleepDir()); busy {
+		return
+	}
+	_, err := c.convene(now)
+	var ie *ipc.Error
+	if errors.As(err, &ie) && ie.Code == ipc.CodeBusy {
+		return // another took the turn first: no try
+	}
+	r.mu.Lock()
+	r.tried, r.tries, r.fault = now, ln.tries+1, ""
+	if err != nil {
+		r.fault = asSentence(err.Error())
+	}
+	r.mu.Unlock()
+	if err != nil {
 		c.log.Warn("raguel: no council", "err", err)
 	}
 }

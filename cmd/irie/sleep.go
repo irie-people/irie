@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,11 +29,12 @@ const sleepHelp = `  ` + brand.Slug + ` ctl sleep [--json]                the ar
                                          this computer's local models, at no
                                          tokens; what each did his last night
   ` + brand.Slug + ` ctl sleep --turn NAME -- COMMAND  run COMMAND as night job NAME, for a
-                                         timer: once a night, in their sleep
-                                         and in its turn on the machine;
-                                         asked to stop when the night ends or
-                                         you come back; exit 75 says not yet,
-                                         and it runs again at the next try
+                                         timer: once a night, in their sleep,
+                                         once the arch agents slept, and in
+                                         its turn on the machine; asked to
+                                         stop when the night ends or you come
+                                         back; exit 75 says not yet, and it
+                                         runs again at the next try
 `
 
 // sleepGrace is how long a night job has to save its work and end once
@@ -49,8 +51,9 @@ var (
 //
 // --turn NAME runs COMMAND as the night job NAME, such as Mikael's
 // training, from a timer that tries it often: once a night, only while
-// the arch agents sleep, and only in its turn, so two night jobs never
-// load models at once. It says why and does nothing otherwise. The job
+// the arch agents sleep and once each of them has slept (they sleep
+// first), and only in its turn, so two night jobs never load models at
+// once. It says why and does nothing otherwise. The job
 // learns when the night ends from IRIE_SLEEP_UNTIL; it is asked to stop
 // (SIGTERM, to its process group) then, or once the user comes back to
 // the computer, and is killed a minute later. A job that exits 75
@@ -118,6 +121,10 @@ func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, r
 	}
 	if last, ok := sleep.Last(dir, name); ok && last.Spent(s.Night) {
 		fmt.Fprintf(w, "%s slept tonight already: %s.\n", name, last.Note())
+		return nil
+	}
+	if first := sleepFirst(*s); first != "" {
+		fmt.Fprintf(w, "%s waits: the arch agents sleep first, and %s not slept yet.\n", name, first)
 		return nil
 	}
 	release, err := sleep.Take(dir, name, now)
@@ -190,6 +197,25 @@ func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, r
 			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}
+}
+
+// sleepFirst names the arch agents who sleep in the night under way and
+// have not yet, whom a night job waits for, with "has" or "have"; "" for
+// none.
+func sleepFirst(s ipc.ArchSleep) string {
+	var who []string
+	for _, x := range s.Sleepers {
+		if x.Due && !x.Job {
+			who = append(who, council.Seat(x.Name))
+		}
+	}
+	switch len(who) {
+	case 0:
+		return ""
+	case 1:
+		return who[0] + " has"
+	}
+	return strings.Join(who[:len(who)-1], ", ") + " and " + who[len(who)-1] + " have"
 }
 
 // awakeWhy says why the arch agents are awake now, and when they sleep

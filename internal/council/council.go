@@ -72,12 +72,20 @@ type Council struct {
 	Plans   []Plan    `json:"plans"`
 	Done    time.Time `json:"done,omitzero"`     // when it said it was done
 	Summary string    `json:"summary,omitempty"` // its word on the stretch, at done
-	CostUSD *float64  `json:"cost_usd,omitempty"`
-	Minutes []string  `json:"minutes,omitempty"` // the files of its minutes
+	// Fault says a local model's council brought nothing for a fault, such
+	// as a model that was not there or an answer it could not use (Failed).
+	Fault   bool     `json:"fault,omitempty"`
+	CostUSD *float64 `json:"cost_usd,omitempty"`
+	Minutes []string `json:"minutes,omitempty"` // the files of its minutes
 	// Tally is what it read, kept for its minutes and for the watch lines
 	// of the plans it brings; only the latest council keeps it.
 	Tally *Tally `json:"tally,omitempty"`
 }
+
+// Failed says whether a local model held the council and it brought
+// nothing for a fault, or a restart cut it off before it was done: it
+// counts as not held, and sits again. Not for one that sits now.
+func (c Council) Failed() bool { return c.By != "" && (c.Fault || c.Done.IsZero()) }
 
 // Waiting are the plans no one has answered yet.
 func (c Council) Waiting() []Plan {

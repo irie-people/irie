@@ -150,7 +150,7 @@ func (c *Core) lessonsOp(peer int, a ipc.LessonsArgs) (ipc.LessonsResult, error)
 				return ipc.LessonsResult{}, ipc.Errorf(ipc.CodeBadArgs, "%s Say OK to it first.", draftAsk(days))
 			}
 			asked, _ := c.agentOf(peer)
-			if err := c.draftLessons(days, a.Model, a.Journal, asked, time.Time{}, nil); err != nil {
+			if err := c.draftLessons(days, a.Model, a.Journal, asked, time.Time{}, time.Time{}, nil); err != nil {
 				return ipc.LessonsResult{}, err
 			}
 			return c.lessonsReport(), nil
@@ -268,11 +268,13 @@ func keepAsk(b lessons.Book, ns []int) string {
 // draftLessons has a local model draft lessons from the evidence of the
 // last days, in the background, and keeps them waiting for the user's
 // word; asked is the session that asked for them, "" for the user. night
-// is the night of Raffi's sleep when he drafts by himself, which the book
-// keeps at once, so he drafts once that night whatever comes of it, and
-// zero when someone asked. done, when set, is called once the draft ends,
-// or at once if none starts. One draft runs at a time.
-func (c *Core) draftLessons(days int, model string, journalOnly bool, asked string, night time.Time, done func()) error {
+// is the night of Raffi's sleep when he drafts by himself, trying at at,
+// and zero when someone asked: the book keeps the try at once, and the
+// night once the draft comes to an end, lessons or nothing to learn from,
+// so one that comes to nothing for a fault leaves it unspent
+// (lessonsNight). done, when set, is called once the draft ends, or at
+// once if none starts. One draft runs at a time.
+func (c *Core) draftLessons(days int, model string, journalOnly bool, asked string, night, at time.Time, done func()) error {
 	if done == nil {
 		done = func() {}
 	}
@@ -285,7 +287,10 @@ func (c *Core) draftLessons(days int, model string, journalOnly bool, asked stri
 	}
 	st.drafting = true
 	if !night.IsZero() {
-		st.book.Night = night
+		if st.book.Tried.Before(night) {
+			st.book.Tries = 0
+		}
+		st.book.Tried, st.book.Tries = at, st.book.Tries+1
 	}
 	kept, turned := st.book.Texts(), slices.Clone(st.book.Turned)
 	st.mu.Unlock()
@@ -322,9 +327,13 @@ func (c *Core) draftLessons(days int, model string, journalOnly bool, asked stri
 		switch {
 		case err == nil:
 			st.book.Take(drafts, ev, by, asked, now)
+			if !night.IsZero() {
+				st.book.Night = night
+			}
 		case read && !night.IsZero() && errors.Is(err, lessons.ErrNothing):
 			// A night with nothing to learn from is no problem to show.
 			st.book.Watch(ev)
+			st.book.Night, st.book.Problem = night, ""
 		case read:
 			st.book.Watch(ev)
 			fallthrough
@@ -348,11 +357,14 @@ func (c *Core) lessonsDrafting() bool {
 
 // lessonsNight is Raffi's sleep (sleep.go): once a night while the user
 // is away, he drafts lessons by himself from the last lessonsDays, with
-// the arch agents' local model (sleepModel, arch.raphael.lessons). He
-// lets a night go by while lessons of his wait for the user's word, so
-// drafts never pile up unread, while Ragu's council drafts on the same
-// model or another night job has the machine's turn, and where no local
-// model runs on this computer. It holds no lock.
+// the arch agents' local model (sleepModel, arch.raphael.lessons). His
+// new draft takes the place of lessons still waiting for the user's word,
+// so they never pile up unread (lessons.Book.Take). A draft that comes to
+// nothing for a fault leaves the night unspent: he tries again sleepRetry
+// later, sleepTries times a night at most (tryAgain). He waits while
+// Ragu's council drafts on the same model or another night job has the
+// machine's turn, and drafts nothing where no local model runs on this
+// computer. It holds no lock.
 func (c *Core) lessonsNight(now time.Time) {
 	if !c.cfg().Arch.Raphael.Lessons || c.paths.State == "" {
 		return
@@ -363,7 +375,7 @@ func (c *Core) lessonsNight(now time.Time) {
 	}
 	st := &c.lessons
 	st.mu.Lock()
-	skip := st.drafting || !st.book.Night.Before(night) || len(st.book.Waiting()) > 0
+	skip := st.drafting || !st.book.Night.Before(night) || !tryAgain(night, now, st.book.Tried, st.book.Tries)
 	st.mu.Unlock()
 	if skip || c.councilDrafting() || len(c.chatServers()) == 0 {
 		return
@@ -376,7 +388,7 @@ func (c *Core) lessonsNight(now time.Time) {
 	if !ok {
 		return
 	}
-	if err := c.draftLessons(lessonsDays, c.sleepModel(), false, "", night, release); err != nil {
+	if err := c.draftLessons(lessonsDays, c.sleepModel(), false, "", night, now, release); err != nil {
 		c.log.Warn("lessons: no draft tonight", "err", err)
 	}
 }

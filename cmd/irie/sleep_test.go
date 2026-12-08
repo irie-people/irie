@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/council"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/sleep"
 )
@@ -123,5 +124,39 @@ func TestTheSleepReportReadsPlainly(t *testing.T) {
 	printSleep(&w, s, night.Add(13*time.Hour))
 	if !strings.Contains(w.String(), "They are awake: they sleep next from 23:00, once you have been away 15m0s.") {
 		t.Errorf("awake:\n%s", w.String())
+	}
+}
+
+func TestANightJobWaitsWhileAnArchAgentHasNotSlept(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sleep")
+	night := time.Now().Add(-time.Hour)
+	s := &ipc.ArchSleep{Asleep: true, Night: night, Until: time.Now().Add(time.Hour), Away: "15m0s",
+		Sleepers: []ipc.Sleeper{{Name: "gabriel", Night: night}, {Name: "raphael", Due: true}, {Name: "raguel", Due: true}, {Name: "mikael", Job: true, Due: true}}}
+	asleep := func() (*ipc.ArchSleep, error) { return s, nil }
+	ran := filepath.Join(t.TempDir(), "ran")
+	var w bytes.Buffer
+	want := "chain waits: the arch agents sleep first, and " + council.Seat("raphael") + " and " + council.Seat("raguel") + " have not slept yet."
+	if err := sleepTurn(&w, dir, "chain", []string{"touch", ran}, s, asleep); err != nil || !strings.Contains(w.String(), want) {
+		t.Fatalf("while two have not slept: %v, %q", err, w.String())
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the job ran before the arch agents slept")
+	}
+	if _, ok := sleep.Last(dir, "chain"); ok {
+		t.Error("a job that waited spent its night")
+	}
+	s.Sleepers[2].Due = false
+	w.Reset()
+	if err := sleepTurn(&w, dir, "chain", []string{"touch", ran}, s, asleep); err != nil || !strings.Contains(w.String(), council.Seat("raphael")+" has not slept yet.") {
+		t.Fatalf("while one has not slept: %v, %q", err, w.String())
+	}
+	// Once they slept, it runs.
+	s.Sleepers[1].Due = false
+	w.Reset()
+	if err := sleepTurn(&w, dir, "chain", []string{"touch", ran}, s, asleep); err != nil || !strings.Contains(w.String(), "chain: done in under a minute.") {
+		t.Fatalf("once they slept: %v, %q", err, w.String())
+	}
+	if _, err := os.Stat(ran); err != nil {
+		t.Error("the job did not run once they slept")
 	}
 }

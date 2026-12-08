@@ -514,6 +514,9 @@ type Sleeper struct {
 	Job   bool      `json:"job,omitempty"`  // a night job run by `irie ctl sleep --turn`, not the core
 	Night time.Time `json:"night,omitzero"` // the night he last slept
 	Note  string    `json:"note,omitempty"` // what came of it, in a line
+	// Due says an arch agent sleeps in the night under way and has not
+	// yet: a night job waits for him, as the arch agents sleep first.
+	Due bool `json:"due,omitempty"`
 }
 
 // ArchAgent is one arch agent as a client shows him.
