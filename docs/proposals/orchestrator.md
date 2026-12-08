@@ -39,9 +39,14 @@ Date: 2026-12-08. Status: proposed. The owner asked for a named agent to orchest
 - **Where it goes.** The core sends the text to `SESSION`, as `send` does, or starts a new session with it as the task, as `spawn` does.
 - **It stays the user's.** In the target, the text counts as the user's own. Named-agents §3.5 leaves out text another agent sent, but these words are the user's, checked by reference. Text that reaches the orchestrator inside a session's output can't be passed on as the user's.
 - **Refused.** `forward` refuses words that did not come through the front door. It refuses words already handed on, and words the user has moved.
-- **Its permissions.** The charge's `allow:` lists the Bash patterns its director may run without asking (`--allowedTools`). Step 1 of named-agents.md reads the key, so the local director, which otherwise asks before anything outside `LocalAllowed` (§6.1), can route without asking each time.
-  - **Allowed:** `irie ctl` `list`, `find`, `history`, `conversation`, `materialize`, `route`, `spaces`, `gabriel`, `sleep`, `lead` and `forward`.
-  - **Not allowed:** `close`, `rest`, `freeze`, `park`, `send` with free text, or `spawn` with free text.
+- **Its permissions.** A charge's `allow:` lists the commands its director may run without asking. Irie passes them as `--allowedTools` when it starts the agent from its charge (named agents, step 1). Without them a local director asks before anything outside `LocalAllowed` (§6.1), so it would stop at every routing.
+  - **Allowed:** the forms that only read, and the two that route:
+    - `irie ctl list`, `find`, `history` and `conversation`;
+    - `irie ctl sleep`, `gabriel` and `spaces`, with nothing but `--json`;
+    - `irie ctl lead` and `forward`.
+
+    A command that also has forms that write is matched whole, not by prefix, so `sleep --turn NAME -- COMMAND` never passes as `sleep`.
+  - **Asks first:** every other form. That includes `sleep --turn`, which runs a command; `gabriel boost`; `route --label`, which teaches the router; and `spaces new`. It also includes `close`, `rest`, `freeze`, `park`, and `send` or `spawn` with text of the agent's own.
 
 ### 2.3 Moving a request
 
@@ -93,7 +98,7 @@ Irie's part is to make sure that `by` is true. Which lines teach, and how, is th
 
 | Step | What | Needs |
 |---|---|---|
-| 1 | An `id` on each words line; `irie ctl forward`; `allow:` in a charge, as `--allowedTools` | Named agents 1 and 4 |
+| 1 | An `id` on each words line; `irie ctl forward`; `allow:` in a charge, as `--allowedTools`, with a test that tries every form that writes against the patterns | Named agents 1 and 4 |
 | 2 | Route lines: `picked`, `forwarded` and Irie's own | 1 |
 | 3 | The front door: `front = true`, `front.timeout`, the notice | 1 |
 | 4 | Moving: `reroute`, `:reroute`, the notice's Move button, route lines `moved` | 2, 3 |
