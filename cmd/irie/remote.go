@@ -261,7 +261,7 @@ func pair(on bool, port int, name, dir string, store *remote.Store, life time.Du
 	if name == "" {
 		name = remote.MachineName()
 	}
-	setup := strconv.Itoa(port - 1)
+	setup := strconv.Itoa(port)
 	var urls []string
 	for _, n := range remote.LocalNames() {
 		urls = append(urls, "http://"+net.JoinHostPort(n, setup)+"/")

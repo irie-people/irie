@@ -2132,7 +2132,7 @@ capture = "login-shell"       # login-shell | none: the environment of a server 
 
 [remote]                      # the phone app (PHONE.md)
 on = false                    # serve it on this machine's local network; the core keeps the gateway running
-port = 7387                   # its HTTPS port; the setup page is on the port below, over plain HTTP
+port = 7387                   # its one port: the app over HTTPS, the setup page over plain HTTP
 name = ""                     # what the phone calls this machine; "" = its computer name (macOS) or host name
 listen = ""                   # the address to listen on; "" = every address of this machine
 # [remote.panes]              # web panes of the plugins folder that phones reach, each over HTTPS at a port of its own (PHONE.md §2.2)

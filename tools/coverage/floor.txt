@@ -63,7 +63,7 @@ internal/proc 85 2
 internal/raphael 75 0
 internal/ready 84 0
 internal/rebuild 91 0
-internal/remote 74 0
+internal/remote 79 0
 internal/repo 96 0
 internal/route 96 0
 internal/schools 96 0

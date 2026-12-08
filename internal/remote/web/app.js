@@ -1412,7 +1412,7 @@ function addMachineForm() {
     h('h3', { class: 'group-title', text: 'Add a machine' }),
     addr,
     h('div', { class: 'add-row' }, code, go),
-    h('p', { class: 'hint' }, 'On that machine, run ', h('code', { text: 'irie remote pair' }), '. A machine new to this phone needs its setup page first: port 7386, over http.'),
+    h('p', { class: 'hint' }, 'On that machine, run ', h('code', { text: 'irie remote pair' }), '. A machine new to this phone needs its setup page first: the same address, over http.'),
     problem);
   code.addEventListener('input', () => {
     code.value = code.value.replace(/\D/g, '').slice(0, 6);
@@ -1435,7 +1435,7 @@ function addMachineForm() {
     } catch (err) {
       problem.replaceChildren(err.message);
       if (err.code === 'offline' && url !== location.origin) {
-        const setup = url.replace(/^https:/, 'http:').replace(/:\d+$/, '') + ':7386/';
+        const setup = url.replace(/^https:/, 'http:') + '/';
         problem.append(' If it is, set it up for this phone first: ', h('a', { href: setup, target: '_blank', rel: 'noopener', text: setup }));
       }
     } finally {

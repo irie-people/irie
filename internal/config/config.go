@@ -462,7 +462,7 @@ type Env struct {
 // `irie remote serve` running while it is on.
 type Remote struct {
 	On     bool   `toml:"on"`     // serve the phone app
-	Port   int    `toml:"port"`   // its HTTPS port; the setup page is on the port below, over plain HTTP
+	Port   int    `toml:"port"`   // its one port: the app over HTTPS, and its setup page over plain HTTP
 	Name   string `toml:"name"`   // what the phone calls this machine; "" = its host name
 	Listen string `toml:"listen"` // the address to listen on, such as 192.168.1.20; "" = every address of this machine
 	// Panes are the web panes of the plugins folder that phones reach,
@@ -472,8 +472,8 @@ type Remote struct {
 	Panes map[string]int `toml:"panes"`
 }
 
-// DefaultRemotePort is the phone app's HTTPS port; the setup page is on the
-// port below it.
+// DefaultRemotePort is the phone app's one port: the app over HTTPS, and
+// its setup page over plain HTTP.
 const DefaultRemotePort = 7387
 
 // Auto is the profile name of Irie's router (DESIGN §6.4): a task spawned
@@ -1926,8 +1926,8 @@ func (c Config) Validate() error {
 			bad("remote.panes: %q isn't a pane's id: its plugin's name, a dot and the pane's, as \"invoices.invoices\" = 7390", id)
 		case port < 1024 || port > 65535:
 			bad("remote.panes.%q = %d: must be a port from 1024 to 65535", id, port)
-		case port == rm.Port || port == rm.Port-1:
-			bad("remote.panes.%q = %d: the phone app has that port (remote.port and the one below it)", id, port)
+		case port == rm.Port:
+			bad("remote.panes.%q = %d: the phone app has that port (remote.port)", id, port)
 		case paneAt[port] != "":
 			bad("remote.panes.%q = %d: %s has that port too", id, port, paneAt[port])
 		}

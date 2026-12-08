@@ -28,7 +28,7 @@ flowchart LR
 
 ### 2.1 The API
 
-The HTTPS port (`remote.port`, 7387) serves the app and its API; the port below it serves only the setup page, over plain HTTP.
+One port, `remote.port` (7387), serves both: the app and its API over HTTPS, and only the setup page over plain HTTP, so a phone needs one address, `http://` for the setup page and `https://` for the app. The gateway tells the two apart by a connection's first byte, which opens every TLS handshake with 0x16 (RFC 8446 §5.1) and plain HTTP with a method's first letter (`internal/remote/oneport.go`). A TLS handshake that fails, such as a phone that doesn't yet trust the authority, is a warning in `remote.log` with the address it came from and why, at most once a minute for an address. Until December 2026 the setup page had a port of its own, the one below.
 
 | Call | What |
 |---|---|
@@ -40,7 +40,7 @@ The HTTPS port (`remote.port`, 7387) serves the app and its API; the port below 
 | `POST /api/push` `{subscription, vapid, done}` | Notifications to this phone: its `PushSubscription`, the key it subscribed with, and whether a finished turn is news too. A first notification goes out at once, so the phone knows they work; a push service that can't be reached is `push_failed` |
 | `DELETE /api/push` | No more notifications to this phone |
 
-Every call but `info` and `pair` takes `Authorization: Bearer <token>`; an unknown token is 401 `unpaired`. The app on one machine talks to every other machine's gateway, so the API lets a page from any local name or address ask (CORS), and no page on the internet; a token, never a cookie, says who calls. Every POST must say `Content-Type: application/json`, which no page can send to another origin without asking first, so no page elsewhere can spend a pairing code's tries. The setup port serves only the setup page, its script, its icons and the profile.
+Every call but `info` and `pair` takes `Authorization: Bearer <token>`; an unknown token is 401 `unpaired`. The app on one machine talks to every other machine's gateway, so the API lets a page from any local name or address ask (CORS), and no page on the internet; a token, never a cookie, says who calls. Every POST must say `Content-Type: application/json`, which no page can send to another origin without asking first, so no page elsewhere can spend a pairing code's tries. Plain HTTP on the port serves only the setup page, its script, its icons and the profile.
 
 ### 2.2 Panes on the phone
 

@@ -1067,12 +1067,17 @@ func TestRemotePanes(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(c.Remote.Panes, map[string]int{"invoices.invoices": 7390, "shop-front.till": 7391}) {
 		t.Fatalf("remote.panes = %v, %v", c.Remote.Panes, err)
 	}
+	// The phone app has one port: the one below it, its setup page's
+	// until December 2026, is free for a pane.
+	if c, err := Load(writeFile(t, "[remote.panes]\n\"invoices.invoices\" = 7386\n")); err != nil || c.Remote.Panes["invoices.invoices"] != 7386 {
+		t.Errorf("a pane on the port below the app's: %v, %v", c.Remote.Panes, err)
+	}
 	for body, want := range map[string]string{
 		"[remote.panes]\ninvoices = 7390\n":                                     `"invoices" isn't a pane's id`,
 		"[remote.panes]\n\"Invoices.invoices\" = 7390\n":                        `"Invoices.invoices" isn't a pane's id`,
 		"[remote.panes]\n\"invoices.invoices\" = 80\n":                          `remote.panes."invoices.invoices" = 80: must be a port from 1024`,
 		"[remote.panes]\n\"invoices.invoices\" = 7387\n":                        "the phone app has that port",
-		"[remote]\nport = 7500\n[remote.panes]\n\"invoices.invoices\" = 7499\n": "the phone app has that port",
+		"[remote]\nport = 7500\n[remote.panes]\n\"invoices.invoices\" = 7500\n": "the phone app has that port",
 		"[remote.panes]\n\"a.a\" = 7390\n\"b.b\" = 7390\n":                      `remote.panes."b.b" = 7390: a.a has that port too`,
 	} {
 		if _, err := Load(writeFile(t, body)); err == nil || !strings.Contains(err.Error(), want) {
