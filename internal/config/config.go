@@ -1642,10 +1642,10 @@ func (c Config) Validate() error {
 		case slices.Contains(arch.Names(), name):
 			bad("agents.%s: is an arch agent's name; give the agent another", name)
 		case slices.Contains(plusWords, name):
-			bad("agents.%s: +%s is a word of Irie's own; give the agent another name", name, name)
+			bad("agents.%s: +%s is a word of %s's own; give the agent another name", name, name, brand.Name)
 		}
 		if _, ok := Default().Profiles[name]; ok {
-			bad("agents.%s: is one of Irie's own profiles; give the agent another name", name)
+			bad("agents.%s: is one of %s's own profiles; give the agent another name", name, brand.Name)
 		}
 		if f := a.Home; strings.ContainsAny(f, "\n\r") || !filepath.IsAbs(f) && f != "~" && !strings.HasPrefix(f, "~/") {
 			bad("agents.%s.home = %q: must be a /… or ~/… path", name, f)

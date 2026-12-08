@@ -366,6 +366,7 @@ const (
 	RestMemory           = ipc.RestMemory
 	RestYou              = ipc.RestYou
 	RestRestore          = ipc.RestRestore
+	RestNight            = ipc.RestNight
 	OpConversation       = ipc.OpConversation
 	FrameConversation    = ipc.FrameConversation
 	ItemUser             = ipc.ItemUser
