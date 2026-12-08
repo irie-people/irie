@@ -107,8 +107,9 @@ func (c *Core) sleepDir() string { return sleep.Dir(c.paths.State) }
 
 // sleepReport is the arch agents' sleep, for the arch op: whether they
 // sleep now and the night's hours, the job that has the turn, what each
-// arch agent and night job did his last night, and which arch agents
-// sleep yet tonight, whom a night job waits for. It holds no lock.
+// arch agent, named agent and night job did his last night, whose nights
+// may begin tonight, and the user's order of them (DESIGN §4.25), by
+// which a night waits for those before it. It holds no lock.
 func (c *Core) sleepReport(now time.Time) *ipc.ArchSleep {
 	n, a := c.cfg().Trod, c.cfg().Arch
 	idle, known := c.idleNow(now)
@@ -129,7 +130,10 @@ func (c *Core) sleepReport(now time.Time) *ipc.ArchSleep {
 		t := c.tune
 		c.mu.Unlock()
 		note, _, _ := strings.Cut(t.Note, "\n")
-		r.Sleepers = append(r.Sleepers, ipc.Sleeper{Name: "gabriel", Night: t.Night, Note: undated(note)})
+		// His tune is a moment's work: it holds a night back only where the
+		// user gave it a place in their order.
+		due := in && g.NightOrder > 0 && c.paths.State != "" && tunes(g) && t.Night.Before(night)
+		r.Sleepers = append(r.Sleepers, ipc.Sleeper{Name: "gabriel", Night: t.Night, Note: undated(note), Due: due})
 	}
 	// Raffi and Ragu sleep on a local model, so only where one runs.
 	local := len(c.chatServers()) > 0
@@ -142,12 +146,17 @@ func (c *Core) sleepReport(now time.Time) *ipc.ArchSleep {
 	for _, j := range sleep.Records(c.sleepDir()) {
 		r.Sleepers = append(r.Sleepers, ipc.Sleeper{Name: j.Name, Job: true, Night: j.Night, Note: j.Note()})
 	}
-	for name, x := range c.namedNow() {
-		if c.cfg().Agents[name].NightOrder == 1 && x.OK() && x.Charge.Sleep && len(x.Night) > 0 {
-			r.First = append(r.First, name)
+	// The named agents that sleep, each due while its night may begin.
+	agents := c.namedNow()
+	r.Order = c.nightOrder(agents)
+	for _, t := range c.namedTurns(r, agents, night, now) {
+		i := slices.IndexFunc(r.Sleepers, func(s ipc.Sleeper) bool { return s.Job && s.Name == t.a.Name })
+		if i < 0 {
+			r.Sleepers = append(r.Sleepers, ipc.Sleeper{Name: t.a.Name, Job: true})
+			i = len(r.Sleepers) - 1
 		}
+		r.Sleepers[i].Due = in && t.due
 	}
-	slices.Sort(r.First)
 	return r
 }
 

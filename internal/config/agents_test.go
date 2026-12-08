@@ -16,6 +16,12 @@ allow = ["Bash(irie ctl list:*)"]
 [profiles.wren-local]
 harness = "claude-code"
 agent = "wren"
+
+[arch.mikael]
+night_order = 4
+
+[arch.gabriel]
+night_order = 5
 `), "config.toml")
 	if err != nil {
 		t.Fatal(err)
@@ -23,6 +29,9 @@ agent = "wren"
 	a := c.Agents["wren"]
 	if a.Home != "~/Documents/Agents/Wren" || len(a.Night) != 4 || a.Night[3] != "wren" || a.NightOrder != 1 || !slices.Equal(a.Allow, []string{"Bash(irie ctl list:*)"}) {
 		t.Errorf("agent: %+v", a)
+	}
+	if c.Arch.NightOrder("mikael") != 4 || c.Arch.NightOrder("gabriel") != 5 || c.Arch.NightOrder("raphael") != 0 || c.Arch.NightOrder("wren") != 0 {
+		t.Errorf("the arch agents' night_order: %+v", c.Arch)
 	}
 	if c.Profiles["wren-local"].Agent != "wren" {
 		t.Errorf("profile: %+v", c.Profiles["wren-local"])
@@ -48,6 +57,7 @@ func TestAgentsRefused(t *testing.T) {
 		"[agents.wren]\nhome = \"~/A\"\nnight = [\" \"]\n":  "its first word is the program to run",
 		"[agents.wren]\nhome = \"~/A\"\nallow = [\"\"]\n":   "each rule is one line",
 		"[agents.wren]\nhome = \"~/A\"\nnight_order = -1\n": "agents.wren.night_order = -1: must be 1 or more",
+		"[arch.raguel]\nnight_order = -2\n":                 "arch.raguel.night_order = -2: must be 1 or more",
 		"[agents.wren]\nhome = \"~/A\"\nkeep = \"auto\"\n":  "unknown key",
 		"[profiles.x]\nagent = \"wren\"\n":                  `profiles.x.agent = "wren": is not one of agents`,
 		"[agents.wren]\nhome = \"~/A\"\n[profiles.x]\nagent = \"wren\"\nharness = \"generic\"\ncommand = \"sh\"\n": "only the claude-code harness runs as a named agent",

@@ -78,7 +78,7 @@ robin (robin)
   +wren works as it, on claude
   on call in ~/Games/starter
   last night 8 Dec: done in 41 min
-  night_order 2: sleeps after the arch agents and those before it
+  night_order 2: sleeps after any with a lower one, and before the agents with none
   morning note (2026-12-08): Kept a better adapter.
 `
 	if b.String() != want {

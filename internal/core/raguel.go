@@ -913,13 +913,14 @@ func (c *Core) raguelSweep() {
 // localSweep holds a local council by himself, only in the arch agents'
 // sleep (sleep.go): at night while the user is away, in the night one is
 // due or again after a fault (localNight), and not while Raffi's lessons
-// draft on the model or another night job has the machine's turn. A try
+// draft on the model, another night job has the machine's turn or a night
+// before his in the night's order may begin (nightAhead). A try
 // that cannot sit, such as one with no local model here, counts as a try,
 // and he says why in his sleep's line.
 func (c *Core) localSweep(now time.Time, idle time.Duration, known bool, every time.Duration) {
 	r := &c.ragu
 	night, asleep := c.sleepNight(now, idle, known)
-	if !asleep || c.lessonsDrafting() || c.firstNight(night, now) {
+	if !asleep || c.lessonsDrafting() || c.nightAhead("raguel", true, now) != "" {
 		return
 	}
 	r.mu.Lock()

@@ -79,6 +79,7 @@ type Core struct {
 	sampling    atomic.Bool  // a memory sample is running
 	gabSweeping atomic.Bool  // Gabriel's sweep is running (gabriel.go)
 	gabTuning   atomic.Bool  // Gabriel's night tuning is running (gabtune.go)
+	tuneHeld    atomic.Int64 // when his tune last found a night before his, in Unix nanoseconds (tuneWaits)
 	gabWarned   atomic.Bool  // Gabriel has warned that he cannot keep his records
 	sweeping    atomic.Bool  // the jot dog looks at the finished jots (dog.go)
 	ease        easeState    // what Irie's own model servers let go of (localhere.go)

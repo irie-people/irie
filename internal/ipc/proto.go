@@ -3,6 +3,7 @@ package ipc
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -503,9 +504,10 @@ type ArchSleep struct {
 	// a time, so two never load models at once.
 	Turn     *SleepTurn `json:"turn,omitempty"`
 	Sleepers []Sleeper  `json:"sleepers"` // each arch agent and night job, and his last night
-	// First are the named agents whose nights come before the arch agents'
-	// (night_order 1): a night job of theirs does not wait for them.
-	First []string `json:"first,omitempty"`
+	// Order is the user's order of the nights (night_order, DESIGN §4.25),
+	// the first first: the named agents' and the arch agents' that have
+	// one. The rest sleep after them, the arch agents first (Place).
+	Order []string `json:"order,omitempty"`
 }
 
 // SleepTurn is the night job that has the turn on the machine.
@@ -521,9 +523,38 @@ type Sleeper struct {
 	Job   bool      `json:"job,omitempty"`  // a night job run by `irie ctl sleep --turn`, not the core
 	Night time.Time `json:"night,omitzero"` // the night he last slept
 	Note  string    `json:"note,omitempty"` // what came of it, in a line
-	// Due says an arch agent sleeps in the night under way and has not
-	// yet: a night job waits for him, as the arch agents sleep first.
+	// Due says the sleeper's night may begin in the night under way: an
+	// arch agent who sleeps in it and has not yet, or a named agent whose
+	// night is not spent and not held back. A night after it in the order
+	// waits for it (ArchSleep.Ahead).
 	Due bool `json:"due,omitempty"`
+}
+
+// Place is name's place in the night's order (DESIGN §4.25): its place in
+// Order, the user's; after those, an arch agent's own sleep, own; then the
+// rest. A night waits while one with a lower place may begin.
+func (s ArchSleep) Place(name string, own bool) int {
+	if i := slices.Index(s.Order, name); i >= 0 {
+		return i
+	}
+	if own {
+		return len(s.Order)
+	}
+	return len(s.Order) + 1
+}
+
+// Ahead are the sleepers whose nights may begin and come before name's in
+// the night's order, whom its night waits for; own says name is an arch
+// agent's own sleep, as a sleeper that is no Job is.
+func (s ArchSleep) Ahead(name string, own bool) []Sleeper {
+	me := s.Place(name, own)
+	var ahead []Sleeper
+	for _, x := range s.Sleepers {
+		if x.Due && x.Name != name && s.Place(x.Name, !x.Job) < me {
+			ahead = append(ahead, x)
+		}
+	}
+	return ahead
 }
 
 // ArchAgent is one arch agent as a client shows him.

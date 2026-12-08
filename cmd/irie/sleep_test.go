@@ -101,8 +101,14 @@ func TestANightJobStopsWhenTheNightEnds(t *testing.T) {
 	if err := sleepTurn(&w, dir, "polite", []string{"sleep", "30"}, s2, func() (*ipc.ArchSleep, error) { return &back, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := sleep.Last(dir, "polite"); r.Stopped != "you came back to the computer" || !strings.Contains(r.Note(), "stopped after under a minute: you came back") {
+	r, _ = sleep.Last(dir, "polite")
+	if r.Stopped != "you came back to the computer" || !r.Back || r.Note() != "stopped after under a minute: you came back to the computer; it sleeps again once you are away" {
 		t.Errorf("its record: %+v", r)
+	}
+	// Its night is not spent: it sleeps again once the user is away.
+	w.Reset()
+	if err := sleepTurn(&w, dir, "polite", []string{"true"}, s2, func() (*ipc.ArchSleep, error) { return s2, nil }); err != nil || !strings.Contains(w.String(), "polite: done in under a minute.") {
+		t.Errorf("once the user was away again: %v, %q", err, w.String())
 	}
 }
 
@@ -110,10 +116,11 @@ func TestTheSleepReportReadsPlainly(t *testing.T) {
 	night := time.Date(2026, 12, 8, 23, 0, 0, 0, time.Local)
 	s := ipc.ArchSleep{Asleep: true, Night: night, Until: night.Add(8 * time.Hour), Away: "15m0s", Model: "qwen3:4b",
 		Turn:     &ipc.SleepTurn{Name: "mikael", Since: night.Add(20 * time.Minute)},
+		Order:    []string{"enki", "mikael"},
 		Sleepers: []ipc.Sleeper{{Name: "raphael", Night: night, Note: "1 lesson waiting for your word"}, {Name: "raguel"}, {Name: "mikael", Job: true, Night: night, Note: "running since 23:20"}}}
 	var w bytes.Buffer
 	printSleep(&w, s, night.Add(time.Hour))
-	for _, want := range []string{"sleep from 23:00 to 07:00, once you have been away 15m0s", "They sleep now, until 07:00.", "Their local model: qwen3:4b.", "mikael has the machine's turn, since 23:20.",
+	for _, want := range []string{"sleep from 23:00 to 07:00, once you have been away 15m0s", "They sleep now, until 07:00.", "Their local model: qwen3:4b.", "The nights' order: enki, " + council.Seat("mikael") + ", then the rest, the arch agents first.", "mikael has the machine's turn, since 23:20.",
 		"❤️‍🩹: last slept 8 Dec: 1 lesson waiting for your word", "🤝: no night yet\n", "- mikael (night job): last slept 8 Dec: running since 23:20"} {
 		if !strings.Contains(w.String(), want) {
 			t.Errorf("no %q in:\n%s", want, w.String())
@@ -135,7 +142,7 @@ func TestANightJobWaitsWhileAnArchAgentHasNotSlept(t *testing.T) {
 	asleep := func() (*ipc.ArchSleep, error) { return s, nil }
 	ran := filepath.Join(t.TempDir(), "ran")
 	var w bytes.Buffer
-	want := "chain waits: the arch agents sleep first, and " + council.Seat("raphael") + " and " + council.Seat("raguel") + " have not slept yet."
+	want := "chain waits for " + council.Seat("raphael") + " and " + council.Seat("raguel") + ", who sleep before it tonight."
 	if err := sleepTurn(&w, dir, "chain", []string{"touch", ran}, s, asleep); err != nil || !strings.Contains(w.String(), want) {
 		t.Fatalf("while two have not slept: %v, %q", err, w.String())
 	}
@@ -147,7 +154,7 @@ func TestANightJobWaitsWhileAnArchAgentHasNotSlept(t *testing.T) {
 	}
 	s.Sleepers[2].Due = false
 	w.Reset()
-	if err := sleepTurn(&w, dir, "chain", []string{"touch", ran}, s, asleep); err != nil || !strings.Contains(w.String(), council.Seat("raphael")+" has not slept yet.") {
+	if err := sleepTurn(&w, dir, "chain", []string{"touch", ran}, s, asleep); err != nil || !strings.Contains(w.String(), "chain waits for "+council.Seat("raphael")+", who sleeps before it tonight.") {
 		t.Fatalf("while one has not slept: %v, %q", err, w.String())
 	}
 	// Once they slept, it runs.
@@ -159,10 +166,21 @@ func TestANightJobWaitsWhileAnArchAgentHasNotSlept(t *testing.T) {
 	if _, err := os.Stat(ran); err != nil {
 		t.Error("the job did not run once they slept")
 	}
-	// The night of a named agent that sleeps first of all waits for none.
-	s.Sleepers[1].Due, s.First = true, []string{"front"}
+	// A night in the user's order waits for those before it, and not for
+	// the arch agents with none; the rest wait for it.
+	s.Sleepers[1].Due, s.Order = true, []string{"front", "lab"}
+	s.Sleepers = append(s.Sleepers, ipc.Sleeper{Name: "front", Job: true, Due: true})
+	w.Reset()
+	if err := sleepTurn(&w, dir, "lab", []string{"true"}, s, asleep); err != nil || !strings.Contains(w.String(), "lab waits for front, who sleeps before it tonight.") {
+		t.Fatalf("a second night: %v, %q", err, w.String())
+	}
 	w.Reset()
 	if err := sleepTurn(&w, dir, "front", []string{"true"}, s, asleep); err != nil || !strings.Contains(w.String(), "front: done in under a minute.") {
 		t.Fatalf("a first night: %v, %q", err, w.String())
+	}
+	s.Sleepers[len(s.Sleepers)-1].Due = false
+	w.Reset()
+	if err := sleepTurn(&w, dir, "lab", []string{"true"}, s, asleep); err != nil || !strings.Contains(w.String(), "lab: done in under a minute.") {
+		t.Fatalf("a second night once the first slept: %v, %q", err, w.String())
 	}
 }

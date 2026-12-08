@@ -363,9 +363,9 @@ func (c *Core) lessonsDrafting() bool {
 // nothing for a fault leaves the night unspent: he tries again sleepRetry
 // later, sleepTries times a night at most (tryAgain). He waits while
 // Ragu's council drafts on the same model, another night job has the
-// machine's turn or the night of a named agent that sleeps first may
-// begin (firstNight), and drafts nothing where no local model runs on
-// this computer. It holds no lock.
+// machine's turn or a night before his in the night's order may begin
+// (nightAhead), and drafts nothing where no local model runs on this
+// computer. It holds no lock.
 func (c *Core) lessonsNight(now time.Time) {
 	if !c.cfg().Arch.Raphael.Lessons || c.paths.State == "" {
 		return
@@ -382,7 +382,7 @@ func (c *Core) lessonsNight(now time.Time) {
 		return
 	}
 	idle, known := c.idleNow(now)
-	if _, asleep := c.sleepNight(now, idle, known); !asleep || c.firstNight(night, now) {
+	if _, asleep := c.sleepNight(now, idle, known); !asleep || c.nightAhead("raphael", true, now) != "" {
 		return
 	}
 	release, ok := c.takeTurn("raphael", now)

@@ -372,6 +372,22 @@ type Arch struct {
 	Raguel  Raguel  `toml:"raguel"`
 }
 
+// NightOrder is the night_order of the arch agent name (DESIGN §4.25), 0
+// for none or for a name that is none of theirs.
+func (a Arch) NightOrder(name string) int {
+	switch name {
+	case "mikael":
+		return a.Mikael.NightOrder
+	case "gabriel":
+		return a.Gabriel.NightOrder
+	case "raphael":
+		return a.Raphael.NightOrder
+	case "raguel":
+		return a.Raguel.NightOrder
+	}
+	return 0
+}
+
 // Mikael is the first arch agent: a helper who stands with you against evil
 // and for the good you want to see in the world. With every Claude Code session he puts his word in front
 // of the agent as it starts and is on call as the mikael agent; at the
@@ -381,6 +397,9 @@ type Mikael struct {
 	On   bool     `toml:"on"`   // go with every Claude Code session Irie starts
 	Door bool     `toml:"door"` // weigh each call that could do harm that can't be taken back before it runs
 	Good []string `toml:"good"` // the good you want to see in the world, in your own words; every agent hears it
+	// NightOrder is his night's place in the user's order of the nights
+	// (DESIGN §4.25), for the night job that trains him; 0 is none.
+	NightOrder int `toml:"night_order"`
 }
 
 // Gabriel is the arch agent who carries your focus to the machine. While
@@ -405,6 +424,10 @@ type Gabriel struct {
 	Busy    float64       `toml:"busy"`    // busy with this many CPUs free or fewer; 0 = his own line, which he tunes (1 to start)
 	Calm    float64       `toml:"calm"`    // calm again once this many CPUs are free for 30s; 0 = his own line, which he tunes (2 to start)
 	Tune    bool          `toml:"tune"`    // each night while you are away, replay the day and move his own lines a small step at most
+	// NightOrder is his tune's place in the user's order of the nights
+	// (DESIGN §4.25); 0 is none, and then his tune, a moment's work, holds
+	// no night back.
+	NightOrder int `toml:"night_order"`
 }
 
 // Raphael is the arch agent who heals. He restarts a part of Irie that
@@ -427,6 +450,9 @@ type Raphael struct {
 	// from what agents failed at most, and they wait for your pick (DESIGN
 	// §4.11). It costs no tokens.
 	Lessons bool `toml:"lessons"`
+	// NightOrder is his night's place in the user's order of the nights
+	// (DESIGN §4.25); 0 is none.
+	NightOrder int `toml:"night_order"`
 }
 
 // Raguel is the arch agent who holds the council. He tallies what the
@@ -444,6 +470,9 @@ type Raguel struct {
 	// tokens, but it reads only the tally, and it sits by himself only in
 	// the arch agents' sleep, at night while you are away (DESIGN §4.11).
 	Local bool `toml:"local"`
+	// NightOrder is his night's place in the user's order of the nights
+	// (DESIGN §4.25); 0 is none.
+	NightOrder int `toml:"night_order"`
 }
 
 // MaxRaguelPlans is the most plans a council may bring.
@@ -679,11 +708,12 @@ type Agent struct {
 	// agents sleep, after them, once a night (DESIGN §4.11). None: Irie runs
 	// no night for it.
 	Night []string `toml:"night"`
-	// NightOrder puts its night in the user's order (DESIGN §4.25): 1
-	// sleeps first of all, before the arch agents; 2 and on after them,
-	// in that order, each waiting while the night of one before it is held
-	// back. 0, the default, sleeps after those, the agent whose last night
-	// is oldest first.
+	// NightOrder puts its night in the user's order (DESIGN §4.25), with
+	// the arch agents' (arch.NAME.night_order): those with one sleep
+	// first, the lowest first, each named agent waiting while the night of
+	// one before it is held back; then the arch agents with none, then the
+	// rest, the agent whose last night is oldest first. 0, the default, is
+	// none.
 	NightOrder int `toml:"night_order"`
 	// Allow are permission rules, as Claude Code writes them, such as
 	// "Bash(irie ctl list:*)", that the sessions which run as the agent
@@ -2033,6 +2063,11 @@ func (c Config) Validate() error {
 	checkLines(bad, "trod.guidelines", n.Guidelines, maxTrodLines, "every message the trod bot sends")
 	checkLines(bad, "spawn.preferences", c.Spawn.Preferences, maxPreferences, "what every session is told as it starts")
 	checkLines(bad, "arch.mikael.good", c.Arch.Mikael.Good, maxGoodLines, "what every session "+brand.Mikael+" is with hears")
+	for _, n := range []string{"mikael", "gabriel", "raphael", "raguel"} {
+		if o := c.Arch.NightOrder(n); o < 0 {
+			bad("arch.%s.night_order = %d: must be 1 or more, or 0 for none", n, o)
+		}
+	}
 	g := c.Arch.Gabriel
 	if g.Away < 0 || g.Word < 0 {
 		bad("arch.gabriel.away and arch.gabriel.word must not be negative")

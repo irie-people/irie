@@ -123,8 +123,8 @@ func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, r
 		fmt.Fprintf(w, "%s slept tonight already: %s.\n", name, last.Note())
 		return nil
 	}
-	if first := sleepFirst(*s); first != "" && !slices.Contains(s.First, name) {
-		fmt.Fprintf(w, "%s waits: the arch agents sleep first, and %s not slept yet.\n", name, first)
+	if ahead := sleepAhead(s.Ahead(name, false)); ahead != "" {
+		fmt.Fprintf(w, "%s waits for %s.\n", name, ahead)
 		return nil
 	}
 	release, err := sleep.Take(dir, name, now)
@@ -188,7 +188,8 @@ func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, r
 		case <-end.C:
 			stop("the night's hours ended")
 		case <-look.C:
-			if now, err := read(); err == nil && !now.Asleep {
+			if now, err := read(); err == nil && !now.Asleep && rec.Stopped == "" {
+				rec.Back = time.Now().Before(s.Until) // its night is not spent: it sleeps again once they are away
 				stop("you came back to the computer")
 			}
 		case sig := <-sigs:
@@ -199,23 +200,21 @@ func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, r
 	}
 }
 
-// sleepFirst names the arch agents who sleep in the night under way and
-// have not yet, whom a night job waits for, with "has" or "have"; "" for
-// none.
-func sleepFirst(s ipc.ArchSleep) string {
+// sleepAhead names the sleepers before a night job in the night's order
+// whose nights may begin, whom it waits for (ipc.ArchSleep.Ahead), and
+// says they sleep before it; "" for none.
+func sleepAhead(ahead []ipc.Sleeper) string {
 	var who []string
-	for _, x := range s.Sleepers {
-		if x.Due && !x.Job {
-			who = append(who, council.Seat(x.Name))
-		}
+	for _, x := range ahead {
+		who = append(who, council.Seat(x.Name))
 	}
 	switch len(who) {
 	case 0:
 		return ""
 	case 1:
-		return who[0] + " has"
+		return who[0] + ", who sleeps before it tonight"
 	}
-	return strings.Join(who[:len(who)-1], ", ") + " and " + who[len(who)-1] + " have"
+	return strings.Join(who[:len(who)-1], ", ") + " and " + who[len(who)-1] + ", who sleep before it tonight"
 }
 
 // awakeWhy says why the arch agents are awake now, and when they sleep
@@ -241,6 +240,13 @@ func printSleep(w io.Writer, s ipc.ArchSleep, now time.Time) {
 	}
 	if s.Model != "" {
 		fmt.Fprintf(w, "Their local model: %s.\n", s.Model)
+	}
+	if len(s.Order) > 0 {
+		who := make([]string, len(s.Order))
+		for i, n := range s.Order {
+			who[i] = council.Seat(n)
+		}
+		fmt.Fprintf(w, "The nights' order: %s, then the rest, the arch agents first.\n", strings.Join(who, ", "))
 	}
 	if t := s.Turn; t != nil {
 		fmt.Fprintf(w, "%s has the machine's turn, since %s.\n", t.Name, t.Since.Format("15:04"))

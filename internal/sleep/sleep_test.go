@@ -91,6 +91,14 @@ func TestOneJobHasTheTurnAtATime(t *testing.T) {
 	again()
 }
 
+func TestANightStoppedAsTheUserCameBackIsNotSpent(t *testing.T) {
+	night := time.Date(2026, 12, 8, 23, 0, 0, 0, time.UTC)
+	r := Record{Name: "chain", Night: night, Started: night, Ended: night.Add(10 * time.Minute), Exit: -1, Stopped: "you came back to the computer", Back: true}
+	if r.Spent(night) || r.Note() != "stopped after 10 min: you came back to the computer; it sleeps again once you are away" {
+		t.Errorf("spent %v, %q", r.Spent(night), r.Note())
+	}
+}
+
 func TestANightJobThatSaysNotYetHasNotHadItsNight(t *testing.T) {
 	night := time.Date(2026, 12, 8, 23, 0, 0, 0, time.UTC)
 	later := Record{Name: "chain", Night: night, Started: night.Add(time.Hour), Ended: night.Add(time.Hour + time.Minute), Exit: NotYet}
@@ -101,6 +109,7 @@ func TestANightJobThatSaysNotYetHasNotHadItsNight(t *testing.T) {
 		{Night: night, Started: night, Ended: night.Add(time.Minute)},                                                   // done
 		{Night: night, Started: night, Ended: night.Add(time.Minute), Exit: 1},                                          // failed
 		{Night: night, Started: night, Ended: night.Add(time.Minute), Exit: NotYet, Stopped: "the night's hours ended"}, // stopped
+		{Night: night, Started: night, Exit: NotYet, Back: true, PID: -1},                                               // under way
 	} {
 		if !r.Spent(night) {
 			t.Errorf("%q has not had its night", r.Note())

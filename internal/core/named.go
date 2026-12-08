@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -257,17 +256,18 @@ func (c *Core) dayWords(id, text string) {
 
 // namedNights gives each named agent that sleeps its night (DESIGN §4.25),
 // as `irie ctl sleep --turn` gives a night job its turn: while the arch
-// agents sleep, one at a time, once a night. Those with a night_order go
-// in it, 1 first of all, before the arch agents, and 2 and on once they
-// have slept; while the night of one of them is held back, those after
-// it wait. Then the rest, the agent whose last night is oldest first. A
-// card of its at work, or waiting on the user, holds its night back,
-// looked at again at each look; its idle cards rest before it. A night
-// that said not yet is tried again after namedRetry, and one that could
-// not start, or failed, leaves the turn to the next. The night runs apart
-// from the core, so a restart of the core leaves it be. Once a night
-// ended well, its morning marks the cards that rested through it to wake
-// into a new conversation.
+// agents sleep, one at a time, once a night, in the night's order. Those
+// with a night_order go first, the lowest first, the arch agents' among
+// them; while the night of a named agent among them is held back, those
+// after it wait. Then the arch agents with none, then the rest, the agent
+// whose last night is oldest first. A card of its at work, or waiting on
+// the user, holds its night back, looked at again at each look; its idle
+// cards rest before it. A night that said not yet, or stopped as the user
+// came back, is tried again after namedRetry, and one that could not
+// start, or failed, leaves the turn to the next. The night runs apart from
+// the core, so a restart of the core leaves it be. Once a night ended
+// well, its morning marks the cards that rested through it to wake into a
+// new conversation.
 func (c *Core) namedNights(now time.Time) {
 	if !c.nights.mu.TryLock() {
 		return
@@ -291,50 +291,23 @@ func (c *Core) namedNights(now time.Time) {
 	if !r.Asleep || r.Turn != nil {
 		return
 	}
-	archDue := false
-	for _, s := range r.Sleepers {
-		archDue = archDue || s.Due && !s.Job
-	}
-	type turn struct {
-		a      named.Agent
-		order  int
-		last   time.Time // the night it last ran in
-		notYet bool      // its night said not yet tonight
-	}
-	cfg := c.cfg().Agents
-	var turns []turn
-	for _, a := range sleepers {
-		last, ok := sleep.Last(dir, a.Name)
-		if ok && last.Spent(r.Night) {
-			continue
-		}
-		turns = append(turns, turn{a, cfg[a.Name].NightOrder, last.Night, ok && !last.Night.Before(r.Night)})
-	}
-	slices.SortStableFunc(turns, func(x, y turn) int {
-		return cmp.Or(cmp.Compare(nightRank(x.order), nightRank(y.order)), x.last.Compare(y.last))
-	})
-	if c.nights.tried == nil {
-		c.nights.tried = map[string]time.Time{}
-	}
 	if c.nights.held == nil || !c.nights.night.Equal(r.Night) {
 		c.nights.night, c.nights.held = r.Night, map[string]string{}
 	}
-	for _, t := range turns {
-		if archDue && t.order != 1 {
-			return // the arch agents sleep first, but for night_order 1
-		}
+	for _, t := range c.namedTurns(r, agents, r.Night, now) {
 		name := t.a.Name
-		var why string
-		switch tried := c.nights.tried[name]; {
-		case now.Sub(tried) >= namedRetry:
+		if archAhead(r, name) {
+			return // an arch agent's night before it in the order may begin
+		}
+		if t.pass {
+			continue // it could not start lately: the turn goes on to the next
+		}
+		why := t.why
+		if why == "" {
 			why = c.bedtime(name, now)
-		case t.notYet:
-			why = "its night said not yet; it is tried again at " + tried.Add(namedRetry).Format("15:04")
-		default:
-			continue // it could not start: the turn goes on to the next
 		}
 		if why == "" {
-			c.nights.tried[name] = now
+			c.nights.setTried(name, now)
 			delete(c.nights.held, name)
 			start := c.nights.start
 			if start == nil {
@@ -348,54 +321,127 @@ func (c *Core) namedNights(now time.Time) {
 		}
 		if c.nights.held[name] != why {
 			c.nights.held[name] = why
-			c.log.Info("named: its night waits", "agent", name, "why", why, "night_order", t.order)
+			c.log.Info("named: its night waits", "agent", name, "why", why, "night_order", c.cfg().Agents[name].NightOrder)
 		}
-		if t.order > 0 {
+		if t.ordered {
 			return // in the user's order, the nights after it wait for its own
 		}
 	}
 }
 
-// nightRank is where night_order order puts a named agent's night: in it,
-// 1 first, and those with none after.
-func nightRank(order int) int {
-	if order > 0 {
-		return order
-	}
-	return math.MaxInt
+// namedTurn is where the night of a named agent stands in the night under
+// way (namedTurns).
+type namedTurn struct {
+	a       named.Agent
+	place   int       // its place in the night's order
+	ordered bool      // the user gave it one
+	last    time.Time // the night it last ran in
+	why     string    // why it waits now, "" when nothing does
+	pass    bool      // it could not start lately: the turn goes on past it
+	due     bool      // it may begin now
 }
 
-// firstNight says whether the night of a named agent with night_order 1,
-// which sleeps before the arch agents, may begin: one that sleeps, whose
-// night is not spent, not started in the last namedRetry, and held back
-// by no card of its. The arch agents wait for it then, but not while it
-// is held back, so a busy card of its never costs them their night. It
-// takes c.nights.mu and c.mu.
-func (c *Core) firstNight(night, now time.Time) bool {
-	var first []named.Agent
-	for name, a := range c.namedNow() {
-		if c.cfg().Agents[name].NightOrder == 1 && a.OK() && a.Charge.Sleep && len(a.Night) > 0 {
-			first = append(first, a)
+// namedTurns are the nights, unspent in night, of the named agents of
+// agents that sleep, in the night's order of r, the agent whose last night
+// is oldest first among those of one place. Each says why it waits: a card
+// of its at work or waiting on the user, or a try in the last namedRetry
+// that said not yet or stopped as the user came back. One that could not
+// start in it passes the turn on. One the user ordered that waits holds
+// back those after it, which are not due either. It takes c.nights.tmu
+// and c.mu.
+func (c *Core) namedTurns(r *ipc.ArchSleep, agents map[string]named.Agent, night, now time.Time) []namedTurn {
+	dir := c.sleepDir()
+	var turns []namedTurn
+	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		a := agents[name]
+		if !a.OK() || !a.Charge.Sleep || len(a.Night) == 0 {
+			continue
 		}
+		last, ok := sleep.Last(dir, name)
+		if ok && last.Spent(night) {
+			continue
+		}
+		t := namedTurn{a: a, place: r.Place(name, false), ordered: slices.Contains(r.Order, name), last: last.Night}
+		tonight := ok && !last.Night.Before(night)
+		switch tried := c.nights.triedAt(name); {
+		case now.Sub(tried) >= namedRetry:
+			c.mu.Lock()
+			t.why, _ = c.sleepless(name, now)
+			c.mu.Unlock()
+		case tonight && last.Back:
+			t.why = "it stopped as you came back; it is tried again at " + tried.Add(namedRetry).Format("15:04") + ", once you are away"
+		case tonight:
+			t.why = "its night said not yet; it is tried again at " + tried.Add(namedRetry).Format("15:04")
+		default:
+			t.pass = true
+		}
+		turns = append(turns, t)
 	}
-	for _, a := range first {
-		if last, ok := sleep.Last(c.sleepDir(), a.Name); ok && last.Spent(night) {
-			continue
-		}
-		c.nights.mu.Lock()
-		tried := c.nights.tried[a.Name]
-		c.nights.mu.Unlock()
-		if now.Sub(tried) < namedRetry {
-			continue
-		}
-		c.mu.Lock()
-		why, _ := c.sleepless(a.Name, now)
-		c.mu.Unlock()
-		if why == "" {
+	slices.SortStableFunc(turns, func(x, y namedTurn) int {
+		return cmp.Or(cmp.Compare(x.place, y.place), x.last.Compare(y.last))
+	})
+	held := false
+	for i := range turns {
+		t := &turns[i]
+		t.due = !held && !t.pass && t.why == ""
+		held = held || t.ordered && t.why != ""
+	}
+	return turns
+}
+
+// archAhead says whether the night of an arch agent may begin and comes
+// before the named agent name's in the night's order of r.
+func archAhead(r *ipc.ArchSleep, name string) bool {
+	for _, x := range r.Ahead(name, false) {
+		if !x.Job {
 			return true
 		}
 	}
 	return false
+}
+
+// nightOrder is the user's order of the nights (DESIGN §4.25): those of
+// the named agents of agents that sleep and of the arch agents that have
+// a night_order, by it, then by name.
+func (c *Core) nightOrder(agents map[string]named.Agent) []string {
+	cfg := c.cfg()
+	type placed struct {
+		name  string
+		order int
+	}
+	var ps []placed
+	for name, x := range agents {
+		if o := cfg.Agents[name].NightOrder; o > 0 && x.OK() && x.Charge.Sleep && len(x.Night) > 0 {
+			ps = append(ps, placed{name, o})
+		}
+	}
+	for _, name := range []string{"mikael", "gabriel", "raphael", "raguel"} {
+		if o := cfg.Arch.NightOrder(name); o > 0 {
+			ps = append(ps, placed{name, o})
+		}
+	}
+	slices.SortFunc(ps, func(x, y placed) int {
+		return cmp.Or(cmp.Compare(x.order, y.order), strings.Compare(x.name, y.name))
+	})
+	order := make([]string, len(ps))
+	for i, p := range ps {
+		order[i] = p.name
+	}
+	return order
+}
+
+// nightAhead names the nights before name's in the night's order (DESIGN
+// §4.25) that may begin now, which its own waits for; "" for none. own
+// says name is an arch agent's own sleep. An arch agent waits so for a
+// named agent's night only while it may begin, never while a card of its
+// holds it back, so a busy card never costs him his night. It holds no
+// lock.
+func (c *Core) nightAhead(name string, own bool, now time.Time) string {
+	var who []string
+	for _, x := range c.sleepReport(now).Ahead(name, own) {
+		who = append(who, x.Name)
+	}
+	return strings.Join(who, ", ")
 }
 
 // bedtime rests the idle cards of the named agent name for its night, and
@@ -529,9 +575,29 @@ func (c *Core) wakesFresh(x *session, r closedRecord) bool {
 
 // nightsState is what namedNights keeps between its looks.
 type nightsState struct {
-	mu    sync.Mutex
-	tried map[string]time.Time      // when each agent's night last started, or failed to
+	mu    sync.Mutex                // one look at a time (namedNights)
 	night time.Time                 // the night that held is of
 	held  map[string]string         // why each agent's night waits, as last logged
 	start func(a named.Agent) error // starts a night; nil = startNight (tests set it)
+	tmu   sync.Mutex                // guards tried, which the sleep report reads too
+	tried map[string]time.Time      // when each agent's night last started, or failed to
+}
+
+// triedAt is when the night of the named agent name last started, or
+// failed to. It takes n.tmu.
+func (n *nightsState) triedAt(name string) time.Time {
+	n.tmu.Lock()
+	defer n.tmu.Unlock()
+	return n.tried[name]
+}
+
+// setTried records that the night of the named agent name started, or
+// failed to, at t. It takes n.tmu.
+func (n *nightsState) setTried(name string, t time.Time) {
+	n.tmu.Lock()
+	defer n.tmu.Unlock()
+	if n.tried == nil {
+		n.tried = map[string]time.Time{}
+	}
+	n.tried[name] = t
 }

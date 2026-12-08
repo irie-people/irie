@@ -44,6 +44,7 @@ type Record struct {
 	Ended   time.Time `json:"ended,omitzero"`    // when it ended, once it has
 	Exit    int       `json:"exit,omitempty"`    // its exit status, once it ended
 	Stopped string    `json:"stopped,omitempty"` // why it was stopped before it was done, when it was
+	Back    bool      `json:"back,omitempty"`    // it was stopped as the user came back: its night is not spent
 	PID     int       `json:"pid,omitempty"`     // the process that ran it
 }
 
@@ -54,9 +55,11 @@ type Record struct {
 const NotYet = 75
 
 // Spent says whether the record's job has had its night: it ran in night
-// or later, and did not say not yet.
+// or later, did not say not yet, and was not stopped as the user came
+// back, which leaves it to sleep again once they are away.
 func (r Record) Spent(night time.Time) bool {
-	return !r.Night.Before(night) && !(r.Exit == NotYet && r.Stopped == "" && !r.Ended.IsZero())
+	ended := !r.Ended.IsZero()
+	return !r.Night.Before(night) && !(ended && r.Back) && !(ended && r.Exit == NotYet && r.Stopped == "")
 }
 
 // Note is what came of the record's night, in a few words.
@@ -66,6 +69,8 @@ func (r Record) Note() string {
 		return "running since " + r.Started.Format("15:04")
 	case r.Ended.IsZero():
 		return "stopped with no word, started " + r.Started.Format("15:04")
+	case r.Stopped != "" && r.Back:
+		return fmt.Sprintf("stopped after %s: %s; it sleeps again once you are away", minutes(r.Ended.Sub(r.Started)), r.Stopped)
 	case r.Stopped != "":
 		return fmt.Sprintf("stopped after %s: %s", minutes(r.Ended.Sub(r.Started)), r.Stopped)
 	case r.Exit == NotYet:

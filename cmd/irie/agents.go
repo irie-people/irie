@@ -145,12 +145,8 @@ func printAgents(w io.Writer, rows []agentRow) {
 		default:
 			fmt.Fprintf(w, "  last night %s: %s\n", r.Night.Format("2 Jan"), r.Note)
 		}
-		switch {
-		case !r.Sleeps || r.Order == 0:
-		case r.Order == 1:
-			fmt.Fprintln(w, "  night_order 1: sleeps first of all, before the arch agents")
-		default:
-			fmt.Fprintf(w, "  night_order %d: sleeps after the arch agents and those before it\n", r.Order)
+		if r.Sleeps && r.Order > 0 {
+			fmt.Fprintf(w, "  night_order %d: sleeps after any with a lower one, and before the agents with none\n", r.Order)
 		}
 		if r.Morning != "" {
 			fmt.Fprintf(w, "  morning note (%s): %s\n", r.Slept, r.Morning)
