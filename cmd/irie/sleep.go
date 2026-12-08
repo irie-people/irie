@@ -31,7 +31,8 @@ const sleepHelp = `  ` + brand.Slug + ` ctl sleep [--json]                the ar
                                          timer: once a night, in their sleep
                                          and in its turn on the machine;
                                          asked to stop when the night ends or
-                                         you come back
+                                         you come back; exit 75 says not yet,
+                                         and it runs again at the next try
 `
 
 // sleepGrace is how long a night job has to save its work and end once
@@ -52,7 +53,8 @@ var (
 // load models at once. It says why and does nothing otherwise. The job
 // learns when the night ends from IRIE_SLEEP_UNTIL; it is asked to stop
 // (SIGTERM, to its process group) then, or once the user comes back to
-// the computer, and is killed a minute later.
+// the computer, and is killed a minute later. A job that exits 75
+// (sleep.NotYet) has not had its night, and runs again at its next try.
 func ctlSleep(args []string) error {
 	fs := flag.NewFlagSet("ctl sleep", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the report as JSON")
@@ -114,7 +116,7 @@ func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, r
 		fmt.Fprintf(w, "%s waits for the arch agents' sleep: %s.\n", name, awakeWhy(*s, now))
 		return nil
 	}
-	if last, ok := sleep.Last(dir, name); ok && !last.Night.Before(s.Night) {
+	if last, ok := sleep.Last(dir, name); ok && last.Spent(s.Night) {
 		fmt.Fprintf(w, "%s slept tonight already: %s.\n", name, last.Note())
 		return nil
 	}
@@ -171,7 +173,7 @@ func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, r
 			if err := sleep.Save(dir, rec); err != nil {
 				fmt.Fprintf(w, "%s: its record: %v\n", name, err)
 			}
-			if rec.Exit != 0 && rec.Stopped == "" {
+			if rec.Exit != 0 && rec.Exit != sleep.NotYet && rec.Stopped == "" {
 				return fmt.Errorf("%s: %s", name, rec.Note())
 			}
 			fmt.Fprintf(w, "%s: %s.\n", name, rec.Note())

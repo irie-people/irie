@@ -71,7 +71,7 @@ internal/schools 96 0
 internal/sdk 78 0
 internal/search 97 0
 internal/skills 84 0
-internal/sleep 85 0
+internal/sleep 86 0
 internal/statusline 87 0
 internal/sysload 89 0
 internal/team 81 0

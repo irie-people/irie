@@ -90,3 +90,23 @@ func TestOneJobHasTheTurnAtATime(t *testing.T) {
 	}
 	again()
 }
+
+func TestANightJobThatSaysNotYetHasNotHadItsNight(t *testing.T) {
+	night := time.Date(2026, 12, 8, 23, 0, 0, 0, time.UTC)
+	later := Record{Name: "chain", Night: night, Started: night.Add(time.Hour), Ended: night.Add(time.Hour + time.Minute), Exit: NotYet}
+	if later.Spent(night) || later.Note() != "not yet at "+later.Ended.Format("15:04")+": it tries again at its next run" {
+		t.Errorf("not yet: spent %v, %q", later.Spent(night), later.Note())
+	}
+	for _, r := range []Record{
+		{Night: night, Started: night, Ended: night.Add(time.Minute)},                                                   // done
+		{Night: night, Started: night, Ended: night.Add(time.Minute), Exit: 1},                                          // failed
+		{Night: night, Started: night, Ended: night.Add(time.Minute), Exit: NotYet, Stopped: "the night's hours ended"}, // stopped
+	} {
+		if !r.Spent(night) {
+			t.Errorf("%q has not had its night", r.Note())
+		}
+		if r.Spent(night.AddDate(0, 0, 1)) {
+			t.Errorf("%q had the next night too", r.Note())
+		}
+	}
+}

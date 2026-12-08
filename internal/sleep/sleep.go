@@ -47,6 +47,18 @@ type Record struct {
 	PID     int       `json:"pid,omitempty"`     // the process that ran it
 }
 
+// NotYet is the exit status by which a night job says not yet, such as
+// while the agent it trains is still at work: EX_TEMPFAIL, which
+// sysexits(3) gives a failure to try again later. Its night is not spent,
+// and it runs again at its next try.
+const NotYet = 75
+
+// Spent says whether the record's job has had its night: it ran in night
+// or later, and did not say not yet.
+func (r Record) Spent(night time.Time) bool {
+	return !r.Night.Before(night) && !(r.Exit == NotYet && r.Stopped == "" && !r.Ended.IsZero())
+}
+
 // Note is what came of the record's night, in a few words.
 func (r Record) Note() string {
 	switch {
@@ -56,6 +68,8 @@ func (r Record) Note() string {
 		return "stopped with no word, started " + r.Started.Format("15:04")
 	case r.Stopped != "":
 		return fmt.Sprintf("stopped after %s: %s", minutes(r.Ended.Sub(r.Started)), r.Stopped)
+	case r.Exit == NotYet:
+		return "not yet at " + r.Ended.Format("15:04") + ": it tries again at its next run"
 	case r.Exit != 0:
 		return fmt.Sprintf("failed after %s, exit status %d", minutes(r.Ended.Sub(r.Started)), r.Exit)
 	}

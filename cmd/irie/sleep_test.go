@@ -34,6 +34,17 @@ func TestANightJobRunsOnceANightInItsTurn(t *testing.T) {
 	if err := sleepTurn(&w, dir, "mikael", []string{"sh", "-c", "exit 9"}, s, asleep); err != nil || !strings.Contains(w.String(), "slept tonight already") {
 		t.Errorf("a second run: %v, %q", err, w.String())
 	}
+	// A job that says not yet (75) has not had its night.
+	w.Reset()
+	if err := sleepTurn(&w, dir, "waiter", []string{"sh", "-c", "exit 75"}, s, asleep); err != nil || !strings.Contains(w.String(), "waiter: not yet at ") {
+		t.Errorf("not yet: %v, %q", err, w.String())
+	}
+	if err := sleepTurn(&w, dir, "waiter", []string{"true"}, s, asleep); err != nil || !strings.Contains(w.String(), "waiter: done in under a minute.") {
+		t.Errorf("its next try: %v, %q", err, w.String())
+	}
+	if err := sleepTurn(&w, dir, "waiter", []string{"true"}, s, asleep); err != nil || !strings.Contains(w.String(), "waiter slept tonight already") {
+		t.Errorf("once done: %v, %q", err, w.String())
+	}
 	// A job that fails says so.
 	if err := sleepTurn(&w, dir, "builder", []string{"sh", "-c", "exit 3"}, s, asleep); err == nil || !strings.Contains(err.Error(), "exit status 3") {
 		t.Errorf("a failed job: %v", err)
