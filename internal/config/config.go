@@ -679,6 +679,12 @@ type Agent struct {
 	// agents sleep, after them, once a night (DESIGN §4.11). None: Irie runs
 	// no night for it.
 	Night []string `toml:"night"`
+	// NightOrder puts its night in the user's order (DESIGN §4.25): 1
+	// sleeps first of all, before the arch agents; 2 and on after them,
+	// in that order, each waiting while the night of one before it is held
+	// back. 0, the default, sleeps after those, the agent whose last night
+	// is oldest first.
+	NightOrder int `toml:"night_order"`
 	// Allow are permission rules, as Claude Code writes them, such as
 	// "Bash(irie ctl list:*)", that the sessions which run as the agent
 	// use without asking. They are the user's to give, here, rather than
@@ -1669,6 +1675,9 @@ func (c Config) Validate() error {
 		}
 		if len(a.Night) > 0 && strings.TrimSpace(a.Night[0]) == "" {
 			bad("agents.%s.night: its first word is the program to run", name)
+		}
+		if a.NightOrder < 0 {
+			bad("agents.%s.night_order = %d: must be 1 or more, 1 sleeping first, or 0 for none", name, a.NightOrder)
 		}
 		for _, r := range a.Allow {
 			if strings.TrimSpace(r) == "" || strings.ContainsAny(r, "\n\r") {

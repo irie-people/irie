@@ -919,7 +919,7 @@ func (c *Core) raguelSweep() {
 func (c *Core) localSweep(now time.Time, idle time.Duration, known bool, every time.Duration) {
 	r := &c.ragu
 	night, asleep := c.sleepNight(now, idle, known)
-	if !asleep || c.lessonsDrafting() {
+	if !asleep || c.lessonsDrafting() || c.firstNight(night, now) {
 		return
 	}
 	r.mu.Lock()

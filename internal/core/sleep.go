@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -141,6 +142,12 @@ func (c *Core) sleepReport(now time.Time) *ipc.ArchSleep {
 	for _, j := range sleep.Records(c.sleepDir()) {
 		r.Sleepers = append(r.Sleepers, ipc.Sleeper{Name: j.Name, Job: true, Night: j.Night, Note: j.Note()})
 	}
+	for name, x := range c.namedNow() {
+		if c.cfg().Agents[name].NightOrder == 1 && x.OK() && x.Charge.Sleep && len(x.Night) > 0 {
+			r.First = append(r.First, name)
+		}
+	}
+	slices.Sort(r.First)
 	return r
 }
 

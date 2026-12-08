@@ -34,6 +34,7 @@ func TestCtlAgents(t *testing.T) {
 	cfg, err := config.Parse([]byte(`[agents.wren]
 home = "~/Agents/Wren"
 night = ["~/bin/night", "run"]
+night_order = 2
 
 [agents.robin]
 home = "~/Agents/Robin"
@@ -77,6 +78,7 @@ robin (robin)
   +wren works as it, on claude
   on call in ~/Games/starter
   last night 8 Dec: done in 41 min
+  night_order 2: sleeps after the arch agents and those before it
   morning note (2026-12-08): Kept a better adapter.
 `
 	if b.String() != want {

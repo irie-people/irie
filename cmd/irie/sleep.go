@@ -123,7 +123,7 @@ func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, r
 		fmt.Fprintf(w, "%s slept tonight already: %s.\n", name, last.Note())
 		return nil
 	}
-	if first := sleepFirst(*s); first != "" {
+	if first := sleepFirst(*s); first != "" && !slices.Contains(s.First, name) {
 		fmt.Fprintf(w, "%s waits: the arch agents sleep first, and %s not slept yet.\n", name, first)
 		return nil
 	}

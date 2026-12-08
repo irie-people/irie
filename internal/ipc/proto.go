@@ -503,6 +503,9 @@ type ArchSleep struct {
 	// a time, so two never load models at once.
 	Turn     *SleepTurn `json:"turn,omitempty"`
 	Sleepers []Sleeper  `json:"sleepers"` // each arch agent and night job, and his last night
+	// First are the named agents whose nights come before the arch agents'
+	// (night_order 1): a night job of theirs does not wait for them.
+	First []string `json:"first,omitempty"`
 }
 
 // SleepTurn is the night job that has the turn on the machine.

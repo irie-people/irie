@@ -10,6 +10,7 @@ func TestAgents(t *testing.T) {
 	c, err := Parse([]byte(`[agents.wren]
 home = "~/Documents/Agents/Wren"
 night = ["~/Documents/Agents/night/bin/night", "run", "--agent", "wren"]
+night_order = 1
 allow = ["Bash(irie ctl list:*)"]
 
 [profiles.wren-local]
@@ -20,7 +21,7 @@ agent = "wren"
 		t.Fatal(err)
 	}
 	a := c.Agents["wren"]
-	if a.Home != "~/Documents/Agents/Wren" || len(a.Night) != 4 || a.Night[3] != "wren" || !slices.Equal(a.Allow, []string{"Bash(irie ctl list:*)"}) {
+	if a.Home != "~/Documents/Agents/Wren" || len(a.Night) != 4 || a.Night[3] != "wren" || a.NightOrder != 1 || !slices.Equal(a.Allow, []string{"Bash(irie ctl list:*)"}) {
 		t.Errorf("agent: %+v", a)
 	}
 	if c.Profiles["wren-local"].Agent != "wren" {
@@ -38,16 +39,17 @@ agent = "wren"
 
 func TestAgentsRefused(t *testing.T) {
 	for body, want := range map[string]string{
-		"[agents.Wren]\nhome = \"~/A\"\n":                  "a named agent's name is lower case",
-		"[agents.mikael]\nhome = \"~/A\"\n":                "is an arch agent's name",
-		"[agents.teach]\nhome = \"~/A\"\n":                 "+teach is a word of Irie's own",
-		"[agents.claude]\nhome = \"~/A\"\n":                "is one of Irie's own profiles",
-		"[agents.wren]\n":                                  `agents.wren.home = "": must be a /… or ~/… path`,
-		"[agents.wren]\nhome = \"Agents/Wren\"\n":          "must be a /… or ~/… path",
-		"[agents.wren]\nhome = \"~/A\"\nnight = [\" \"]\n": "its first word is the program to run",
-		"[agents.wren]\nhome = \"~/A\"\nallow = [\"\"]\n":  "each rule is one line",
-		"[agents.wren]\nhome = \"~/A\"\nkeep = \"auto\"\n": "unknown key",
-		"[profiles.x]\nagent = \"wren\"\n":                 `profiles.x.agent = "wren": is not one of agents`,
+		"[agents.Wren]\nhome = \"~/A\"\n":                   "a named agent's name is lower case",
+		"[agents.mikael]\nhome = \"~/A\"\n":                 "is an arch agent's name",
+		"[agents.teach]\nhome = \"~/A\"\n":                  "+teach is a word of Irie's own",
+		"[agents.claude]\nhome = \"~/A\"\n":                 "is one of Irie's own profiles",
+		"[agents.wren]\n":                                   `agents.wren.home = "": must be a /… or ~/… path`,
+		"[agents.wren]\nhome = \"Agents/Wren\"\n":           "must be a /… or ~/… path",
+		"[agents.wren]\nhome = \"~/A\"\nnight = [\" \"]\n":  "its first word is the program to run",
+		"[agents.wren]\nhome = \"~/A\"\nallow = [\"\"]\n":   "each rule is one line",
+		"[agents.wren]\nhome = \"~/A\"\nnight_order = -1\n": "agents.wren.night_order = -1: must be 1 or more",
+		"[agents.wren]\nhome = \"~/A\"\nkeep = \"auto\"\n":  "unknown key",
+		"[profiles.x]\nagent = \"wren\"\n":                  `profiles.x.agent = "wren": is not one of agents`,
 		"[agents.wren]\nhome = \"~/A\"\n[profiles.x]\nagent = \"wren\"\nharness = \"generic\"\ncommand = \"sh\"\n": "only the claude-code harness runs as a named agent",
 		"[agents.wren]\nhome = \"~/A\"\n[profiles.x]\nagent = \"wren\"\narch = \"mikael\"\n":                       "runs as an arch agent and a named agent at once",
 		"[agents.wren]\nhome = \"~/A\"\n[profiles.x]\nagent = \"wren\"\nargs = [\"--agents={}\"]\n":                "passes no --agent or --agents of its own",

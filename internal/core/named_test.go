@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/harness"
 	"github.com/irie-people/irie/internal/ipc"
+	"github.com/irie-people/irie/internal/localmodel"
 	"github.com/irie-people/irie/internal/named"
 	"github.com/irie-people/irie/internal/sleep"
 	"github.com/irie-people/irie/internal/testutil"
@@ -312,6 +314,128 @@ func TestNamedAgentsSleepInTurnOnceTheArchAgentsHave(t *testing.T) {
 	}
 	if s := look(sleepNow.Add(25 * time.Hour)); !slices.Equal(s, []string{"wren", "robin"}) {
 		t.Errorf("after a failed start: %v", s)
+	}
+}
+
+func TestNamedAgentsSleepInTheUsersOrderTheFirstBeforeTheArchAgents(t *testing.T) {
+	f := &cardOllama{reply: `{"lessons":[{"lesson":"Read a file before you edit it.","kinds":[1]}]}`}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	cfg := sleepConfig(srv.URL)
+	night := sleepNow.Add(-30 * time.Minute)
+	cfg.Agents = map[string]config.Agent{
+		"wren":  {Home: agentHome(t, "wren", "sleep: on\n"), Night: []string{"/bin/true"}, NightOrder: 1},
+		"robin": {Home: agentHome(t, "robin", "sleep: on\n"), Night: []string{"/bin/true"}, NightOrder: 2},
+		"owl":   {Home: agentHome(t, "owl", "sleep: on\n"), Night: []string{"/bin/true"}, NightOrder: 3},
+		"finch": {Home: agentHome(t, "finch", "sleep: on\n"), Night: []string{"/bin/true"}},
+	}
+	c := bareCore(t, cfg)
+	c.lessons.room = func(context.Context, localmodel.ChatModel) error { return nil }
+	failTwice(t, c)
+	var started []string
+	c.nights.start = func(a named.Agent) error {
+		started = append(started, a.Name)
+		return nil
+	}
+	dir := c.sleepDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	slept := func(name string, n time.Time, exit int) {
+		t.Helper()
+		if err := sleep.Save(dir, sleep.Record{Name: name, Night: n, Started: n, Ended: n.Add(time.Hour), Exit: exit}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	look := func(at time.Time) []string {
+		t.Helper()
+		away(c, at, time.Hour)
+		started = nil
+		c.namedNights(at)
+		return started
+	}
+	// Wren, night_order 1, sleeps first of all, though its last night is
+	// the newest: before Raffi, who waits for it, and whose night job
+	// waits for no arch agent.
+	slept("wren", night.Add(-24*time.Hour), 0)
+	slept("robin", night.Add(-48*time.Hour), 0)
+	away(c, sleepNow, time.Hour)
+	if r := c.sleepReport(sleepNow); !slices.Equal(r.First, []string{"wren"}) || !sleeperNamed(t, r, "raphael").Due {
+		t.Fatalf("the report: first %v, %+v", r.First, r.Sleepers)
+	}
+	if !c.firstNight(night, sleepNow) {
+		t.Fatal("wren's night may not begin")
+	}
+	c.lessonsNight(sleepNow)
+	if c.lessonsDrafting() || f.count() != 0 {
+		t.Fatal("Raffi drafted before wren slept")
+	}
+	if s := look(sleepNow); !slices.Equal(s, []string{"wren"}) {
+		t.Fatalf("first: %v", s)
+	}
+	slept("wren", night, 0)
+	// Then Raffi, while the others wait for him.
+	if s := look(sleepNow.Add(time.Minute)); len(s) != 0 {
+		t.Fatalf("before Raffi slept: %v", s)
+	}
+	away(c, sleepNow.Add(time.Minute), time.Hour)
+	c.lessonsNight(sleepNow.Add(time.Minute))
+	waitFor(t, "Raffi's draft", func() bool { return !c.lessonsDrafting() })
+	if f.count() == 0 {
+		t.Fatal("Raffi did not draft once wren slept")
+	}
+	// Then the rest in the user's order, and finch, with none, last.
+	for i, want := range []string{"robin", "owl", "finch"} {
+		if s := look(sleepNow.Add(time.Duration(2+i) * time.Minute)); !slices.Equal(s, []string{want}) {
+			t.Fatalf("turn %d: %v, not %s", i+2, s, want)
+		}
+		slept(want, night, 0)
+	}
+	// The next night, while a card of wren's is at work, the named agents
+	// after it wait, and the arch agents do not.
+	next, night1 := sleepNow.Add(24*time.Hour), night.Add(24*time.Hour)
+	c.lessons.mu.Lock()
+	c.lessons.book.Night = night1
+	c.lessons.mu.Unlock()
+	x := among(c, &session{id: "s0000000000w1", name: "jump", profile: "wren"})
+	x.track.activity = working
+	if s := look(next); len(s) != 0 {
+		t.Fatalf("with wren at work: %v", s)
+	}
+	if c.firstNight(night1, next) {
+		t.Error("the arch agents wait for wren while its card is at work")
+	}
+	// It sleeps the moment its card is done.
+	x.dead = true
+	if s := look(next.Add(time.Minute)); !slices.Equal(s, []string{"wren"}) {
+		t.Fatalf("once its card is done: %v", s)
+	}
+	// A night that said not yet holds the others back for half an hour.
+	slept("wren", night1, sleep.NotYet)
+	if s := look(next.Add(2 * time.Minute)); len(s) != 0 {
+		t.Fatalf("after wren's not yet: %v", s)
+	}
+	if s := look(next.Add(31 * time.Minute)); !slices.Equal(s, []string{"wren"}) {
+		t.Fatalf("wren again: %v", s)
+	}
+	// A night that failed counts as its turn, and so does one that could
+	// not start.
+	slept("wren", night1, 1)
+	if s := look(next.Add(32 * time.Minute)); !slices.Equal(s, []string{"robin"}) {
+		t.Fatalf("after wren's night failed: %v", s)
+	}
+	c.lessons.mu.Lock()
+	c.lessons.book.Night = night.Add(48 * time.Hour)
+	c.lessons.mu.Unlock()
+	c.nights.start = func(a named.Agent) error {
+		started = append(started, a.Name)
+		if a.Name == "wren" {
+			return fmt.Errorf("no night tool")
+		}
+		return nil
+	}
+	if s := look(sleepNow.Add(48 * time.Hour)); !slices.Equal(s, []string{"wren", "robin"}) {
+		t.Errorf("after a start that failed: %v", s)
 	}
 }
 

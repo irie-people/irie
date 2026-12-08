@@ -1021,6 +1021,7 @@ Irie is written from public documentation and public open-source projects. Every
 | 2026-12-08 | https://github.com/pingdotgg/t3code/blob/1d3cff3416ae85483dbbb1830ed3b24569da52aa/apps/server/src/process/providerProcesses.ts (MIT) | the idea of knowing an agent's process by pid and start time, never by argv, for tools/live.sh's check that an install disturbed no agent; no code taken |
 | 2026-12-08 | https://en.wikipedia.org/wiki/Incident_Command_System (CC BY-SA 4.0) | Unity of command, each person reporting to one supervisor: the orchestrator proposal's rule that each piece of work has one owner (docs/proposals/orchestrator.md §1) |
 | 2026-12-08 | https://code.claude.com/docs/en/cli-reference.md (read again) | `--allowedTools` takes permission rules, such as `Bash(git log *)`, that run without asking: the charge's `allow:` in the orchestrator proposal (docs/proposals/orchestrator.md §2.2) |
+| 2026-12-08 | The owner's word (2026-12-08) on the named agents' nights: the orchestrator first, always, then the game agent, then the chain agent; wait for the orchestrator; tonight the orchestrator's night is the goal, everything else secondary | night_order in [agents.NAME]: the user's order of the named agents' nights, 1 before the arch agents, the others waiting while one before them is held back (DESIGN §4.25) |
 
 ## Third-party code
 

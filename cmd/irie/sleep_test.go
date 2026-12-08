@@ -159,4 +159,10 @@ func TestANightJobWaitsWhileAnArchAgentHasNotSlept(t *testing.T) {
 	if _, err := os.Stat(ran); err != nil {
 		t.Error("the job did not run once they slept")
 	}
+	// The night of a named agent that sleeps first of all waits for none.
+	s.Sleepers[1].Due, s.First = true, []string{"front"}
+	w.Reset()
+	if err := sleepTurn(&w, dir, "front", []string{"true"}, s, asleep); err != nil || !strings.Contains(w.String(), "front: done in under a minute.") {
+		t.Fatalf("a first night: %v, %q", err, w.String())
+	}
 }
