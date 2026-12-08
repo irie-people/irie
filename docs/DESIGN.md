@@ -1697,6 +1697,53 @@ Every change to how your sessions are organised is kept as a version, as git kee
 - `cmd/irie/ab_test.go`: the report, the exit codes and JSON, and the notes before the verdict when the times measure the machine. `internal/ab`: a run in macOS's background state says so. `internal/proc`: `InBackground` follows the state in and out.
 - `internal/ab` (verdict_test.go): the command by its name, a path or `$IRIE_BIN`, and not a near miss; a verdict from each report line, the error and JSON; plain claims of speed and of the same output, and hedged ones. `internal/harness/claude`: a run's verdict in the journal, and none for one in the background. `internal/core` (dog_test.go): a jot sent back for "faster" against a slower run and for "the same" against a differing one, with its card's words, and one whose run backs it left alone.
 
+
+### 4.25 Named agents
+
+A named agent is a lasting specialist of the user's own, such as a game engineer called Wren: a charge, a home of its own, a day's work as a Claude Code session and a night in which a night tool of the user's own teaches it, as the arch agents sleep (§4.11). The design and its reasons are [named-agents.md](proposals/named-agents.md); this is what Irie does. The night tool, and what the agent's own mind learns from, are the user's, outside Irie (its §4, the data rule).
+
+**The config names each one,** in a table of its own:
+
+```toml
+[agents.wren]
+home = "~/Documents/Agents/Wren"
+night = ["~/Documents/Agents/night/bin/night", "run", "--agent", "wren"]
+allow = ["Bash(irie ctl list:*)"]
+```
+
+- `home` is a folder of the user's. Irie reads three things there: the charge, `agent.md`; the index of what the agent's work taught it, `memory/INDEX.md`; and the morning note, the first line of the newest file in `nights/`. It writes one: the user's words (below).
+- `night` is the command its night runs; with none, Irie runs no night for it.
+- `allow` are permission rules, as Claude Code writes them, that its sessions use without asking. They live in the config, the user's to give, and never in the charge, which the agent can write itself.
+- A name is lower-case letters, digits and hyphens. It never takes an arch agent's name, a word of `+`'s own (`auto`, `explain`, `teach`, `anon`, `tor`) or one of Irie's own profiles.
+
+**The charge** (`internal/named`) has an arch agent's fields (`name`, `called`, `nickname`, `icon`, `title`, `description`, `tools`, `color`, `model`), then the prompt it works by. Irie reads these of the rest: `director`, the profile that works as it (`claude` when none); `sleep: on`; and `projects`, the folders where it is on call. A charge that names another agent, or doesn't read, leaves its agent out until it is fixed, and `irie ctl agents` says why. The core reads the homes when it starts, and every 30 seconds after.
+
+**`+NAME` runs as it.** Each agent whose charge reads gets a profile of its own name: its director's, run as the agent, in its home (`folder`). A profile of that name in the config wins. A profile may also run as one by itself, with `agent = "NAME"`: Claude Code only, with no `arch` and no `--agent` or `--agents` of its own. Such a session:
+
+- gets the charge through `--agents` and `--agent NAME`, as an arch agent gets his (§4.11), and fails to start where the CLI lacks them, or the charge doesn't read, rather than start as someone else;
+- carries `IRIE_AGENT` and `IRIE_AGENT_HOME`, for its hooks, tools and night tool;
+- hears, as it starts and after each `/clear` or compaction, who it is, its home, its last morning note and `memory/INDEX.md`, up to 8 KiB;
+- shows on its card as the agent, such as "⚒️ Wren": the field `as` of its row, which the sidebar puts first in its line of how it runs.
+
+**On call in its projects.** A Claude Code session that works in one of the agent's `projects`, or in a worktree of a repository there, gets the agent in `--agents` beside the arch agents, at the model its charge names, and a line saying who is on call. One of its subagents that is the agent hears what the agent's own session would. Sessions elsewhere never hear of it.
+
+**Its night.** An agent with `sleep: on` and a `night` command gets a night in the core's turn, after the arch agents (§4.11), one at a time and once a night, the one whose last night is oldest first. The core starts `irie ctl sleep --turn NAME -- NIGHT…` in a session of its own, in the agent's home, so a restart of the core leaves it be; it says what it does in `NAME.log` in the sleep folder, beside the night's record. Everything `--turn` does holds: the night's hours, the turn, exit 75 for not yet, the stop when the night ends or the user comes back. `irie ctl sleep` lists its nights among the night jobs.
+
+**Bedtime and a fresh wake.**
+- Before its night, the agent's idle cards rest (why: `night`), so nothing else writes to its home while it sleeps. A card at work or waiting on the user holds the night back; the core tries again in half an hour.
+- After a night that ended well (exit 0, not stopped), each of its cards that rested through it is marked: `wake-fresh` in its session folder names the conversation it must not carry on. Its next wake starts a new conversation, with no task, that hears the new morning note as it starts. The old conversation is kept, as a rest keeps it, and nothing calls the model until the user, or a task, writes to the agent.
+- A wake carries on again once the new conversation has been written to; one never written to starts fresh again.
+
+**The user's words.** Each message the user sends one of the agent's sessions from the app, the sidebar or the phone app, a jot to it and a task they typed for it, goes to `day/DATE.jsonl` in its home, one JSON line each: `{"kind": "words", "at": …, "session": …, "text": …}`. Text an agent sent is left out: `irie ctl send` says which session sent it (`from`), and an agent's `irie ctl spawn` says whose task it is. What the night makes of the words, the data rule included, is the night tool's.
+
+**`irie ctl agents [--json]`** lists them: each one's home, its profile and director or why `+NAME` has none, its projects, its last night and its morning note.
+
+**Tests:**
+- `internal/named`: a charge's fields, its lists and quotes, and what it refuses; reading a home (the index cut short, the newest night's first line, the projects); on call by folder and by repository; the start note and the on-call line; the day record.
+- `internal/config`: an agent's name, home, night and grants; a profile that runs as one; `+NAME`'s profile, and when there is none.
+- `internal/harness/claude`: the named agents in `--agents`, `--agent` for the one a session runs as, their grants, and the failures; a session that starts with no task.
+- `internal/core` (named_test.go): the profile and its sessions, the start word, the card's mark, the user's words and an agent's, the night's order and its bedtime, the morning's marks and a fresh wake.
+- `cmd/irie` (agents_test.go): the list.
 ---
 
 ## 5. Data and config

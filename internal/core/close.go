@@ -77,6 +77,9 @@ type closedRecord struct {
 	Closed   time.Time
 	VendorID string // the conversation reopen carries on
 	Resume   bool   // the agent got as far as a conversation; else its task starts again
+	// Fresh: a wake starts a new conversation, with no task, as a named
+	// agent's card does after its night (named.go). Only a wake sets it.
+	Fresh bool
 	// Auto: it closed on its own, by spawn.close_when_done, as a ui.closed
 	// from irie says. Else you closed it, or an agent did at your word, and
 	// it is done.
@@ -858,6 +861,10 @@ func (c *Core) reopenJob(r closedRecord) (job, error) {
 			return job{}, err
 		}
 		j.anon, j.probe.Warnings = &comp, append(j.probe.Warnings, notes...)
+	}
+	if r.Fresh {
+		j.data["fresh"] = true
+		return j, nil
 	}
 	if _, resumes := h.(harness.Resumer); r.Resume && resumes {
 		j.resume = r.VendorID

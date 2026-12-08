@@ -102,7 +102,7 @@ const ctlUsage = `usage: ` + brand.Slug + ` ctl <command>
                                          it on your OK; mine N tells him a startup
                                          item is yours; on and off turn him on or
                                          off (arch.raphael.on)
-` + councilUsage + lessonsUsage + sleepHelp + `  ` + brand.Slug + ` ctl trod [on|off|now [--until HH:MM]|stop] [--json]
+` + councilUsage + lessonsUsage + sleepHelp + agentsHelp + `  ` + brand.Slug + ` ctl trod [on|off|now [--until HH:MM]|stop] [--json]
                                          the trod bot: whether it works now,
                                          the rules and guidelines it gives each
                                          agent it sends on, and what it did
@@ -256,6 +256,8 @@ func ctl(args []string) error {
 		return ctlLessons(args[1:])
 	case "sleep":
 		return ctlSleep(args[1:])
+	case "agents":
+		return ctlAgents(args[1:])
 	case "arch":
 		return ctlArch(args[1:])
 	case "show":
@@ -887,7 +889,8 @@ func ctlSend(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ipc.Call(sock, 10*time.Second, ipc.OpSend, ipc.SendArgs{Session: ids[0], Text: text}, nil)
+	// An agent's message is its own, not the user's (DESIGN §4.25).
+	return ipc.Call(sock, 10*time.Second, ipc.OpSend, ipc.SendArgs{Session: ids[0], Text: text, From: os.Getenv(brand.Env("SESSION"))}, nil)
 }
 
 // ctlContinue sends the agent of SESSION, by id or name, on.

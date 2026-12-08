@@ -111,6 +111,14 @@ type Spawn struct {
 
 	// Arch is what Irie's arch agents bring to the session (DESIGN §4.11).
 	Arch Arch
+	// Named are the user's named agents the session runs as or has on call
+	// (DESIGN §4.25), as Claude Code's --agents takes them; Arch.NamedAs
+	// names the one it runs as.
+	Named []NamedAgent
+	// Allow are permission rules its agent uses without asking, beside
+	// those of its harness: the user's grants to the named agent it runs
+	// as (agents.NAME.allow).
+	Allow []string
 	// Tutor is how the agent works with the user (learn.tutor,
 	// docs/proposals/learning.md): config.TutorExplain or TutorTeach, or ""
 	// for off.
@@ -243,6 +251,22 @@ type Arch struct {
 	Good   []string `json:"good,omitempty"`    // the good the user wants to see in the world, in their words
 	OnCall bool     `json:"on_call,omitempty"` // the agent can call on them, and on As
 	Door   bool     `json:"door,omitempty"`    // those with a door weigh each call that could do harm before it runs
+	// The user's named agents (DESIGN §4.25), which ride with the arch
+	// agents: those on call by name, and the one the session runs as; "" =
+	// none.
+	Named   []string `json:"named,omitempty"`
+	NamedAs string   `json:"named_as,omitempty"`
+}
+
+// NamedAgent is one of the user's named agents (DESIGN §4.25), as Claude
+// Code's --agents takes it.
+type NamedAgent struct {
+	Name        string
+	Description string
+	Prompt      string
+	Tools       []string
+	Color       string
+	Model       string
 }
 
 // ArchFile is the file in the session dir that says what the arch agents

@@ -31,6 +31,7 @@ import (
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/journal"
 	"github.com/irie-people/irie/internal/localmodel"
+	"github.com/irie-people/irie/internal/named"
 	"github.com/irie-people/irie/internal/paths"
 	"github.com/irie-people/irie/internal/perf"
 	"github.com/irie-people/irie/internal/statusline"
@@ -55,8 +56,12 @@ type Options struct {
 
 // Core is the running core.
 type Core struct {
-	conf    atomic.Pointer[config.Config] // the config in effect, which settings swap whole (settings.go)
-	confMu  sync.Mutex                    // one edit of the config file at a time
+	conf    atomic.Pointer[config.Config]          // the config in effect, which settings swap whole (settings.go)
+	rawConf atomic.Pointer[config.Config]          // the config as written, before the named agents' profiles join it (named.go)
+	named   atomic.Pointer[map[string]named.Agent] // the user's named agents, as last read (named.go)
+	namedMu sync.Mutex                             // one config or reading of the named agents goes in at a time
+	nights  nightsState                            // the named agents' nights (named.go)
+	confMu  sync.Mutex                             // one edit of the config file at a time
 	paths   paths.Paths
 	tmux    *tmux.Runner
 	bin     string
@@ -360,7 +365,15 @@ func newCore(o Options, r *tmux.Runner) *Core {
 // whole, so two reads may see two configs, each of them sound.
 func (c *Core) cfg() *config.Config { return c.conf.Load() }
 
-func (c *Core) useConfig(cfg config.Config) { c.conf.Store(&cfg) }
+// useConfig puts cfg in effect, with the profiles of the named agents it
+// names, whose homes it reads (named.go).
+func (c *Core) useConfig(cfg config.Config) {
+	agents := loadNamed(cfg.Agents)
+	c.namedMu.Lock()
+	defer c.namedMu.Unlock()
+	c.rawConf.Store(&cfg)
+	c.storeNamed(cfg, agents)
+}
 
 // Run is `irie core`. It holds core.lock, builds the layout, then serves the
 // socket and polls tmux once a second until it is told to stop.
@@ -540,6 +553,9 @@ func Run(o Options) error {
 			}
 			if n%zenEvery == 0 {
 				go c.zenSweep()
+			}
+			if n%namedEvery == 0 {
+				go c.namedSweep()
 			}
 		case s := <-stop:
 			c.log.Info("core stopping", "signal", s.String())
@@ -830,6 +846,7 @@ func (c *Core) trodFrom(now time.Time) time.Time {
 // and colour. The caller holds c.mu.
 func (c *Core) row(x *session, from time.Time) ipc.Session {
 	s := x.wire()
+	s.As = c.namedMark(x)
 	s.Space = c.spaceOf(x)
 	s.Group = c.groupOf(x)
 	s.Lead = c.leadOf(x)
@@ -1204,6 +1221,7 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 				return nil, err
 			}
 			c.markWord(r.Session.ID)
+			c.dayWords(r.Session.ID, a.Task)
 			return r, nil
 		}
 		s, err := c.spawn(a, true)
@@ -1214,6 +1232,11 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 		if !a.Delegate {
 			c.recordAction(actSpawn, s.ID, nil)
 			c.markWord(s.ID)
+		}
+		// Only a task the user typed is their own words; an agent's irie
+		// ctl spawn says whose it is.
+		if !a.Delegate && a.Parent == "" && a.Lead == "" && a.After == "" {
+			c.dayWords(s.ID, a.Task)
 		}
 		return ipc.SpawnResult{Session: s}, nil
 	case ipc.OpShow:
@@ -1360,6 +1383,10 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		c.markWord(a.Session)
+		// The user's own words to a named agent, for its night (named.go).
+		if a.From == "" {
+			c.dayWords(a.Session, a.Text)
+		}
 		return nil, nil
 	case ipc.OpContinue:
 		var a ipc.ContinueArgs

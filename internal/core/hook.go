@@ -76,7 +76,7 @@ func (c *Core) takeHook(a ipc.HookArgs, at time.Time) (ipc.HookResult, error) {
 		// And the arch agents' word to a session or subagent that starts
 		// (arch.go), Gabriel's guard of the user's focus (gabriel.go) and
 		// Mikael's of what the user's own git runs (gitguard.go).
-		word = c.archWord(a.Session, evs)
+		word = joinNotes(c.archWord(a.Session, evs), c.namedWord(a.Session, evs))
 		if trod.how != trodAtAsk {
 			focusDeny = c.focusGuard(a.Session, call.Tool, call.Input, evs)
 			gitAsk = c.gitGuard(call.Tool, call.Input, call.Cwd, evs)

@@ -473,7 +473,7 @@ func (c *Core) stepJudge(b *benchFile, now time.Time) bool {
 			return fail("the judge's verdict did not parse (" + err.Error() + "); rate the runs yourself")
 		}
 		ask := fmt.Sprintf("[%s] Your verdict did not parse: %v. End your reply with the verdict alone, as one fenced json block in the shape asked, with one entry for each of the %d runs.", brand.Name, err, len(b.Runs))
-		if err := c.call(ipc.OpSend, ipc.SendArgs{Session: b.JudgeID, Text: ask}, nil); err != nil {
+		if err := c.call(ipc.OpSend, ipc.SendArgs{Session: b.JudgeID, Text: ask, From: "bench"}, nil); err != nil {
 			c.log.Warn("bench ask", "bench", b.ID, "err", err)
 			return false
 		}

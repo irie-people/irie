@@ -18,7 +18,7 @@ internal/browser 64 1
 internal/chain 85 0
 internal/chat 80 0
 internal/config 80 0
-internal/core 43 2
+internal/core 44 2
 internal/council 90 0
 internal/ctxgit 81 0
 internal/designcheck 74 0
@@ -55,6 +55,7 @@ internal/mail 77 0
 internal/materialize 88 0
 internal/mcp 91 0
 internal/mux 83 0
+internal/named 94 0
 internal/obsidian 95 0
 internal/paths 34 0
 internal/peer 82 0

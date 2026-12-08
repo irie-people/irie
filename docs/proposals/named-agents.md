@@ -1,6 +1,6 @@
 # Proposal: named agents
 
-Date: 2026-12-08. Status: proposed. The owner asked for the first named agent that day ("i want to create a game engineer architect stakeholder agent to be trained on game making and things of that sort, no restrictions to anything really, and i want it to be named and have a sleep cycle"), chose how it thinks ("i want to use opus as a director and builder but the base model be a local one to literally train"), and approved the build. An agent (Claude Code) wrote this proposal. It stands in for the issue that AGENTS.md asks for before a sizeable change.
+Date: 2026-12-08. Status: steps 1 to 5 built the same day, at the owner's word ("Steps 1–5 now"), and described in DESIGN §4.25; step 6 waits on its base model. The owner asked for the first named agent that day ("i want to create a game engineer architect stakeholder agent to be trained on game making and things of that sort, no restrictions to anything really, and i want it to be named and have a sleep cycle"), chose how it thinks ("i want to use opus as a director and builder but the base model be a local one to literally train"), and approved the build. An agent (Claude Code) wrote this proposal. It stands in for the issue that AGENTS.md asks for before a sizeable change.
 
 **In short.** A named agent is the user's own lasting specialist. It has:
 
@@ -157,6 +157,10 @@ Irie's part is to make sure that what it writes down as the user's words is thei
 | 6 | `runtime = "mlx"`, and `+NAME-own` as a session | A base model that can drive tools |
 
 Each step comes with its tests, and is described in a new section of DESIGN, next to §4.11.
+
+As built, steps 1 to 5 differ from §3 in one way. What a named agent may do without asking is `allow` in its `[agents.NAME]` table, joined to its sessions' `permissions.allow`, rather than a line of its charge: the agent writes its own home, so a grant there would be one it gives itself.
+
+For step 6: a Qwen3 base served by `mlx_lm.server` needs `--chat-template-args '{"enable_thinking": false}'`, or its adapter writes tool tokens before its answer.
 
 ## 7. Open questions
 

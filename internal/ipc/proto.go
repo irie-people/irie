@@ -230,9 +230,13 @@ type Session struct {
 	Branch   string    `json:"branch,omitempty"`   // the worktree's branch
 	Copied   []string  `json:"copied,omitempty"`   // the local files copied into the worktree
 	Profile  string    `json:"profile,omitempty"`
-	VendorID string    `json:"vendor_id,omitempty"`
-	Pane     string    `json:"pane,omitempty"`
-	Shown    bool      `json:"shown,omitempty"`
+	// As is the named agent of the user's the session runs as, as its
+	// card shows it: its icon and called name, such as "⚒️ Wren"
+	// (DESIGN §4.25); "" for none.
+	As       string `json:"as,omitempty"`
+	VendorID string `json:"vendor_id,omitempty"`
+	Pane     string `json:"pane,omitempty"`
+	Shown    bool   `json:"shown,omitempty"`
 	// Subagents are the session's running subagents, oldest first.
 	Subagents []Subagent `json:"subagents,omitempty"`
 	// Team is the session's teammates, each in a terminal pane of its own

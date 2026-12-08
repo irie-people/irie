@@ -136,17 +136,30 @@ func Callable() []string {
 // when that leaves none. When the user wrote the good they want to see in
 // the world, each charge ends with it, in their words.
 func Definitions(names []string, good []string) (string, error) {
-	type definition struct {
-		Description string   `json:"description"`
-		Prompt      string   `json:"prompt"`
-		Tools       []string `json:"tools,omitempty"`
-		Color       string   `json:"color,omitempty"`
+	defs, err := DefinitionMap(names, good)
+	if err != nil {
+		return "", err
 	}
-	defs := map[string]definition{}
+	return Encode(defs)
+}
+
+// Definition is an agent as Claude Code's --agents takes it.
+type Definition struct {
+	Description string   `json:"description"`
+	Prompt      string   `json:"prompt"`
+	Tools       []string `json:"tools,omitempty"`
+	Color       string   `json:"color,omitempty"`
+	Model       string   `json:"model,omitempty"`
+}
+
+// DefinitionMap is what Definitions gives, by name, before it is JSON, so
+// that other agents may join the arch agents in it.
+func DefinitionMap(names []string, good []string) (map[string]Definition, error) {
+	defs := map[string]Definition{}
 	for _, name := range names {
 		a, ok := Get(name)
 		if !ok {
-			return "", fmt.Errorf("arch: no arch agent %q", name)
+			return nil, fmt.Errorf("arch: no arch agent %q", name)
 		}
 		if !a.Call {
 			continue
@@ -158,8 +171,13 @@ func Definitions(names []string, good []string) (string, error) {
 				prompt += "\n- " + g
 			}
 		}
-		defs[name] = definition{Description: a.Description, Prompt: prompt, Tools: a.Tools, Color: a.Color}
+		defs[name] = Definition{Description: a.Description, Prompt: prompt, Tools: a.Tools, Color: a.Color}
 	}
+	return defs, nil
+}
+
+// Encode is defs as the value of Claude Code's --agents flag; "" for none.
+func Encode(defs map[string]Definition) (string, error) {
 	if len(defs) == 0 {
 		return "", nil
 	}

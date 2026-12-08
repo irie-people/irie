@@ -6,6 +6,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -32,43 +33,45 @@ import (
 )
 
 type Config struct {
-	UI        UI                 `toml:"ui"`
-	Spawn     Spawn              `toml:"spawn"`
-	Profiles  map[string]Profile `toml:"profiles"`
-	Local     Local              `toml:"local"`
-	Route     Route              `toml:"route"`
-	Bench     Bench              `toml:"bench"`
-	Repos     Repos              `toml:"repos"`
-	Worktree  Worktree           `toml:"worktree"`
-	Tmux      Tmux               `toml:"tmux"`
-	Journal   Journal            `toml:"journal"`
-	Context   Context            `toml:"context"`
-	Hold      Hold               `toml:"hold"`
-	Usage     Usage              `toml:"usage"`
-	Lock      Lock               `toml:"lock"`
-	Skills    Skills             `toml:"skills"`
-	Dog       Dog                `toml:"dog"`
-	Trod      Trod               `toml:"trod"`
-	Lid       Lid                `toml:"lid"`
-	Arch      Arch               `toml:"arch"`
-	Remote    Remote             `toml:"remote"`
-	Place     Place              `toml:"place"`
-	Peers     map[string]Peer    `toml:"peers"`
-	Env       Env                `toml:"env"`
-	Learn     Learn              `toml:"learn"`
-	Alerts    Alerts             `toml:"alerts"`
-	VPN       VPN                `toml:"vpn"`
-	Browser   Browser            `toml:"browser"`
-	Anon      Anon               `toml:"anon"`
-	Markets   Markets            `toml:"markets"`
-	Variorum  Variorum           `toml:"variorum"`
-	Mail      Mail               `toml:"mail"`
-	Extension Extension          `toml:"extension"`
-	Yoink     Yoink              `toml:"yoink"`
-	Chat      Chat               `toml:"chat"`
-	Obsidian  Obsidian           `toml:"obsidian"`
-	Jammin    Jammin             `toml:"jammin"`
-	Plugins   Plugins            `toml:"plugins"`
+	UI       UI                 `toml:"ui"`
+	Spawn    Spawn              `toml:"spawn"`
+	Profiles map[string]Profile `toml:"profiles"`
+	// Agents are the user's named agents, by name (DESIGN §4.25).
+	Agents    map[string]Agent `toml:"agents,omitempty"`
+	Local     Local            `toml:"local"`
+	Route     Route            `toml:"route"`
+	Bench     Bench            `toml:"bench"`
+	Repos     Repos            `toml:"repos"`
+	Worktree  Worktree         `toml:"worktree"`
+	Tmux      Tmux             `toml:"tmux"`
+	Journal   Journal          `toml:"journal"`
+	Context   Context          `toml:"context"`
+	Hold      Hold             `toml:"hold"`
+	Usage     Usage            `toml:"usage"`
+	Lock      Lock             `toml:"lock"`
+	Skills    Skills           `toml:"skills"`
+	Dog       Dog              `toml:"dog"`
+	Trod      Trod             `toml:"trod"`
+	Lid       Lid              `toml:"lid"`
+	Arch      Arch             `toml:"arch"`
+	Remote    Remote           `toml:"remote"`
+	Place     Place            `toml:"place"`
+	Peers     map[string]Peer  `toml:"peers"`
+	Env       Env              `toml:"env"`
+	Learn     Learn            `toml:"learn"`
+	Alerts    Alerts           `toml:"alerts"`
+	VPN       VPN              `toml:"vpn"`
+	Browser   Browser          `toml:"browser"`
+	Anon      Anon             `toml:"anon"`
+	Markets   Markets          `toml:"markets"`
+	Variorum  Variorum         `toml:"variorum"`
+	Mail      Mail             `toml:"mail"`
+	Extension Extension        `toml:"extension"`
+	Yoink     Yoink            `toml:"yoink"`
+	Chat      Chat             `toml:"chat"`
+	Obsidian  Obsidian         `toml:"obsidian"`
+	Jammin    Jammin           `toml:"jammin"`
+	Plugins   Plugins          `toml:"plugins"`
 
 	Materialize Materialize `toml:"materialize"`
 }
@@ -666,6 +669,75 @@ func Preferences() []string {
 // TeammateModes are the values of spawn.teammates.
 var TeammateModes = []string{"panes", "off"}
 
+// Agent is one of the user's named agents (DESIGN §4.25): a lasting
+// specialist of their own, whose charge (agent.md), memory and nights live
+// in its home, a folder of theirs.
+type Agent struct {
+	// Home is the agent's folder, a /… or ~/… path.
+	Home string `toml:"home"`
+	// Night is the command its night runs: in its turn while the arch
+	// agents sleep, after them, once a night (DESIGN §4.11). None: Irie runs
+	// no night for it.
+	Night []string `toml:"night"`
+	// Allow are permission rules, as Claude Code writes them, such as
+	// "Bash(irie ctl list:*)", that the sessions which run as the agent
+	// use without asking. They are the user's to give, here, rather than
+	// in its charge, which the agent can write itself.
+	Allow []string `toml:"allow"`
+}
+
+// AgentProfile is the profile that +name starts a session of the named
+// agent name on (DESIGN §4.25), when the config has none of that name: its
+// director's, which its charge names ("" = claude), run as the agent, in
+// its home. Else why there is none.
+func (c Config) AgentProfile(name, director string) (Profile, error) {
+	a, ok := c.Agents[name]
+	if !ok {
+		return Profile{}, fmt.Errorf("no agents.%s", name)
+	}
+	if _, ok := c.Profiles[name]; ok {
+		return Profile{}, fmt.Errorf("profiles.%s is the config's own", name)
+	}
+	director = cmp.Or(director, "claude")
+	p, ok := c.Profiles[director]
+	switch {
+	case !ok:
+		return Profile{}, fmt.Errorf("its director, %s, is no profile", director)
+	case p.Harness != "claude-code":
+		return Profile{}, fmt.Errorf("its director, %s, does not run Claude Code", director)
+	case p.Arch != "" || p.Agent != "":
+		return Profile{}, fmt.Errorf("its director, %s, runs as another agent", director)
+	}
+	p.Args, p.Env = slices.Clone(p.Args), maps.Clone(p.Env)
+	p.Agent, p.Folder = name, a.Home
+	return p, nil
+}
+
+// WithAgents is c with the profile AgentProfile gives each named agent
+// that has one; directors names each one's director, from its charge. An
+// agent missing from it, such as one whose charge does not read, gets none.
+func (c Config) WithAgents(directors map[string]string) Config {
+	var ps map[string]Profile
+	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
+		d, ok := directors[name]
+		if !ok {
+			continue
+		}
+		p, err := c.AgentProfile(name, d)
+		if err != nil {
+			continue
+		}
+		if ps == nil {
+			ps = maps.Clone(c.Profiles)
+		}
+		ps[name] = p
+	}
+	if ps != nil {
+		c.Profiles = ps
+	}
+	return c
+}
+
 // Profile is a named launch recipe.
 type Profile struct {
 	Harness        string            `toml:"harness"`
@@ -680,6 +752,7 @@ type Profile struct {
 	Cost           string            `toml:"cost"`   // what the + list says it costs, such as "free, 50 requests a day"; "" = Irie's own reading
 	Skills         *bool             `toml:"skills"` // false leaves Irie's skills out of this profile's sessions; unset = they go in
 	Arch           string            `toml:"arch"`   // the arch agent the session runs as, such as mikael (DESIGN §4.11); "" = none
+	Agent          string            `toml:"agent"`  // the named agent of the user's the session runs as, one of agents (DESIGN §4.25); "" = none
 	Skill          string            `toml:"skill"`  // the skill of Irie's its sessions start on, such as chaos: the task goes to /irie:<skill> (DESIGN §4.19); "" = none
 	// Folder is where the profile's sessions run, in place, when a task
 	// names no place of its own: an agent of your own, whose CLAUDE.md,
@@ -1297,6 +1370,7 @@ func Parse(data []byte, path string) (Config, error) {
 		Remote    *Remote                   `toml:"remote"`
 		Place     *Place                    `toml:"place"`
 		Peers     map[string]Peer           `toml:"peers"`
+		Agents    map[string]Agent          `toml:"agents"`
 		Env       *Env                      `toml:"env"`
 		Learn     *Learn                    `toml:"learn"`
 		Alerts    *Alerts                   `toml:"alerts"`
@@ -1321,6 +1395,9 @@ func Parse(data []byte, path string) (Config, error) {
 	}
 	if file.Peers != nil {
 		c.Peers = file.Peers
+	}
+	if file.Agents != nil {
+		c.Agents = file.Agents
 	}
 	// The VPN was the privacy plugin's until 2026-11-14 (DESIGN §4.18): a
 	// file that turned that plugin off, and says nothing of the VPN's own,
@@ -1412,6 +1489,22 @@ func Parse(data []byte, path string) (Config, error) {
 		return c, fmt.Errorf("config %s: %w", path, err)
 	}
 	return c, nil
+}
+
+// agentName is the shape of a named agent's name: a Claude Code agent's
+// name, a profile's and a night job's (internal/sleep) at once.
+var agentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+
+// plusWords are the + words that are not profiles (DESIGN §4.2), which no
+// named agent may take.
+var plusWords = []string{"auto", TutorExplain, TutorTeach, "anon", "tor"}
+
+// passesAgent says whether args pass Claude Code's --agent or --agents,
+// which a profile that runs as an agent leaves to Irie.
+func passesAgent(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "--agent" || a == "--agents" || strings.HasPrefix(a, "--agent=") || strings.HasPrefix(a, "--agents=")
+	})
 }
 
 var (
@@ -1541,6 +1634,32 @@ func (c Config) Validate() error {
 			bad("profiles.%s: +%s is anonymous research's word (§4.16); give the profile another name", m, m)
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
+		a := c.Agents[name]
+		switch {
+		case !agentName.MatchString(name):
+			bad("agents.%s: a named agent's name is lower case letters, digits and hyphens, starting with a letter, at most 40", name)
+		case slices.Contains(arch.Names(), name):
+			bad("agents.%s: is an arch agent's name; give the agent another", name)
+		case slices.Contains(plusWords, name):
+			bad("agents.%s: +%s is a word of Irie's own; give the agent another name", name, name)
+		}
+		if _, ok := Default().Profiles[name]; ok {
+			bad("agents.%s: is one of Irie's own profiles; give the agent another name", name)
+		}
+		if f := a.Home; strings.ContainsAny(f, "\n\r") || !filepath.IsAbs(f) && f != "~" && !strings.HasPrefix(f, "~/") {
+			bad("agents.%s.home = %q: must be a /… or ~/… path", name, f)
+		}
+		if len(a.Night) > 0 && strings.TrimSpace(a.Night[0]) == "" {
+			bad("agents.%s.night: its first word is the program to run", name)
+		}
+		for _, r := range a.Allow {
+			if strings.TrimSpace(r) == "" || strings.ContainsAny(r, "\n\r") {
+				bad("agents.%s.allow: each rule is one line, such as \"Bash(git log:*)\"", name)
+				break
+			}
+		}
+	}
 	for _, title := range slices.Sorted(maps.Keys(c.Learn.Links)) {
 		if u := c.Learn.Links[title]; strings.TrimSpace(title) == "" || !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 			bad("learn.links: %q = %q: a link needs a title and an http or https address", title, u)
@@ -1661,10 +1780,19 @@ func (c Config) Validate() error {
 				bad("profiles.%s.arch = %q: the arch agents a session can run as are %s", name, p.Arch, strings.Join(arch.Callable(), ", "))
 			} else if p.Harness != "claude-code" {
 				bad("profiles.%s.arch: only the claude-code harness runs as an arch agent yet", name)
-			} else if slices.ContainsFunc(p.Args, func(a string) bool {
-				return a == "--agent" || a == "--agents" || strings.HasPrefix(a, "--agent=") || strings.HasPrefix(a, "--agents=")
-			}) {
+			} else if passesAgent(p.Args) {
 				bad("profiles.%s.args: a profile that runs as an arch agent passes no --agent or --agents of its own", name)
+			}
+		}
+		if p.Agent != "" {
+			if _, ok := c.Agents[p.Agent]; !ok {
+				bad("profiles.%s.agent = %q: is not one of agents", name, p.Agent)
+			} else if p.Harness != "claude-code" {
+				bad("profiles.%s.agent: only the claude-code harness runs as a named agent yet", name)
+			} else if p.Arch != "" {
+				bad("profiles.%s: runs as an arch agent and a named agent at once", name)
+			} else if passesAgent(p.Args) {
+				bad("profiles.%s.args: a profile that runs as a named agent passes no --agent or --agents of its own", name)
 			}
 		}
 		// Whether the skill is one of Irie's, and on, the spawn checks, and
