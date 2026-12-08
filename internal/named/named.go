@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -160,9 +159,10 @@ type Agent struct {
 // The night tool keeps the index within 6,000 characters.
 const IndexMax = 8 << 10
 
-// nightFile is the shape of a night's file: nights/2026-12-09.md, or a
-// second the same day, nights/2026-12-09-2.md.
-var nightFile = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(-\d+)?\.md$`)
+// nightFile is the shape of a night's file: nights/2026-12-09.md, or
+// another the same day with a label after the date, such as a second,
+// nights/2026-12-09-2.md, or one run by hand, nights/2026-12-09-hand.md.
+var nightFile = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(-[a-z0-9-]+)?\.md$`)
 
 // Load reads the named agent name whose home is home, ~ standing for the
 // user's home folder hm. An agent whose charge does not read, or names
@@ -206,20 +206,23 @@ func morning(dir string) (date, note string) {
 	if err != nil {
 		return "", ""
 	}
+	// The newest date's night, and of two that day the one written last:
+	// their labels say nothing of their order (DATE-hand-2.md sorts
+	// before DATE-hand.md).
 	var newest string
-	newestN := 0
+	var written time.Time
 	for _, e := range entries {
 		n := e.Name()
 		if e.IsDir() || !nightFile.MatchString(n) {
 			continue
 		}
-		// The second night of a day, DATE-2.md, comes after DATE.md.
-		k := 1
-		if rest := strings.TrimSuffix(n, ".md")[10:]; rest != "" {
-			k, _ = strconv.Atoi(rest[1:])
+		fi, err := e.Info()
+		if err != nil {
+			continue
 		}
-		if newest == "" || n[:10] > newest[:10] || n[:10] == newest[:10] && k > newestN {
-			newest, newestN = n, k
+		t := fi.ModTime()
+		if newest == "" || n[:10] > newest[:10] || n[:10] == newest[:10] && t.After(written) {
+			newest, written = n, t
 		}
 	}
 	if newest == "" {

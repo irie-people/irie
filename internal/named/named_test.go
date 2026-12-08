@@ -116,12 +116,13 @@ func home(t *testing.T, files map[string]string) (hm, dir string) {
 
 func TestLoad(t *testing.T) {
 	hm, dir := home(t, map[string]string{
-		File:                    wren,
-		"memory/INDEX.md":       "\n# Index\n\n- Godot's physics tick is 60 Hz.\n",
-		"nights/2026-12-08.md":  "# Learned the input map.\n\nMore.",
-		"nights/2026-12-09.md":  "\n## Kept a better adapter: 31 of 40, from 28.\n\nThe rest.",
-		"nights/2026-12-09-2.x": "not a night",
-		"nights/notes.md":       "not a night either",
+		File:                     wren,
+		"memory/INDEX.md":        "\n# Index\n\n- Godot's physics tick is 60 Hz.\n",
+		"nights/2026-12-08.md":   "# Learned the input map.\n\nMore.",
+		"nights/2026-12-09.md":   "\n## Kept a better adapter: 31 of 40, from 28.\n\nThe rest.",
+		"nights/2026-12-09-2.x":  "not a night",
+		"nights/notes.md":        "not a night either",
+		"nights/2026-12-09-X.md": "nor a label in capitals",
 	})
 	a := Load("wren", "~/Agents/Wren", []string{"~/bin/night", "run"}, hm)
 	if !a.OK() {
@@ -142,12 +143,31 @@ func TestLoad(t *testing.T) {
 	if a.Mark() != "⚒️ Wren" {
 		t.Errorf("mark %q", a.Mark())
 	}
-	// A second night the same day is the newer.
-	if err := os.WriteFile(filepath.Join(dir, "nights", "2026-12-09-2.md"), []byte("Again."), 0o600); err != nil {
+	// Of two nights the same day, the one written last, whatever its
+	// label: the night tool's second by hand sorts before its first.
+	at := time.Now()
+	for i, n := range []string{"2026-12-09-hand-2.md", "2026-12-09-hand.md", "2026-12-09.md"} {
+		f := filepath.Join(dir, "nights", n)
+		if err := os.WriteFile(f, []byte(n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(f, at, at.Add(time.Duration(-i)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a := Load("wren", dir, nil, hm); a.Slept != "2026-12-09" || a.Morning != "2026-12-09-hand-2.md" {
+		t.Errorf("of three that day: %q, %q", a.Slept, a.Morning)
+	}
+	// A later date wins, however long ago it was written.
+	f := filepath.Join(dir, "nights", "2026-12-10-hand.md")
+	if err := os.WriteFile(f, []byte("By hand."), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if a := Load("wren", dir, nil, hm); a.Slept != "2026-12-09" || a.Morning != "Again." {
-		t.Errorf("second night: %q, %q", a.Slept, a.Morning)
+	if err := os.Chtimes(f, at, at.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if a := Load("wren", dir, nil, hm); a.Slept != "2026-12-10" || a.Morning != "By hand." {
+		t.Errorf("a later date: %q, %q", a.Slept, a.Morning)
 	}
 }
 
