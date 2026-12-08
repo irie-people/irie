@@ -34,6 +34,7 @@ func newFrontRig(t *testing.T, wait time.Duration) *frontRig {
 	home := agentHome(t, "enki", "called: Enki\nicon: 🧭\ntitle: sets each to their work\ndescription: Enki routes the user's requests.\nmodel: opus\ncolor: blue\n")
 	cfg := config.Default()
 	cfg.Agents = map[string]config.Agent{"enki": {Home: home, Front: true, FrontTimeout: wait}}
+	cfg.Trod.Start, cfg.Trod.End = "12:00", "12:00" // no night, whatever the hour
 	r := &frontRig{c: bareCore(t, cfg), home: home}
 	r.c.front.typeTo = func(id, text string) error {
 		r.mu.Lock()
@@ -55,6 +56,16 @@ func newFrontRig(t *testing.T, wait time.Duration) *frontRig {
 // enki is a session of the orchestrator's, at its prompt.
 func (r *frontRig) enki() *session {
 	return among(r.c, &session{id: "s0000000000e1", name: "Enki", profile: "enki", bracket: true, track: track{activity: done, viewed: true}})
+}
+
+// night gives the named agents a night from now+from to now+to, and its
+// end as the front door says it.
+func (r *frontRig) night(from, to time.Duration) string {
+	cfg := *r.c.cfg()
+	now := time.Now()
+	cfg.Trod.Start, cfg.Trod.End = now.Add(from).Format("15:04"), now.Add(to).Format("15:04")
+	r.c.conf.Store(&cfg)
+	return cfg.Trod.End
 }
 
 // take types text in a task bar, as the core reads it, and gives it to the
@@ -497,5 +508,91 @@ func TestOnlyTheUserMovesARequest(t *testing.T) {
 	var e *ipc.Error
 	if _, err := r.c.CallFrom(0, ipc.OpReroute, raw); !errors.As(err, &e) || e.Code != ipc.CodeNotFound {
 		t.Errorf("the user's: %v", err)
+	}
+}
+
+func TestTheFrontDoorStandsAsideInTheOrchestratorsNight(t *testing.T) {
+	r := newFrontRig(t, time.Minute)
+	r.enki()
+	end := r.night(-time.Hour, time.Hour)
+	p, _, took := r.take(t, "check the build")
+	if took || p.why != "it sleeps until "+end {
+		t.Fatalf("in its night: took %v, why %q", took, p.why)
+	}
+	s := ipc.Session{ID: "s0000000000n1", Name: "Check the Build"}
+	if res, _ := r.c.frontAfter(p, ipc.InputResult{Did: ipc.InputSpawned, Session: &s, Text: "Started Check the Build."}, nil); res.Text != "Started Check the Build. Enki didn’t take it: it sleeps until "+end+"." {
+		t.Errorf("the notice: %q", res.Text)
+	}
+
+	// Nor does it take words its night would find waiting, or its turn on them.
+	end = r.night(3*time.Minute, 2*time.Hour)
+	if p, _, took := r.take(t, "and the tests"); took || p.why != "it sleeps until "+end {
+		t.Errorf("before its night: took %v, why %q", took, p.why)
+	}
+	r.mu.Lock()
+	typed := len(r.typed)
+	r.mu.Unlock()
+	if typed != 0 || len(r.c.front.words) != 0 {
+		t.Errorf("typed %d, words %d", typed, len(r.c.front.words))
+	}
+
+	// Further off, it takes them.
+	r.night(time.Hour, 2*time.Hour)
+	if _, _, took := r.take(t, "and the docs"); !took {
+		t.Error("not taken by day")
+	}
+}
+
+func TestNothingTypesToTheOrchestratorInItsNight(t *testing.T) {
+	r := newFrontRig(t, time.Hour)
+	enki := r.enki()
+	web := among(r.c, &session{id: "s0000000000w1", name: "Fix the Footer", bracket: true})
+	for _, text := range []string{"check the build", "and the header"} {
+		if _, _, took := r.take(t, text); !took {
+			t.Fatalf("%q not taken", text)
+		}
+	}
+	day := r.day(t)
+	late, held := day[0]["id"].(string), day[1]["id"].(string)
+	r.night(-time.Hour, time.Hour)
+
+	// Words late in its night start, and it isn't told.
+	r.c.frontTimeout(late)
+	// Words the user sends on in its night go, and it isn't told.
+	if got, err := r.c.rerouteWords(ipc.RerouteArgs{Words: held, To: web.id}); err != nil || got.Untold != "" {
+		t.Fatalf("moved: %+v %v", got, err)
+	}
+	r.mu.Lock()
+	typed, started := slices.Clone(r.typed), len(r.started)
+	r.mu.Unlock()
+	if started != 1 || len(typed) != 3 || typed[2] != web.id+": and the header" {
+		t.Errorf("started %d, typed %q", started, typed)
+	}
+	for _, l := range typed[2:] {
+		if strings.HasPrefix(l, enki.id) {
+			t.Errorf("typed in its night: %q", l)
+		}
+	}
+}
+
+func TestARestingOrchestratorWakesForAPlainTask(t *testing.T) {
+	r := newFrontRig(t, time.Minute)
+	frozen := among(r.c, &session{id: "s0000000000e0", name: "Enki", profile: "enki", bracket: true, track: track{activity: done, rest: &event.Event{}, frozen: &event.Event{}}})
+	if p, _, took := r.take(t, "check the build"); took {
+		t.Fatalf("a frozen card took it: %q", p.why)
+	}
+	resting := among(r.c, &session{id: "s0000000000e1", name: "Enki", profile: "enki", bracket: true, track: track{activity: done, rest: &event.Event{}}})
+	if _, _, took := r.take(t, "and the tests"); !took {
+		t.Fatal("a resting card didn’t take it")
+	}
+	ready := among(r.c, &session{id: "s0000000000e2", name: "Enki", profile: "enki", bracket: true, track: track{activity: done, viewed: true}})
+	if _, _, took := r.take(t, "and the docs"); !took {
+		t.Fatal("not taken")
+	}
+	r.mu.Lock()
+	typed := slices.Clone(r.typed)
+	r.mu.Unlock()
+	if len(typed) != 2 || !strings.HasPrefix(typed[0], resting.id+": ") || !strings.HasPrefix(typed[1], ready.id+": ") {
+		t.Errorf("typed %q (frozen %s)", typed, frozen.id)
 	}
 }

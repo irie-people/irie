@@ -205,6 +205,10 @@ func (c *Core) frontTake(p *frontPass, st irie.Step) (ipc.InputResult, bool) {
 	}
 	_, wait, _ := c.frontAgent()
 	now := time.Now()
+	if until, asleep := c.frontAsleep(now, wait); asleep {
+		p.why = "it sleeps until " + until.Format("15:04")
+		return ipc.InputResult{}, false
+	}
 	w := &frontWords{ID: "w" + newID(now)[1:], Text: p.args.Task, Args: p.args, At: now, Until: now.Add(wait), Agent: p.agent.Name, Roster: p.roster, State: frontWaiting}
 	msg := frontMessage(w.ID, w.Text)
 	id, name, why := c.frontSession(p.agent, msg)
@@ -256,10 +260,17 @@ func (c *Core) frontSession(ag named.Agent, msg string) (id, name, why string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	why = "no session of its is open"
-	var busy *session
+	var busy, resting *session
 	for _, s := range c.list() {
 		x := c.sessions[s.ID]
 		if x == nil || x.dead || c.namedOf(x) != ag.Name {
+			continue
+		}
+		if rests, frozen := c.resting(x.id); rests && !frozen {
+			// As after its night: the message wakes it (send, rest.go).
+			if resting == nil {
+				resting = x
+			}
 			continue
 		}
 		if err := c.sendable(x, msg); err != nil {
@@ -276,7 +287,35 @@ func (c *Core) frontSession(ag named.Agent, msg string) (id, name, why string) {
 	if busy != nil {
 		return busy.id, busy.name, ""
 	}
+	if resting != nil {
+		return resting.id, resting.name, ""
+	}
 	return "", "", why
+}
+
+// frontWindDown is how long before its night the front door stands aside,
+// beyond the words' wait: the orchestrator's turn may run on a while after
+// its words are handed on or started, and a card of its at work holds its
+// night back (namedNights).
+const frontWindDown = 5 * time.Minute
+
+// frontAsleep says whether the orchestrator's night has its hours now, or
+// will before words taken now are done with, their wait and frontWindDown
+// later, and when those hours end: the trod shift's, in which the named
+// agents sleep. The front door stands aside then, so the agent's cards are
+// idle at its bedtime and stay so through its night. A shift around the
+// clock has no such hours.
+func (c *Core) frontAsleep(now time.Time, wait time.Duration) (until time.Time, asleep bool) {
+	n := c.cfg().Trod
+	if n.Start == n.End {
+		return time.Time{}, false
+	}
+	for _, t := range []time.Time{now, now.Add(wait + frontWindDown)} {
+		if _, to, in := n.Shift(t); in {
+			return to, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // frontAfter writes down where a task the user typed went, once it went as
@@ -442,7 +481,7 @@ func (c *Core) rerouteWords(a ipc.RerouteArgs) (ipc.RerouteResult, error) {
 		r.Left = x.name
 	}
 	c.mu.Unlock()
-	if r.Left != "" {
+	if _, asleep := c.frontAsleep(time.Now(), 0); r.Left != "" && !(was == frontWaiting && asleep) {
 		if err := c.frontType(left, line); err != nil {
 			r.Untold = plain(err)
 		}
@@ -633,7 +672,11 @@ func (c *Core) frontTimeout(id string) {
 	c.frontWrite(ag, named.Route{Kind: "route", At: time.Now().UTC(), By: named.ByIrie, How: named.HowStarted, Words: w.ID, Text: w.Text, Roster: w.Roster, To: named.ToNew})
 	c.tell(ipc.Tell{ID: "front:" + id, From: w.Agent, At: time.Now(), Level: raphael.Note, Text: fmt.Sprintf("%s didn’t hand on “%s” in time, so it started on its own, as %s.", mark, title(w.Text), s.Name)})
 	c.log.Info("front: started", "words", id, "session", s.ID)
-	// So that it never hands them on a second time.
+	// So that it never hands them on a second time; in its night, forward
+	// refuses them without a word typed that would keep its card at work.
+	if _, asleep := c.frontAsleep(time.Now(), 0); asleep {
+		return
+	}
 	if err := c.frontType(w.Session, fmt.Sprintf("[front door] Words %s waited too long, so %s started them on their own, as %s (%s). Don’t hand them on.", id, brand.Name, s.Name, s.ID)); err != nil {
 		c.log.Info("front: telling the orchestrator", "words", id, "err", err)
 	}
