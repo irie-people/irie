@@ -20,6 +20,7 @@ import (
 	"github.com/irie-people/irie/internal/filetx"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/journal"
+	"github.com/irie-people/irie/internal/localcouncil"
 	"github.com/irie-people/irie/internal/localmodel"
 	"github.com/irie-people/irie/internal/repo"
 	"github.com/irie-people/irie/internal/sleep"
@@ -519,7 +520,7 @@ func (c *Core) localCouncil(l council.Council, m localmodel.ChatModel) {
 	var plans []council.Plan
 	err := room(ctx, m)
 	if err == nil {
-		summary, plans, err = council.Draft(ctx, m, t, l.Date, l.Most, planFolders(t))
+		summary, plans, err = localcouncil.Draft(ctx, m, t, l.Date, l.Most, planFolders(t))
 	}
 	if err != nil {
 		c.log.Warn("raguel: the local council brought nothing", "model", m.Name, "err", err)
