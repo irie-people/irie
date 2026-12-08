@@ -132,6 +132,16 @@ func TestTheSleepReportReadsPlainly(t *testing.T) {
 	if !strings.Contains(w.String(), "They are awake: they sleep next from 23:00, once you have been away 15m0s.") {
 		t.Errorf("awake:\n%s", w.String())
 	}
+	// With trod.away 0 they sleep at the night's start, whoever is at the
+	// computer, and the report says so rather than naming no time.
+	w.Reset()
+	s.Away = ""
+	printSleep(&w, s, night.Add(13*time.Hour))
+	for _, want := range []string{"sleep from 23:00 to 07:00, whether you are at the computer or not, on this computer", "They are awake: they sleep next from 23:00, whether you are at the computer or not."} {
+		if !strings.Contains(w.String(), want) {
+			t.Errorf("no %q in:\n%s", want, w.String())
+		}
+	}
 }
 
 func TestANightJobWaitsWhileAnArchAgentHasNotSlept(t *testing.T) {

@@ -226,13 +226,23 @@ func awakeWhy(s ipc.ArchSleep, now time.Time) string {
 		}
 		return "you are at the computer"
 	}
-	return fmt.Sprintf("they sleep next from %s, once you have been away %s", s.Night.AddDate(0, 0, 1).Format("15:04"), s.Away)
+	return fmt.Sprintf("they sleep next from %s%s", s.Night.AddDate(0, 0, 1).Format("15:04"), awayWhen(s))
+}
+
+// awayWhen says how long the user must be away before the arch agents
+// sleep: with trod.away 0, the report names no time, and they sleep at
+// the night's start whether the user is at the computer or not.
+func awayWhen(s ipc.ArchSleep) string {
+	if s.Away == "" {
+		return ", whether you are at the computer or not"
+	}
+	return ", once you have been away " + s.Away
 }
 
 // printSleep writes the arch agents' sleep in plain words.
 func printSleep(w io.Writer, s ipc.ArchSleep, now time.Time) {
-	fmt.Fprintf(w, "The arch agents sleep from %s to %s, once you have been away %s, on this computer and its local models, at no tokens.\n",
-		s.Night.Format("15:04"), s.Until.Format("15:04"), s.Away)
+	fmt.Fprintf(w, "The arch agents sleep from %s to %s%s, on this computer and its local models, at no tokens.\n",
+		s.Night.Format("15:04"), s.Until.Format("15:04"), awayWhen(s))
 	if s.Asleep {
 		fmt.Fprintf(w, "They sleep now, until %s.\n", s.Until.Format("15:04"))
 	} else {
