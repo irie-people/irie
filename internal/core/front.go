@@ -49,6 +49,7 @@ const (
 	frontHanding   = "handing"   // being handed on now
 	frontForwarded = "forwarded" // the orchestrator handed them on
 	frontStarted   = "started"   // Irie started them, as the wait was over
+	frontMoved     = "moved"     // the user moved them
 )
 
 // What a task typed in a task bar is to the front door.
@@ -71,6 +72,7 @@ type frontWords struct {
 	State   string        `json:"state"`
 	To      string        `json:"to,omitempty"` // the session that took them
 	Done    time.Time     `json:"done,omitzero"`
+	Born    []string      `json:"born,omitempty"` // the sessions started for them
 }
 
 // frontDoor is the front door's state.
@@ -353,6 +355,9 @@ func (c *Core) forwardWords(a ipc.ForwardArgs) (ipc.ForwardResult, error) {
 		return ipc.ForwardResult{}, err
 	}
 	w.State, w.To, w.Done = frontForwarded, s.ID, time.Now()
+	if a.To == ipc.ForwardTo {
+		w.Born = append(w.Born, s.ID)
+	}
 	c.frontStop(w.ID)
 	c.frontSave()
 	c.front.mu.Unlock()
@@ -371,6 +376,136 @@ func (c *Core) forwardWords(a ipc.ForwardArgs) (ipc.ForwardResult, error) {
 	return ipc.ForwardResult{Session: s}, nil
 }
 
+// rerouteWords moves a request that came through the front door to
+// another session, or to a new one, and tells whoever had it (OpReroute).
+// A move is the user's own routing, written down by owner; CallFrom and
+// input refuse an agent's.
+func (c *Core) rerouteWords(a ipc.RerouteArgs) (ipc.RerouteResult, error) {
+	c.front.mu.Lock()
+	c.frontLoad()
+	w, err := c.frontHeld(a)
+	if err != nil {
+		c.front.mu.Unlock()
+		return ipc.RerouteResult{}, err
+	}
+	was, left := w.State, w.To
+	if was == frontWaiting {
+		left = w.Session
+	}
+	w.State = frontHanding
+	if c.front.handing == nil {
+		c.front.handing = map[string]bool{}
+	}
+	c.front.handing[w.ID] = true
+	c.frontSave()
+	c.front.mu.Unlock()
+
+	s, err := c.frontHandOn(w, ipc.ForwardArgs{Words: w.ID, To: a.To, Profile: a.Profile, Repo: a.Repo, InPlace: a.InPlace, Space: a.Space, Lead: a.Lead})
+	c.front.mu.Lock()
+	delete(c.front.handing, w.ID)
+	if err != nil {
+		// As they were; words the orchestrator holds may be late now.
+		w.State = was
+		c.frontSave()
+		late := was == frontWaiting && !time.Now().Before(w.Until)
+		c.front.mu.Unlock()
+		if late {
+			go c.frontTimeout(w.ID)
+		}
+		return ipc.RerouteResult{}, err
+	}
+	to := s.ID
+	if a.To == ipc.ForwardTo || slices.Contains(w.Born, s.ID) {
+		// Back to a session started for them is new, too.
+		to = named.ToNew
+	}
+	w.State, w.To, w.Done = frontMoved, s.ID, time.Now()
+	if a.To == ipc.ForwardTo {
+		w.Born = append(w.Born, s.ID)
+	}
+	c.frontStop(w.ID)
+	c.frontSave()
+	roster := w.Roster
+	c.front.mu.Unlock()
+
+	ag := c.namedNow()[w.Agent]
+	c.frontWrite(ag, named.Route{Kind: "route", At: time.Now().UTC(), By: named.ByOwner, How: named.HowMoved, Words: w.ID, Text: w.Text, Roster: c.frontSeat(roster, w.Agent, to), To: to})
+	r := ipc.RerouteResult{Words: w.ID, Title: title(w.Text), Session: s}
+	// Whoever had the request hears where it went, in Irie's own line.
+	line := fmt.Sprintf("[front door] Your user moved “%s” to %s (%s): leave it to that session.", r.Title, s.Name, s.ID)
+	if was == frontWaiting {
+		line = fmt.Sprintf("[front door] Your user sent words %s on themselves, to %s (%s): don’t hand them on.", w.ID, s.Name, s.ID)
+	}
+	c.mu.Lock()
+	x := c.sessions[left]
+	if x != nil && !x.dead {
+		r.Left = x.name
+	}
+	c.mu.Unlock()
+	if r.Left != "" {
+		if err := c.frontType(left, line); err != nil {
+			r.Untold = plain(err)
+		}
+	}
+	c.log.Info("front: moved", "words", w.ID, "from", left, "to", s.ID, "new", to == named.ToNew)
+	return r, nil
+}
+
+// errAgentMoves refuses a move from an agent's process.
+var errAgentMoves = ipc.Errorf(ipc.CodeBadArgs, "An agent can't move a request: a move is your user's own routing, which the orchestrator learns from. Hand on words it gave you with `%s ctl forward`.", brand.Slug)
+
+// frontHeld finds the request a moves, and says why it may not move, if
+// not: the words of a's id, else those last handed to a.Session, or held
+// by it while it is the orchestrator's. The caller holds c.front.mu.
+func (c *Core) frontHeld(a ipc.RerouteArgs) (*frontWords, error) {
+	var w *frontWords
+	switch {
+	case a.Words != "":
+		if w = c.front.words[a.Words]; w == nil {
+			return nil, ipc.Errorf(ipc.CodeNotFound, "no words %s came through the front door", a.Words)
+		}
+	case a.Session == "":
+		return nil, ipc.Errorf(ipc.CodeBadArgs, "say which request to move: its words, or the session it is in")
+	default:
+		for _, x := range c.front.words {
+			// Words being handed on count, to be refused below.
+			went := x.To == a.Session && x.State != frontWaiting
+			held := x.Session == a.Session && x.To == "" && (x.State == frontWaiting || x.State == frontHanding)
+			if (went || held) && (w == nil || x.At.After(w.At)) {
+				w = x
+			}
+		}
+		if w == nil {
+			return nil, ipc.Errorf(ipc.CodeNotFound, "no request that came through the front door is in session %s", a.Session)
+		}
+	}
+	switch {
+	case w.State == frontHanding:
+		return nil, ipc.Errorf(ipc.CodeBusy, "words %s are being handed on now", w.ID)
+	case w.State == frontStarted && w.Done.IsZero():
+		return nil, ipc.Errorf(ipc.CodeBusy, "words %s are being started now", w.ID)
+	case a.To == "":
+		return nil, ipc.Errorf(ipc.CodeBadArgs, "say where the request goes: a session, or new")
+	case a.To != ipc.ForwardTo && a.To == w.To && w.State != frontWaiting:
+		return nil, ipc.Errorf(ipc.CodeBadArgs, "the request is in %s already", w.To)
+	}
+	return w, nil
+}
+
+// frontSeat is roster with session to's seat, as it is now, when roster
+// lacks it: a session opened after the request came.
+func (c *Core) frontSeat(roster []named.Seat, agent, to string) []named.Seat {
+	if to == named.ToNew || slices.ContainsFunc(roster, func(s named.Seat) bool { return s.ID == to }) {
+		return roster
+	}
+	for _, s := range c.frontRoster(agent) {
+		if s.ID == to {
+			return append(slices.Clone(roster), s)
+		}
+	}
+	return roster
+}
+
 // frontRefuses says why words w may not be handed on as a asks, if not.
 // The caller holds c.front.mu.
 func frontRefuses(w *frontWords, a ipc.ForwardArgs) error {
@@ -385,6 +520,8 @@ func frontRefuses(w *frontWords, a ipc.ForwardArgs) error {
 		return ipc.Errorf(ipc.CodeBadArgs, "words %s went to %s already", w.ID, w.To)
 	case w.State == frontStarted:
 		return ipc.Errorf(ipc.CodeBadArgs, "words %s waited too long, so %s started them itself, as %s: don’t hand them on", w.ID, brand.Name, w.To)
+	case w.State == frontMoved:
+		return ipc.Errorf(ipc.CodeBadArgs, "your user moved words %s to %s themselves: don’t hand them on", w.ID, w.To)
 	case a.To == "":
 		return ipc.Errorf(ipc.CodeBadArgs, "say where the words go: a session, or new")
 	case a.To == w.Session:
@@ -482,6 +619,9 @@ func (c *Core) frontTimeout(id string) {
 	s, err := c.frontStart(w.Args)
 	c.front.mu.Lock()
 	w.To, w.Done = s.ID, time.Now()
+	if err == nil {
+		w.Born = append(w.Born, s.ID)
+	}
 	c.frontSave()
 	c.front.mu.Unlock()
 	mark := frontMark(ag, w.Agent)

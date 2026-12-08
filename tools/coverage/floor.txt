@@ -8,7 +8,7 @@
 
 on darwin
 cmd/irie 29 0
-core 89 0
+core 90 0
 internal/ab 87 0
 internal/anon 73 0
 internal/arch 87 0

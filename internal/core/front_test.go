@@ -2,8 +2,10 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/named"
+	"github.com/irie-people/irie/internal/tmux"
 )
 
 // frontRig is a core with an orchestrator, enki, whose typing and spawns
@@ -363,5 +366,136 @@ func TestOneAgentAtMostTakesTheFrontDoor(t *testing.T) {
 	cfg.Agents = map[string]config.Agent{"enki": {Home: "~/enki", Front: true, FrontTimeout: time.Hour}}
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "front_timeout") {
 		t.Errorf("an hour's wait: %v", err)
+	}
+}
+
+func TestTheUserMovesARequestAndTheOrchestratorLearnsFromIt(t *testing.T) {
+	r := newFrontRig(t, time.Minute)
+	enki := r.enki()
+	web := among(r.c, &session{id: "s0000000000w1", name: "Fix the Footer", bracket: true})
+	if _, _, took := r.take(t, "the footer overlaps on phones"); !took {
+		t.Fatal("not taken")
+	}
+	id, _ := r.day(t)[0]["id"].(string)
+	if _, err := r.c.forwardWords(ipc.ForwardArgs{Words: id, To: web.id, From: enki.id}); err != nil {
+		t.Fatal(err)
+	}
+	// A session opened after the request came.
+	docs := among(r.c, &session{id: "s0000000000d1", name: "Write the Docs", bracket: true})
+
+	for name, a := range map[string]ipc.RerouteArgs{
+		"no request":          {To: docs.id},
+		"unknown words":       {Words: "w000000000000", To: docs.id},
+		"a session with none": {Session: docs.id, To: web.id},
+		"nowhere":             {Session: web.id},
+		"where it is":         {Session: web.id, To: web.id},
+		"to the orchestrator": {Session: web.id, To: enki.id},
+	} {
+		if _, err := r.c.rerouteWords(a); err == nil {
+			t.Errorf("%s: moved", name)
+		}
+	}
+	got, err := r.c.rerouteWords(ipc.RerouteArgs{Session: web.id, To: docs.id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Words != id || got.Session.ID != docs.id || got.Title != "The Footer Overlaps on Phones" || got.Left != "Fix the Footer" || got.Untold != "" {
+		t.Errorf("moved: %+v", got)
+	}
+	r.mu.Lock()
+	typed := slices.Clone(r.typed)
+	r.mu.Unlock()
+	if len(typed) != 4 || typed[2] != docs.id+": the footer overlaps on phones" || typed[3] != web.id+": [front door] Your user moved “The Footer Overlaps on Phones” to Write the Docs (s0000000000d1): leave it to that session." {
+		t.Errorf("typed %q", typed)
+	}
+	routes := r.routes(t)
+	if len(routes) != 2 {
+		t.Fatalf("routes %+v", routes)
+	}
+	if m := routes[1]; m.By != named.ByOwner || m.How != named.HowMoved || m.Words != id || m.To != docs.id || m.Text != "the footer overlaps on phones" {
+		t.Errorf("the move %+v", m)
+	} else if len(m.Roster) != 2 || m.Roster[0].ID != web.id || m.Roster[1].ID != docs.id {
+		t.Errorf("the roster as the request came, with where it went: %+v", m.Roster)
+	}
+	if _, err := r.c.forwardWords(ipc.ForwardArgs{Words: id, To: web.id, From: enki.id}); err == nil || !strings.Contains(err.Error(), "moved") {
+		t.Errorf("handed on after the user moved them: %v", err)
+	}
+
+	// To a new session, away, and back to it: new each time it goes there.
+	n, err := r.c.rerouteWords(ipc.RerouteArgs{Words: id, To: ipc.ForwardTo, Profile: "+local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.started) != 1 || r.started[0].Profile != "local" || r.started[0].Task != "the footer overlaps on phones" || n.Left != "Write the Docs" {
+		t.Errorf("started %+v, %+v", r.started, n)
+	}
+	if _, err := r.c.rerouteWords(ipc.RerouteArgs{Words: id, To: web.id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.c.rerouteWords(ipc.RerouteArgs{Words: id, To: n.Session.ID}); err != nil {
+		t.Fatal(err)
+	}
+	routes = r.routes(t)
+	if len(routes) != 5 || routes[2].To != named.ToNew || routes[3].To != web.id || routes[4].To != named.ToNew {
+		t.Errorf("routes %+v", routes)
+	}
+	for _, l := range routes[2:] {
+		if slices.ContainsFunc(l.Roster, func(s named.Seat) bool { return s.ID == n.Session.ID }) {
+			t.Errorf("a session started for the request is never in its roster: %+v", l.Roster)
+		}
+	}
+}
+
+func TestTheUserSendsOnARequestTheOrchestratorStillHolds(t *testing.T) {
+	r := newFrontRig(t, time.Minute)
+	enki := r.enki()
+	web := among(r.c, &session{id: "s0000000000w1", name: "Fix the Footer", bracket: true})
+	if _, _, took := r.take(t, "and the header"); !took {
+		t.Fatal("not taken")
+	}
+	id, _ := r.day(t)[0]["id"].(string)
+	got, err := r.c.rerouteWords(ipc.RerouteArgs{Session: enki.id, To: web.id})
+	if err != nil || got.Words != id || got.Session.ID != web.id || got.Left != "Enki" {
+		t.Fatalf("moved: %+v %v", got, err)
+	}
+	r.mu.Lock()
+	typed := slices.Clone(r.typed)
+	r.mu.Unlock()
+	if len(typed) != 3 || typed[1] != web.id+": and the header" || typed[2] != enki.id+": [front door] Your user sent words "+id+" on themselves, to Fix the Footer (s0000000000w1): don’t hand them on." {
+		t.Errorf("typed %q", typed)
+	}
+	r.c.front.mu.Lock()
+	timer := r.c.front.timers[id]
+	r.c.front.mu.Unlock()
+	if timer != nil {
+		t.Error("the wait goes on for words the user sent on")
+	}
+	if routes := r.routes(t); len(routes) != 1 || routes[0].By != named.ByOwner || routes[0].How != named.HowMoved || routes[0].To != web.id {
+		t.Errorf("routes %+v", routes)
+	}
+	if _, err := r.c.forwardWords(ipc.ForwardArgs{Words: id, To: ipc.ForwardTo, From: enki.id}); err == nil {
+		t.Error("the orchestrator handed on words the user sent on")
+	}
+}
+
+func TestOnlyTheUserMovesARequest(t *testing.T) {
+	r := newFrontRig(t, time.Minute)
+	among(r.c, &session{id: "s0000000000w1", name: "Fix the Footer", bracket: true})
+	// This test's own parent stands for an agent's host.
+	r.c.snap = tmux.Snapshot{Panes: []tmux.Pane{{ID: "%1", Role: tmux.RoleAgent, PID: os.Getppid()}}}
+	raw, err := json.Marshal(ipc.RerouteArgs{Session: "s0000000000w1", To: ipc.ForwardTo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.c.CallFrom(os.Getpid(), ipc.OpReroute, raw); err == nil || !strings.Contains(err.Error(), "An agent can't move a request") {
+		t.Errorf("asked for by an agent: %v", err)
+	}
+	if _, err := r.c.input(ipc.InputArgs{Text: ":reroute new", Session: "s0000000000w1"}, os.Getpid()); err == nil || !strings.Contains(err.Error(), "An agent can't move a request") {
+		t.Errorf("typed by an agent: %v", err)
+	}
+	// The user's own call gets as far as the request, which there is none of.
+	var e *ipc.Error
+	if _, err := r.c.CallFrom(0, ipc.OpReroute, raw); !errors.As(err, &e) || e.Code != ipc.CodeNotFound {
+		t.Errorf("the user's: %v", err)
 	}
 }

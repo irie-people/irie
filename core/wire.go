@@ -68,6 +68,8 @@ type (
 	FoundingHit       = ipc.FoundingHit
 	ForwardArgs       = ipc.ForwardArgs
 	ForwardResult     = ipc.ForwardResult
+	RerouteArgs       = ipc.RerouteArgs
+	RerouteResult     = ipc.RerouteResult
 	Group             = ipc.Group
 	GroupArgs         = ipc.GroupArgs
 	GroupResult       = ipc.GroupResult
@@ -401,6 +403,7 @@ const (
 	OpFounding           = ipc.OpFounding
 	OpForward            = ipc.OpForward
 	ForwardTo            = ipc.ForwardTo
+	OpReroute            = ipc.OpReroute
 	OpGroup              = ipc.OpGroup
 	GroupList            = ipc.GroupList
 	GroupNew             = ipc.GroupNew

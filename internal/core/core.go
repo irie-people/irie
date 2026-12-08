@@ -1012,6 +1012,12 @@ func (c *Core) CallFrom(peer int, op string, raw json.RawMessage) (any, error) {
 		if a.On != nil && *a.On && c.fromAgent(peer) {
 			return nil, ipc.Errorf(ipc.CodeBadArgs, "An agent can't turn a plugin on: a plugin can run programs of yours and give every agent its tools, so that is yours to do, in %s's Settings › Plugins or from a terminal of your own. Turning one off works.", brand.Name)
 		}
+	case ipc.OpReroute:
+		// A move is the user's own routing, which teaches the
+		// orchestrator (DESIGN §4.25): never an agent's.
+		if c.fromAgent(peer) {
+			return nil, errAgentMoves
+		}
 	}
 	return c.Call(op, raw)
 }
@@ -1384,6 +1390,12 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		return c.forwardWords(a)
+	case ipc.OpReroute:
+		var a ipc.RerouteArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.rerouteWords(a)
 	case ipc.OpSend:
 		var a ipc.SendArgs
 		if err := decode(raw, &a); err != nil {

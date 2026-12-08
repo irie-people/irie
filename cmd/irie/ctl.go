@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -156,6 +157,12 @@ const ctlUsage = `usage: ` + brand.Slug + ` ctl <command>
                                          to a session, by id or name, or to a
                                          new one, as the user's own (DESIGN
                                          §4.25)
+  ` + brand.Slug + ` ctl reroute WORDS|SESSION SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION]
+                                         move a request that came through the
+                                         front door, by its words' id or the
+                                         session it is in, to another session
+                                         or a new one: yours to do, never an
+                                         agent's (DESIGN §4.25)
   ` + brand.Slug + ` ctl continue SESSION              send a session's agent on, by id or
                                          name: type "continue" and Enter, only
                                          while its prompt shows with nothing
@@ -276,6 +283,8 @@ func ctl(args []string) error {
 		return ctlSend(args[1:])
 	case "forward":
 		return ctlForward(args[1:])
+	case "reroute":
+		return ctlReroute(args[1:])
 	case "continue":
 		return ctlContinue(args[1:])
 	case "flip":
@@ -879,6 +888,78 @@ func conversationLine(it ipc.Item) string {
 // §4.25), by their id, to a session, named by id or name, or to a new one.
 // The session that runs it names itself, as only the one the words went to
 // may hand them on.
+// wordsID is the shape of the id of words that came through the front
+// door: "w" and 12 base32 characters, as a session's id has "s".
+var wordsID = regexp.MustCompile(`^w[0-9a-hjkmnp-tv-z]{12}$`)
+
+// ctlReroute moves a request that came through the front door: the
+// user's own routing, which the core refuses from an agent.
+func ctlReroute(args []string) error {
+	usage := errors.New("usage: " + brand.Slug + " ctl reroute WORDS|SESSION SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION]")
+	var a ipc.RerouteArgs
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch f := args[i]; {
+		case f == "--space" || f == "--lead":
+			if i+1 >= len(args) {
+				return usage
+			}
+			if f == "--space" {
+				a.Space = args[i+1]
+			} else {
+				a.Lead = args[i+1]
+			}
+			i++
+		case len(f) > 1 && f[0] == '+':
+			a.Profile = f[1:]
+		case len(f) > 1 && f[0] == '@':
+			a.Repo, a.InPlace = strings.TrimSuffix(f[1:], "!"), strings.HasSuffix(f, "!")
+		default:
+			rest = append(rest, f)
+		}
+	}
+	if len(rest) != 2 {
+		return usage
+	}
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	if wordsID.MatchString(rest[0]) {
+		a.Words = rest[0]
+	} else {
+		ids, err := groupTargets(sock, "reroute", rest[:1])
+		if err != nil {
+			return err
+		}
+		a.Session = ids[0]
+	}
+	a.To = rest[1]
+	if a.To != ipc.ForwardTo {
+		ids, err := groupTargets(sock, "reroute", []string{a.To})
+		if err != nil {
+			return err
+		}
+		a.To = ids[0]
+	}
+	if a.Lead != "" {
+		ids, err := groupTargets(sock, "reroute", []string{a.Lead})
+		if err != nil {
+			return err
+		}
+		a.Lead = ids[0]
+	}
+	var r ipc.RerouteResult
+	if err := ipc.Call(sock, 10*time.Minute, ipc.OpReroute, a, &r); err != nil {
+		return err
+	}
+	fmt.Printf("Moved “%s” to %s (%s).\n", r.Title, r.Session.Name, r.Session.ID)
+	if r.Untold != "" {
+		fmt.Printf("%s wasn’t told: %s.\n", r.Left, r.Untold)
+	}
+	return nil
+}
+
 func ctlForward(args []string) error {
 	usage := errors.New("usage: " + brand.Slug + " ctl forward WORDS SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION] [--why TEXT...]")
 	var a ipc.ForwardArgs

@@ -65,6 +65,9 @@ func (c *Core) input(a ipc.InputArgs, peer int) (out ipc.InputResult, err error)
 	if st.Op == "" {
 		return irie.Said(st, nil, nil)
 	}
+	if st.Op == ipc.OpReroute && c.fromAgent(peer) {
+		return ipc.InputResult{}, errAgentMoves
+	}
 	if st.Op == ipc.OpVPN {
 		res, err := c.vpnOp(peer, st.Args.(ipc.VPNArgs))
 		return irie.Said(st, res, err)

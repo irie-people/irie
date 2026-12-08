@@ -40,3 +40,36 @@ type ForwardResult struct {
 
 // ForwardTo is ForwardArgs.To for a new session.
 const ForwardTo = "new"
+
+// OpReroute is an addition to the ops of DESIGN §2.4: it moves a request
+// that came through the front door to another session, or to a new one,
+// as forward hands words on, and tells whoever had it. A move is the
+// user's own routing, which teaches the orchestrator, so only the user
+// moves: the core refuses an agent's call, asked for or typed.
+const OpReroute = "reroute"
+
+// RerouteArgs say which request goes where. The request is the words of
+// that id, else the one last handed to Session: the session it went to,
+// or the orchestrator's while that holds it still. To, Profile, Repo,
+// InPlace, Space and Lead are as ForwardArgs'.
+type RerouteArgs struct {
+	Words   string `json:"words,omitempty"`
+	Session string `json:"session,omitempty"`
+	To      string `json:"to"`
+	Profile string `json:"profile,omitempty"`
+	Repo    string `json:"repo,omitempty"`
+	InPlace bool   `json:"in_place,omitempty"`
+	Space   string `json:"space,omitempty"`
+	Lead    string `json:"lead,omitempty"`
+}
+
+// RerouteResult says where the request went, and who had it: Left names
+// the session it left, or the orchestrator that held it, and Untold why
+// that one could not be told, when it could not.
+type RerouteResult struct {
+	Words   string  `json:"words"`
+	Title   string  `json:"title"`
+	Session Session `json:"session"`
+	Left    string  `json:"left,omitempty"`
+	Untold  string  `json:"untold,omitempty"`
+}
