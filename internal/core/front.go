@@ -13,6 +13,7 @@ import (
 	"time"
 
 	irie "github.com/irie-people/irie/core"
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/filetx"
 	"github.com/irie-people/irie/internal/ipc"
@@ -243,7 +244,7 @@ func (c *Core) frontTake(p *frontPass, st irie.Step) (ipc.InputResult, bool) {
 // frontMessage is what the orchestrator is typed for words id: a line of
 // Irie's, with the command that hands them on, then the words as typed.
 func frontMessage(id, text string) string {
-	return fmt.Sprintf("[front door] Words %s, from the task bar. Hand them on: irie ctl forward %s SESSION|new [+PROFILE] [@REPO] --why \"…\"\n\n%s", id, id, text)
+	return fmt.Sprintf("[front door] Words %s, from the task bar. Hand them on: %s ctl forward %s SESSION|new [+PROFILE] [@REPO] --why \"…\"\n\n%s", id, brand.Slug, id, text)
 }
 
 // frontSession is the orchestrator's session that can take msg now: one
@@ -327,16 +328,16 @@ func (c *Core) forwardWords(a ipc.ForwardArgs) (ipc.ForwardResult, error) {
 		c.front.mu.Unlock()
 		return ipc.ForwardResult{}, err
 	}
+	// Handing, in the record and in this process at once, so a sweep in
+	// between never takes it for a hand-on a restart cut short.
 	w.State = frontHanding
-	c.frontSave()
-	c.front.mu.Unlock()
-
-	c.front.mu.Lock()
 	if c.front.handing == nil {
 		c.front.handing = map[string]bool{}
 	}
 	c.front.handing[w.ID] = true
+	c.frontSave()
 	c.front.mu.Unlock()
+
 	s, err := c.frontHandOn(w, a)
 	c.front.mu.Lock()
 	delete(c.front.handing, w.ID)
@@ -383,7 +384,7 @@ func frontRefuses(w *frontWords, a ipc.ForwardArgs) error {
 	case w.State == frontForwarded:
 		return ipc.Errorf(ipc.CodeBadArgs, "words %s went to %s already", w.ID, w.To)
 	case w.State == frontStarted:
-		return ipc.Errorf(ipc.CodeBadArgs, "words %s waited too long, so Irie started them itself, as %s: don’t hand them on", w.ID, w.To)
+		return ipc.Errorf(ipc.CodeBadArgs, "words %s waited too long, so %s started them itself, as %s: don’t hand them on", w.ID, brand.Name, w.To)
 	case a.To == "":
 		return ipc.Errorf(ipc.CodeBadArgs, "say where the words go: a session, or new")
 	case a.To == w.Session:
@@ -493,7 +494,7 @@ func (c *Core) frontTimeout(id string) {
 	c.tell(ipc.Tell{ID: "front:" + id, From: w.Agent, At: time.Now(), Level: raphael.Note, Text: fmt.Sprintf("%s didn’t hand on “%s” in time, so it started on its own, as %s.", mark, title(w.Text), s.Name)})
 	c.log.Info("front: started", "words", id, "session", s.ID)
 	// So that it never hands them on a second time.
-	if err := c.frontType(w.Session, fmt.Sprintf("[front door] Words %s waited too long, so Irie started them on their own, as %s (%s). Don’t hand them on.", id, s.Name, s.ID)); err != nil {
+	if err := c.frontType(w.Session, fmt.Sprintf("[front door] Words %s waited too long, so %s started them on their own, as %s (%s). Don’t hand them on.", id, brand.Name, s.Name, s.ID)); err != nil {
 		c.log.Info("front: telling the orchestrator", "words", id, "err", err)
 	}
 }
@@ -512,6 +513,7 @@ func (c *Core) frontArm(w *frontWords) {
 		c.front.timers = map[string]*time.Timer{}
 	}
 	id := w.ID
+	c.frontStop(id)
 	c.front.timers[id] = time.AfterFunc(max(0, time.Until(w.Until)), func() { c.frontTimeout(id) })
 }
 
@@ -560,7 +562,7 @@ func (c *Core) frontSweep() {
 		c.frontTimeout(id)
 	}
 	for _, w := range lost {
-		c.tell(ipc.Tell{ID: "front:" + w.ID, From: w.Agent, At: now, Level: raphael.Warn, Text: fmt.Sprintf("Irie restarted while “%s” was handed on, so it may not have gone.", title(w.Text)), Lines: []string{"Look for it, or type it again."}})
+		c.tell(ipc.Tell{ID: "front:" + w.ID, From: w.Agent, At: now, Level: raphael.Warn, Text: fmt.Sprintf("%s restarted while “%s” was handed on, so it may not have gone.", brand.Name, title(w.Text)), Lines: []string{"Look for it, or type it again."}})
 	}
 }
 

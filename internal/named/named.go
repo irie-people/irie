@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/repo"
 )
 
@@ -372,7 +373,7 @@ type Seat struct {
 // What a route line says.
 const (
 	ByOwner      = "owner"     // the user routed it
-	ByIrie       = "irie"      // Irie started it, as the front door could not take it
+	ByIrie       = brand.Slug  // Irie started it, as the front door could not take it
 	HowPicked    = "picked"    // the user sent the task on themselves
 	HowForwarded = "forwarded" // the orchestrator handed it on
 	HowStarted   = "started"   // Irie started it without the orchestrator
