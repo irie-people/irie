@@ -150,6 +150,12 @@ const ctlUsage = `usage: ` + brand.Slug + ` ctl <command>
   ` + brand.Slug + ` ctl send SESSION TEXT...          type a message to a session's agent, by
                                          id or name, as a person would; TEXT -
                                          reads stdin
+  ` + brand.Slug + ` ctl forward WORDS SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION] [--why TEXT...]
+                                         hand on the user's words that came
+                                         through the front door, by their id,
+                                         to a session, by id or name, or to a
+                                         new one, as the user's own (DESIGN
+                                         §4.25)
   ` + brand.Slug + ` ctl continue SESSION              send a session's agent on, by id or
                                          name: type "continue" and Enter, only
                                          while its prompt shows with nothing
@@ -268,6 +274,8 @@ func ctl(args []string) error {
 		return ctlConversation(args[1:])
 	case "send":
 		return ctlSend(args[1:])
+	case "forward":
+		return ctlForward(args[1:])
 	case "continue":
 		return ctlContinue(args[1:])
 	case "flip":
@@ -865,6 +873,68 @@ func conversationLine(it ipc.Item) string {
 		line += fmt.Sprintf(" +%d −%d", it.Added, it.Removed)
 	}
 	return line
+}
+
+// ctlForward hands on words that came through the front door (DESIGN
+// §4.25), by their id, to a session, named by id or name, or to a new one.
+// The session that runs it names itself, as only the one the words went to
+// may hand them on.
+func ctlForward(args []string) error {
+	usage := errors.New("usage: " + brand.Slug + " ctl forward WORDS SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION] [--why TEXT...]")
+	var a ipc.ForwardArgs
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch f := args[i]; {
+		case f == "--space" || f == "--lead":
+			if i+1 >= len(args) {
+				return usage
+			}
+			if f == "--space" {
+				a.Space = args[i+1]
+			} else {
+				a.Lead = args[i+1]
+			}
+			i++
+		case f == "--why":
+			a.Why = strings.Join(args[i+1:], " ")
+			i = len(args)
+		case len(f) > 1 && f[0] == '+':
+			a.Profile = f[1:]
+		case len(f) > 1 && f[0] == '@':
+			a.Repo, a.InPlace = strings.TrimSuffix(f[1:], "!"), strings.HasSuffix(f, "!")
+		default:
+			rest = append(rest, f)
+		}
+	}
+	if len(rest) != 2 {
+		return usage
+	}
+	a.Words, a.To = rest[0], rest[1]
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	if a.To != ipc.ForwardTo {
+		ids, err := groupTargets(sock, "forward", []string{a.To})
+		if err != nil {
+			return err
+		}
+		a.To = ids[0]
+	}
+	if a.Lead != "" {
+		ids, err := groupTargets(sock, "forward", []string{a.Lead})
+		if err != nil {
+			return err
+		}
+		a.Lead = ids[0]
+	}
+	a.From = os.Getenv(brand.Env("SESSION"))
+	var r ipc.ForwardResult
+	if err := ipc.Call(sock, 10*time.Minute, ipc.OpForward, a, &r); err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s\n", r.Session.ID, r.Session.Name)
+	return nil
 }
 
 // ctlSend types TEXT to the agent of SESSION, named by id or name, as close

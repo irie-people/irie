@@ -1,6 +1,6 @@
 # Proposal: an orchestrator at the front door
 
-Date: 2026-12-08. Status: proposed. The owner asked for a named agent to orchestrate the rest ("oh we need a main orchestration names agent as well to be based on local model and trained and sleep cycled"). Offered a choice between an agent that first only advises and one that routes every request, the owner chose "Route from day one". An agent (Claude Code) wrote this proposal. It builds on [named-agents.md](named-agents.md) and stands in for the issue that AGENTS.md asks for before a sizeable change.
+Date: 2026-12-08. Status: steps 1 to 3 built on 2026-12-08, as DESIGN §4.25 says; step 4, moving, to come. The owner asked for a named agent to orchestrate the rest ("oh we need a main orchestration names agent as well to be based on local model and trained and sleep cycled"). Offered a choice between an agent that first only advises and one that routes every request, the owner chose "Route from day one". An agent (Claude Code) wrote this proposal. It builds on [named-agents.md](named-agents.md) and stands in for the issue that AGENTS.md asks for before a sizeable change.
 
 **In short.** An orchestrator is a named agent whose charge is routing. Each new task typed in a task bar goes to it first. It finds the session or named agent that already owns the work, or starts one on the cheapest profile that does the work well, and hands the user's words on unchanged. Its director runs on a local model, so routing costs no tokens. Irie's part is to:
 
@@ -28,7 +28,7 @@ Date: 2026-12-08. Status: proposed. The owner asked for a named agent to orchest
   - a message typed in a session's own composer.
 - **Never held up.** The core starts the task as it does today, and the notice says why, when:
   - the orchestrator's session is not open or not ready;
-  - the orchestrator has not handed the task on within `front.timeout` (60 s).
+  - the orchestrator has not handed the task on within `front_timeout` (60 s).
 
   The core then tells the orchestrator where the task went, so it never hands it on a second time. A task is never lost at the front door.
 
@@ -74,6 +74,8 @@ For each request that reaches the front door, and each task the user sends on th
   - `owner` for a name the user gave, or a first line the user typed;
   - `local:MODEL` for a local model's;
   - the writer otherwise, such as `claude` for Claude Code's title or another agent's spawn task.
+
+  Until Irie keeps who named each session, a name it can't vouch for says `task` or `unknown`, never `owner`.
 - **`to`.** The session that took the request, or `new` when one was started for it.
 - **What is never written.** Messages typed in a session's own composer: most are conversation, not requests.
 
@@ -98,7 +100,7 @@ Irie's part is to make sure that `by` is true. Which lines teach, and how, is th
 |---|---|---|
 | 1 | An `id` on each words line; `irie ctl forward` | Named agents 1 and 4, both built |
 | 2 | Route lines: `picked`, `forwarded` and Irie's own | 1 |
-| 3 | The front door: `front = true`, `front.timeout`, the notice | 1 |
+| 3 | The front door: `front = true`, `front_timeout`, the notice | 1 |
 | 4 | Moving: `reroute`, `:reroute`, the notice's Move button, route lines `moved` | 2, 3 |
 
 Each step comes with its tests and is described in DESIGN §4.25. The grants of §2.2 need no step: they are the user's, in the config.
@@ -107,4 +109,4 @@ Each step comes with its tests and is described in DESIGN §4.25. The grants of 
 
 - **Waiting in Ollama's queue.** A local director answers in turn with all other local work, since Ollama answers one request at a time. Should the orchestrator's turns go first, so the front door stays quick?
 - **A thumbs-up.** Should the user's thumbs-up on a notice count as their routing? This proposal says no: a habit of agreeing would teach the orchestrator its own picks.
-- **Wait or start.** Should the front door wait for the orchestrator at all, or start each task at once and let the orchestrator move it? This proposal waits up to `front.timeout`.
+- **Wait or start.** Should the front door wait for the orchestrator at all, or start each task at once and let the orchestrator move it? This proposal waits up to `front_timeout`.

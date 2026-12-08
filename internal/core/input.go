@@ -85,10 +85,16 @@ func (c *Core) input(a ipc.InputArgs, peer int) (out ipc.InputResult, err error)
 		res, err := c.jamminOp(peer, st.Args.(ipc.JamminArgs))
 		return irie.Said(st, res, err)
 	}
-	// With place.mode = auto, a new task may go to a peer with more room.
+	var door frontPass
 	if sa, ok := st.Args.(ipc.SpawnArgs); ok && st.Op == ipc.OpSpawn {
+		// With an orchestrator, a plain task goes to it first (front.go).
+		door = c.frontOf(a, sa, peer)
+		if r, took := c.frontTake(&door, st); took {
+			return r, nil
+		}
+		// With place.mode = auto, a new task may go to a peer with more room.
 		if r, placed, err := c.placeTask(a, sa); placed {
-			return r, err
+			return c.frontAfter(door, r, err)
 		}
 	}
 	raw, err := json.Marshal(st.Args)
@@ -96,7 +102,8 @@ func (c *Core) input(a ipc.InputArgs, peer int) (out ipc.InputResult, err error)
 		return ipc.InputResult{}, err
 	}
 	res, err := c.Call(st.Op, raw)
-	return irie.Said(st, res, err)
+	r, err := irie.Said(st, res, err)
+	return c.frontAfter(door, r, err)
 }
 
 // plusNames are the names a typed + word picks a profile by (core.View):

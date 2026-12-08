@@ -61,6 +61,7 @@ type Core struct {
 	named   atomic.Pointer[map[string]named.Agent] // the user's named agents, as last read (named.go)
 	namedMu sync.Mutex                             // one config or reading of the named agents goes in at a time
 	nights  nightsState                            // the named agents' nights (named.go)
+	front   frontDoor                              // the orchestrator's front door (front.go)
 	confMu  sync.Mutex                             // one edit of the config file at a time
 	paths   paths.Paths
 	tmux    *tmux.Runner
@@ -556,6 +557,9 @@ func Run(o Options) error {
 			}
 			if n%namedEvery == 0 {
 				go c.namedSweep()
+			}
+			if n%frontEvery == 0 {
+				go c.frontSweep()
 			}
 		case s := <-stop:
 			c.log.Info("core stopping", "signal", s.String())
@@ -1374,6 +1378,12 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 		return ipc.CompleteResult{Items: items, Notes: notes}, nil
 	case ipc.OpFlip:
 		return c.flip()
+	case ipc.OpForward:
+		var a ipc.ForwardArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.forwardWords(a)
 	case ipc.OpSend:
 		var a ipc.SendArgs
 		if err := decode(raw, &a); err != nil {

@@ -335,12 +335,50 @@ func OnCallNote(name string, agents []Agent) string {
 }
 
 // Words is a line of the user's own words to an agent, in its day record.
+// ID names the words that came through the front door, for the agent to
+// hand on by reference (Route).
 type Words struct {
 	Kind    string    `json:"kind"` // words
+	ID      string    `json:"id,omitempty"`
 	At      time.Time `json:"at"`
 	Session string    `json:"session"`
 	Text    string    `json:"text"`
 }
+
+// Route is a line of the orchestrator's day record: where a request went,
+// and who sent it there (DESIGN §4.25). Only the lines By the owner teach
+// its own mind; its own picks, and Irie's, never do.
+type Route struct {
+	Kind   string    `json:"kind"` // route
+	At     time.Time `json:"at"`
+	By     string    `json:"by"`              // ByOwner, the agent's name, or ByIrie
+	How    string    `json:"how"`             // HowPicked, HowForwarded, HowStarted or HowMoved
+	Words  string    `json:"words,omitempty"` // the id of the words line, for those that came through the front door
+	Text   string    `json:"text"`            // the request, as the user typed it
+	Roster []Seat    `json:"roster"`          // the sessions open when it came
+	To     string    `json:"to"`              // the roster's id of the session that took it, or ToNew
+}
+
+// Seat is a session on a route line's roster: its id, its name, and who
+// wrote the name, ByOwner only when the user did. Another writer is named
+// as such, such as claude for Claude Code's title or local:MODEL for a
+// local model's.
+type Seat struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	By    string `json:"by"`
+}
+
+// What a route line says.
+const (
+	ByOwner      = "owner"     // the user routed it
+	ByIrie       = "irie"      // Irie started it, as the front door could not take it
+	HowPicked    = "picked"    // the user sent the task on themselves
+	HowForwarded = "forwarded" // the orchestrator handed it on
+	HowStarted   = "started"   // Irie started it without the orchestrator
+	HowMoved     = "moved"     // the user moved one the orchestrator had sent
+	ToNew        = "new"       // a new session was started for it
+)
 
 // DayFile is the agent's day record for the day of t, in its home.
 func DayFile(home string, t time.Time) string {

@@ -916,7 +916,7 @@ Anything else starts a session, as before, and is the jot the next may add to: "
 | Inside: steps of the history | `rename`, `park`, `unpark`, `pin`, `unpin`, `reorder`, `priority`, `space`, `group` (a group's rename is no step), `freeze`, `close` (a landed worktree goes with it, and reopen adds it back, below), `chain` (its `restore`; the rest only reads, §4.23) |
 | Inside: Irie's own settings, views and files | `spaces`, `notepad`, `materialize`, `config` (whose change an agent may not use to lower an arch agent's guard, §4.11), `theme`, `plugins`, `gabriel`, `local`, `preflight`, `rate`, `label` (the router's classes), `peers`, `context`, `show`, `flip`, `card`, `pane`, `rest` (an idle agent ends and its conversation stays, no step of the history, §4.3), and the agents' own `hook` and `status` |
 | Inside, with outside effects | `thaw` and `reopen`, whose agent signs in again, and `undo` and `redo`, which take them; and `wake`, whose agent signs in again too, which is no step of the history (§4.3) |
-| Outside: an agent reads it | `spawn`, `fork`, `bench`, `tool`, `markets` with a task, `input` (a task or a message), `send`, `continue`, `keys`, `stop_sub` (the helper is told to end), `trod` (a run started by hand sends sessions on), `council` (a council's session reads its tally, and a yes starts a plan's jot), `lessons` (every session's agent reads a kept lesson as it starts) |
+| Outside: an agent reads it | `spawn`, `fork`, `bench`, `tool`, `markets` with a task, `input` (a task or a message), `send`, `forward` (the user's words, handed on), `continue`, `keys`, `stop_sub` (the helper is told to end), `trod` (a run started by hand sends sessions on), `council` (a council's session reads its tally, and a yes starts a plan's jot), `lessons` (every session's agent reads a kept lesson as it starts) |
 | Outside: it leaves the machine | `pair` (a phone may pair with it), `vpn` (the machine's network), `anon` (Tor), `mail`, `yoink` (a download fetches from a site into your folder), `lock` (a check asks OSV.dev about the versions its locks name, §4.21) |
 | Outside: what Irie does not own | `move` (the copy outside Irie ends), `raphael` (a fix changes the machine), `dock` (its commands run), `variorum` (another app), `worktrees` (a sweep with `drop` removes landed worktrees, build output too, which reopen does not bring back) |
 
@@ -1734,7 +1734,28 @@ allow = ["Bash(irie ctl list:*)"]
 - After a night that ended well (exit 0, not stopped), each of its cards that rested through it is marked: `wake-fresh` in its session folder names the conversation it must not carry on. Its next wake starts a new conversation, with no task, that hears the new morning note as it starts. The old conversation is kept, as a rest keeps it, and nothing calls the model until the user, or a task, writes to the agent.
 - A wake carries on again once the new conversation has been written to; one never written to starts fresh again.
 
-**The user's words.** Each message the user sends one of the agent's sessions from the app, the sidebar or the phone app, a jot to it and a task they typed for it, goes to `day/DATE.jsonl` in its home, one JSON line each: `{"kind": "words", "at": …, "session": …, "text": …}`. Text an agent sent is left out: `irie ctl send` says which session sent it (`from`), and an agent's `irie ctl spawn` says whose task it is. What the night makes of the words, the data rule included, is the night tool's.
+**The user's words.** Each message the user sends one of the agent's sessions from the app, the sidebar or the phone app, a jot to it and a task they typed for it, goes to `day/DATE.jsonl` in its home, one JSON line each: `{"kind": "words", "at": …, "session": …, "text": …}`, with an `id` for words that came through the front door (below). Text an agent sent is left out: `irie ctl send` says which session sent it (`from`), and an agent's `irie ctl spawn` says whose task it is. What the night makes of the words, the data rule included, is the night tool's.
+
+**The front door.** `front = true` on one agent's table makes that agent the orchestrator, which routes the user's tasks; the design and its reasons are [orchestrator.md](proposals/orchestrator.md):
+
+```toml
+[agents.enki]
+home = "~/Documents/Agents/Enki"
+front = true
+front_timeout = "60s"
+```
+
+- **What it takes.** A task the user types in a task bar or the command bar that says nothing of where or on what it runs: no `@` place, `+` word, model, name, skill or Send to Top of its own. The bar's own place and tutor mode don't count. Never a `:` command, a question, a jot taken apart, a bench's run, or what an agent types.
+- **Where it goes.** While a session that runs as the agent can take a message, the core types the task there, after a line of Irie's: `[front door] Words wID, from the task bar. Hand them on: irie ctl forward wID SESSION|new …`. It writes them to the agent's day record as the user's words, with that `id`, and the bar says the agent has it (`did`: `sent`).
+- **`irie ctl forward WORDS SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION] [--why TEXT…]`** hands them on by their id. To a session, they are typed as `send` types a message. For `new`, a session starts as the task bar would have started it, with what the command changes. The core copies the text from its record, so what arrives is exactly what the user typed, and it counts as theirs there: its words line, and the focus it gives. Only the session the words went to, or the user, may hand them on; never twice, and never once Irie has started them. A notice says where they went, with the agent's `--why`.
+- **Never held up.** With no session of the agent's ready (none open, or one waiting on the user, resting or paused), the task starts as it always did, and the notice says why. Words not handed on within `front_timeout` (a minute; ten at most) start as a task of their own: a notice says so, and the agent is told not to hand them on. The words wait in `front.json` in the state folder, so a restart of the core still starts them. A hand-on that a restart cut short is not started again; the user is told to look for it.
+- **Route lines.** While there is an orchestrator, each task the user types is written down in its day record: `{"kind": "route", "at", "by", "how", "words", "text", "roster": [{"id", "label", "by"}], "to"}`.
+  - `by` and `how`: `owner` with `picked` for a task the user routed themselves that started a session; the agent's name with `forwarded` for its own pick; `irie` with `started` for one Irie started without it.
+  - `to` is a roster session's id, or `new`.
+  - The roster is the sessions open when the task came, but the orchestrator's, each with its name and who wrote the name: `claude` or `local:MODEL` for the title the model gave its conversation; `task` or `unknown` where Irie does not know whether the user or an agent wrote it. Irie does not yet keep who named a session, so no name says `owner`.
+  - A task added to the jot before it is Irie's reading, not a routing, and is not written down.
+
+  Only lines `by: owner` teach the agent's own mind (the night tool's data rule).
 
 **`irie ctl agents [--json]`** lists them: each one's home, its profile and director or why `+NAME` has none, its projects, its last night and its morning note.
 
@@ -1743,6 +1764,7 @@ allow = ["Bash(irie ctl list:*)"]
 - `internal/config`: an agent's name, home, night and grants; a profile that runs as one; `+NAME`'s profile, and when there is none.
 - `internal/harness/claude`: the named agents in `--agents`, `--agent` for the one a session runs as, their grants, and the failures; a session that starts with no task.
 - `internal/core` (named_test.go): the profile and its sessions, the start word, the card's mark, the user's words and an agent's, the night's order and its bedtime, the morning's marks and a fresh wake.
+- `internal/core` (front_test.go): what the front door takes, and what is the user's own routing; the words, their id and the message; what `forward` refuses; a new session as the task bar would start it; the wait that ends, and a restart; the route lines and the roster; one front door at most.
 - `cmd/irie` (agents_test.go): the list.
 ---
 

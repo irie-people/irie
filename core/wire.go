@@ -66,6 +66,8 @@ type (
 	FoundingDoc       = ipc.FoundingDoc
 	FoundingBlock     = ipc.FoundingBlock
 	FoundingHit       = ipc.FoundingHit
+	ForwardArgs       = ipc.ForwardArgs
+	ForwardResult     = ipc.ForwardResult
 	Group             = ipc.Group
 	GroupArgs         = ipc.GroupArgs
 	GroupResult       = ipc.GroupResult
@@ -397,6 +399,8 @@ const (
 	DockStateExited      = ipc.DockStateExited
 	DockStateReady       = ipc.DockStateReady
 	OpFounding           = ipc.OpFounding
+	OpForward            = ipc.OpForward
+	ForwardTo            = ipc.ForwardTo
 	OpGroup              = ipc.OpGroup
 	GroupList            = ipc.GroupList
 	GroupNew             = ipc.GroupNew
@@ -412,6 +416,7 @@ const (
 	InputAnswered        = ipc.InputAnswered
 	InputRan             = ipc.InputRan
 	InputAsked           = ipc.InputAsked
+	InputSent            = ipc.InputSent
 	MaxMessage           = ipc.MaxMessage
 	OpJammin             = ipc.OpJammin
 	JamLook              = ipc.JamLook

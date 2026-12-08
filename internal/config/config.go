@@ -684,7 +684,23 @@ type Agent struct {
 	// use without asking. They are the user's to give, here, rather than
 	// in its charge, which the agent can write itself.
 	Allow []string `toml:"allow"`
+	// Front makes the agent the orchestrator (DESIGN §4.25): while a
+	// session of its is ready, each plain task typed in a task bar goes to
+	// it first, for it to hand on. One agent at most.
+	Front bool `toml:"front"`
+	// FrontTimeout is how long the front door waits for the orchestrator to
+	// hand a task on before Irie starts the task itself; 0 takes
+	// DefaultFrontTimeout.
+	FrontTimeout time.Duration `toml:"front_timeout"`
 }
+
+// DefaultFrontTimeout is how long the front door waits for the
+// orchestrator when its agent's front_timeout says nothing.
+const DefaultFrontTimeout = time.Minute
+
+// MaxFrontTimeout is the longest an agent's front_timeout may be: a task
+// waits that long at most before it starts.
+const MaxFrontTimeout = 10 * time.Minute
 
 // AgentProfile is the profile that +name starts a session of the named
 // agent name on (DESIGN §4.25), when the config has none of that name: its
@@ -1634,6 +1650,7 @@ func (c Config) Validate() error {
 			bad("profiles.%s: +%s is anonymous research's word (§4.16); give the profile another name", m, m)
 		}
 	}
+	var fronts []string
 	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
 		a := c.Agents[name]
 		switch {
@@ -1659,6 +1676,15 @@ func (c Config) Validate() error {
 				break
 			}
 		}
+		if a.FrontTimeout < 0 || a.FrontTimeout > MaxFrontTimeout {
+			bad("agents.%s.front_timeout = %s: must be between 0 and %s", name, a.FrontTimeout, MaxFrontTimeout)
+		}
+		if a.Front {
+			fronts = append(fronts, name)
+		}
+	}
+	if len(fronts) > 1 {
+		bad("agents: front is set on %s; one agent at most takes the front door", strings.Join(fronts, " and "))
 	}
 	for _, title := range slices.Sorted(maps.Keys(c.Learn.Links)) {
 		if u := c.Learn.Links[title]; strings.TrimSpace(title) == "" || !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
