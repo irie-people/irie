@@ -1656,8 +1656,13 @@ func (c Config) Validate() error {
 	if c.UI.FreezeDog != 0 && c.UI.FreezeDog < MinFreezeDog {
 		bad("ui.freeze_dog = %v: must be 0s, for never, or at least %v", c.UI.FreezeDog, MinFreezeDog)
 	}
+	// A named agent's profile is made of its director's at run time
+	// (§4.25), so the file has no [profiles.NAME] for it; its name among
+	// agents is as good as a profile of the config's.
 	if _, ok := c.Profiles[c.Spawn.DefaultProfile]; !ok && c.Spawn.DefaultProfile != Auto {
-		bad("spawn.default_profile = %q: no such profile, and not auto", c.Spawn.DefaultProfile)
+		if _, isAgent := c.Agents[c.Spawn.DefaultProfile]; !isAgent {
+			bad("spawn.default_profile = %q: no such profile or named agent, and not auto", c.Spawn.DefaultProfile)
+		}
 	}
 	if _, ok := c.Profiles[Auto]; ok {
 		bad("profiles.%s: auto is "+brand.Name+"'s router; give the profile another name", Auto)

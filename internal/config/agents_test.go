@@ -133,3 +133,26 @@ command = "sh"
 		t.Error("no directors, yet profiles")
 	}
 }
+
+// A named agent's profile is made of its director's at run time (§4.25),
+// so the file holds no [profiles.NAME] for it. spawn.default_profile may
+// still name the agent: the picker offers it, and a task started with no
+// +profile runs as it. A name that is neither a profile nor a named agent
+// is still refused.
+func TestDefaultProfileCanNameAnAgent(t *testing.T) {
+	c, err := Parse([]byte(`[agents.wren]
+home = "~/Documents/Agents/Wren"
+
+[spawn]
+default_profile = "wren"
+`), "config.toml")
+	if err != nil {
+		t.Fatalf("a named agent as the default profile was refused: %v", err)
+	}
+	if c.Spawn.DefaultProfile != "wren" {
+		t.Errorf("default_profile = %q", c.Spawn.DefaultProfile)
+	}
+	if _, err := Parse([]byte("[spawn]\ndefault_profile = \"nobody\"\n"), "config.toml"); err == nil || !strings.Contains(err.Error(), "no such profile or named agent") {
+		t.Errorf("nobody: %v, want a refusal naming profile or named agent", err)
+	}
+}
