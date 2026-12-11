@@ -663,6 +663,7 @@ private struct SessionCard: View, Equatable {
                 store.show(session.id)
                 store.popOut()
             }
+            Button("Fork") { store.beginFork(session) }
             if let branch = session.branch, !branch.isEmpty {
                 Button("Copy the branch name") { store.copy(branch, what: "branch name") }
             }
@@ -1493,6 +1494,7 @@ private struct Actions: View {
             store.show(session.id)
             store.popOut()
         }
+        Button("Fork…") { store.beginFork(session) }
         Divider()
         ControlItems(session: session, canUp: !first, canDown: !last)
         Divider()

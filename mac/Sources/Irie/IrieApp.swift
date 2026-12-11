@@ -377,6 +377,13 @@ struct ContentView: View {
         .sheet(isPresented: Bindable(store).newTaskSheet) {
             NewTaskSheet().environment(store)
         }
+        // A session's card menu's “Fork…”: fork it onto another agent and
+        // model (ForkSheet.swift, DESIGN §4.13).
+        .sheet(isPresented: Bindable(store).forkSheet) {
+            if let source = store.forkSource {
+                ForkSheet(source: source).environment(store)
+            }
+        }
         // View › Your Zen…: your zen's versions as a graph (ZenHistory.swift).
         .sheet(isPresented: Bindable(store.zen).historyShown) {
             ZenHistory().environment(store)
