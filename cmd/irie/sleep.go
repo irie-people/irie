@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -101,18 +100,18 @@ func ctlSleep(args []string) error {
 	return sleepTurn(os.Stdout, sleep.Dir(p.State), *turn, argv, s, read)
 }
 
-// archSleepers are the arch agents whose sleep the core runs itself: a
-// night job takes another name.
-var archSleepers = []string{"gabriel", "raphael", "raguel"}
-
 // sleepTurn runs argv as the night job name, as ctlSleep says, with s the
 // sleep as it stands and read for how it stands later.
+//
+// An arch agent may be a night job under his own name (the owner,
+// 2026-12-11: sleep-train the arch agents with LoRA, as of the other named
+// agents). The core gives each of them his night through here, as it does
+// the other named agents; the built-in sleep any of them has — Gabriel's
+// tuning, Raffi's lessons, Ragu's council — is the core's own and runs
+// apart from this, so the two never take one another's turn.
 func sleepTurn(w io.Writer, dir, name string, argv []string, s *ipc.ArchSleep, read func() (*ipc.ArchSleep, error)) error {
 	if err := sleep.CheckName(name); err != nil {
 		return err
-	}
-	if slices.Contains(archSleepers, name) {
-		return fmt.Errorf("%s is an arch agent's own sleep, which the core runs: name the night job otherwise", name)
 	}
 	now := time.Now()
 	if !s.Asleep {

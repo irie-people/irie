@@ -1697,12 +1697,17 @@ func (c Config) Validate() error {
 		switch {
 		case !agentName.MatchString(name):
 			bad("agents.%s: a named agent's name is lower case letters, digits and hyphens, starting with a letter, at most 40", name)
-		case slices.Contains(arch.Names(), name):
-			bad("agents.%s: is an arch agent's name; give the agent another", name)
 		case slices.Contains(plusWords, name):
 			bad("agents.%s: +%s is a word of %s's own; give the agent another name", name, name, brand.Name)
 		}
-		if _, ok := Default().Profiles[name]; ok {
+		// An arch agent may also be a named agent with a night of its own
+		// (the owner, 2026-12-11: sleep-train the arch agents with LoRA, as
+		// of the other named agents). Two of them, Mikael and Raguel, are
+		// profiles of Irie's own too — the arch session's; the named agent
+		// does not take that profile (config.AgentProfile leaves it be), and
+		// the night here is the agent's own mind, apart from the arch agent's
+		// built-in sleep. So an arch agent's name is no bar to a night.
+		if _, ok := Default().Profiles[name]; ok && !slices.Contains(arch.Names(), name) {
 			bad("agents.%s: is one of %s's own profiles; give the agent another name", name, brand.Name)
 		}
 		if f := a.Home; strings.ContainsAny(f, "\n\r") || !filepath.IsAbs(f) && f != "~" && !strings.HasPrefix(f, "~/") {

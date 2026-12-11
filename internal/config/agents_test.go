@@ -49,7 +49,6 @@ night_order = 5
 func TestAgentsRefused(t *testing.T) {
 	for body, want := range map[string]string{
 		"[agents.Wren]\nhome = \"~/A\"\n":                   "a named agent's name is lower case",
-		"[agents.mikael]\nhome = \"~/A\"\n":                 "is an arch agent's name",
 		"[agents.teach]\nhome = \"~/A\"\n":                  "+teach is a word of Irie's own",
 		"[agents.claude]\nhome = \"~/A\"\n":                 "is one of Irie's own profiles",
 		"[agents.wren]\n":                                   `agents.wren.home = "": must be a /… or ~/… path`,
@@ -68,6 +67,35 @@ func TestAgentsRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", body, err, want)
 		}
+	}
+}
+
+// An arch agent may also be a named agent with a night of its own (the
+// owner, 2026-12-11: sleep-train the arch agents with LoRA). Mikael and
+// Raguel are profiles of Irie's own too, the arch session's: a named agent
+// of that name is not given another, and the arch agent's built-in sleep is
+// the core's. Gabriel and Raffi are no profiles, so one is given them.
+func TestArchAgentAsNamedAgent(t *testing.T) {
+	c, err := Parse([]byte(`[agents.mikael]
+home = "~/Documents/Agents/Mikael"
+night = ["~/Documents/Agents/night/bin/night", "run", "--agent", "mikael"]
+
+[agents.raphael]
+home = "~/Documents/Agents/Raphael"
+night = ["~/Documents/Agents/night/bin/night", "run", "--agent", "raphael"]
+`), "config.toml")
+	if err != nil {
+		t.Fatalf("an arch agent as a named agent was refused: %v", err)
+	}
+	full := c.WithAgents(map[string]string{"mikael": "claude", "raphael": "claude"})
+	// Mikael keeps Irie's own +mikael, the arch agent's; he is not given
+	// another over it.
+	if full.Profiles["mikael"].Arch != "mikael" {
+		t.Errorf("+mikael is no longer the arch agent's: %+v", full.Profiles["mikael"])
+	}
+	// Raffi is no profile of Irie's, so the named agent is given one.
+	if full.Profiles["raphael"].Agent != "raphael" {
+		t.Errorf("+raphael: %+v", full.Profiles["raphael"])
 	}
 }
 

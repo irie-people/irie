@@ -71,11 +71,17 @@ func TestANightJobRunsOnceANightInItsTurn(t *testing.T) {
 	if err := sleepTurn(&w, dir, "chain", []string{"true"}, &awake, asleep); err != nil || !strings.Contains(w.String(), "you were at the computer 2m0s ago") {
 		t.Errorf("a job while awake: %v, %q", err, w.String())
 	}
-	// Not under an arch agent's name, or one that is no file's.
-	for _, name := range []string{"raphael", "../x"} {
-		if err := sleepTurn(&w, dir, name, []string{"true"}, s, asleep); err == nil {
-			t.Errorf("a job named %q ran", name)
-		}
+	// An arch agent's name is a night job's too now (the owner, 2026-12-11:
+	// sleep-train the arch agents with LoRA); a name that is no file's is
+	// still refused.
+	if err := sleepTurn(&w, dir, "raphael", []string{"true"}, s, asleep); err != nil {
+		t.Errorf("an arch agent's night job: %v", err)
+	}
+	if _, ok := sleep.Last(dir, "raphael"); !ok {
+		t.Error("an arch agent's night job ran but left no record")
+	}
+	if err := sleepTurn(&w, dir, "../x", []string{"true"}, s, asleep); err == nil {
+		t.Errorf("a job named %q ran", "../x")
 	}
 }
 
