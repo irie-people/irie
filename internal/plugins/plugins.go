@@ -86,6 +86,12 @@ type Part struct {
 	// table (ownwords.go); nil = it is none.
 	Word *OwnWord
 
+	// opens and page are a web pane's from a manifest that opens files:
+	// the endings of those it opens, and the page on its origin that shows
+	// one, {path} where the file's path goes (cards.go).
+	opens []string
+	page  string
+
 	own func(config.Config) bool // its own switch, as the file has it
 	// skillsOff says why its Skills stay out of sessions while its plugin
 	// is on, such as its own switch off, or "" when they go; nil = they go

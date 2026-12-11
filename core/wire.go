@@ -519,6 +519,7 @@ const (
 	OpPane               = ipc.OpPane
 	OpCard               = ipc.OpCard
 	CardFileMax          = ipc.CardFileMax
+	CardPlugin           = ipc.CardPlugin
 	OpSizes              = ipc.OpSizes
 	SizeMax              = ipc.SizeMax
 	OpPeers              = ipc.OpPeers

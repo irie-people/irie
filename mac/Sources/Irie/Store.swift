@@ -655,8 +655,8 @@ final class Store {
         var touched = false
         // Cards asked for (`irie ctl card`, `irie ctl open`) show once the
         // rows are in.
-        var cards: [(PaneKind, String, CardFile?)] = []
-        defer { for (kind, id, file) in cards { showCard(kind, in: id, file: file) } }
+        var cards: [() -> Void] = []
+        defer { for show in cards { show() } }
         // The session the slot moved to by another hand, if it did: the
         // selection goes to it once the rows are in.
         var follow: String?
@@ -697,8 +697,13 @@ final class Store {
                 let c = f.closed ?? []
                 if c != closed { closed = c }
             case "card":
-                if let id = f.id, let kind = f.kind.flatMap(PaneKind.init(rawValue:)) {
-                    cards.append((kind, id, f.path.map { CardFile(path: $0, line: f.line, column: f.col) }))
+                guard let id = f.id, let kind = f.kind.flatMap(PaneKind.init(rawValue:)) else { continue }
+                if kind == .plugin {
+                    // A plugin's web pane, at a page of it (PluginPanes.swift).
+                    if let pane = f.pane { cards.append { self.showPluginCard(pane, address: f.address, in: id) } }
+                } else {
+                    let file = f.path.map { CardFile(path: $0, line: f.line, column: f.col) }
+                    cards.append { self.showCard(kind, in: id, file: file) }
                 }
             case "history":
                 let undo = f.undo.flatMap { $0.isEmpty ? nil : $0 }
