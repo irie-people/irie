@@ -87,6 +87,27 @@ struct Session: Codable, Identifiable, Equatable {
     }
 }
 
+/// Forks an open session's context into a new session that carries it on
+/// from a point of it, to run on another agent and model (DESIGN §4.13).
+/// Profile and Model pick who runs the fork; with neither, it runs as its
+/// source did. At names a turn, a tag or a commit; empty forks the newest.
+struct ForkArgs: Encodable {
+    var session: String
+    var at: String?
+    var task: String?
+    var name: String?
+    var profile: String?
+    var model: String?
+    var here: Bool?
+}
+
+/// The fork's new session, and the commit and turn it carries on from.
+struct ForkResult: Decodable {
+    var session: Session
+    var from: String
+    var turn: Int
+}
+
 /// A session's prompt-cache rebuilds, today and this week, at list price
 /// (DESIGN §6.3). The core writes the card's words, "$4.10 today: woke cold 3
 /// times", once today's cost usage.rebuild_card.

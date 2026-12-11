@@ -216,6 +216,10 @@ final class Store {
     private(set) var vpn: VPNMark?
     /// Whether the new-task sheet is open (⌘N).
     var newTaskSheet = false
+    /// Whether the fork sheet is open, and the session it forks from
+    /// (ForkSheet.swift).
+    var forkSheet = false
+    var forkSource: Session?
     var notice: Notice?
     /// Every notice shown, oldest first, the newest 100, kept across
     /// launches: the right sidebar's Notices tab lists them, since the one
@@ -1376,6 +1380,38 @@ final class Store {
     /// tutor words in it win over the menus' repo, agent and tutor mode.
     func input(_ text: String, repo: String?, worktree: Bool, agent: String?, model: String?, tutor: String?, note: String? = nil) async -> Bool {
         await send(inputArgs(text, repo: repo, worktree: worktree, agent: agent, model: model, tutor: tutor, note: note)) != nil
+    }
+
+    /// Opens the fork sheet on a session, from its card's menu (DESIGN
+    /// §4.13). The sheet picks the agent and model the fork runs on.
+    func beginFork(_ session: Session) {
+        forkSource = session
+        forkSheet = true
+    }
+
+    /// Forks a session's conversation into a new session that carries it on
+    /// from its newest turn, to run on another agent and model. agent and
+    /// model empty run it as its source did; task is its first prompt, and
+    /// with none it waits. Shows the fork and gives its terminal the
+    /// keyboard, as reopening does. Returns whether it started.
+    @discardableResult
+    func fork(_ source: Session, agent: String?, model: String?, task: String) async -> Bool {
+        var args = ForkArgs(session: source.id)
+        args.profile = agent
+        args.model = model
+        let what = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !what.isEmpty { args.task = what }
+        do {
+            // It syncs the source's newest turns, writes the fork's
+            // transcript and launches it, like a spawn.
+            let r = try await client.call("fork", args, timeout: 300, as: ForkResult.self)
+            say("Forked \(source.name) as \(r.session.name).", error: false)
+            show(r.session.id, focus: true)
+            return true
+        } catch {
+            say("Couldn’t fork \(source.name): \(error.localizedDescription)", error: true)
+            return false
+        }
     }
 
     /// The input of text, with the menus' repo, agent, model and tutor
