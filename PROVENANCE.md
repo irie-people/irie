@@ -1016,6 +1016,7 @@ Irie is written from public documentation and public open-source projects. Every
 | 2026-11-23 | https://nixos.org/manual/nixpkgs/stable/#fun-wrapProgram | wrapProgram --prefix PATH and lib.makeBinPath: wire tmux into irie's runtime PATH (nix/irie.nix) |
 | 2026-11-23 | https://nix.dev/concepts/flakes.html | Flake schema (inputs, outputs, packages, apps, devShells, overlays): flake.nix layout |
 | 2026-11-23 | https://github.com/numtide/flake-utils | eachDefaultSystem helper for per-system outputs: flake.nix |
+| 2026-12-12 | https://github.com/googleapis/release-please/blob/main/docs/customizing.md (generic updater, extra-files) | The x-release-please-version annotation on nix/irie.nix and its extra-files entry, so the flake's version moves with internal/version |
 
 ## Third-party code
 

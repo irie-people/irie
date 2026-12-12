@@ -8,7 +8,7 @@
 
 (buildGoModule.override { go = go_1_26; }) {
   pname = "irie";
-  version = "1.10.0";
+  version = "1.13.0"; # x-release-please-version
 
   inherit src;
 
