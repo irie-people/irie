@@ -8,3 +8,4 @@ dist/
 .claude/settings.local.json
 .claude/worktrees/
 /tools/testrunner/target/
+/result

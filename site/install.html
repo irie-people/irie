@@ -151,6 +151,13 @@
   <p>Each running agent reports to Irie through <code>irie</code>, by the path it had when the agent started. Don’t move or delete it while agents run: their reports would fail, and Claude Code 2.1.295 and later then block their steps.</p>
   <p>Updating it in place, with the installer or a new build, is fine.</p>
 
+  <h2 id="nix">Install it with Nix</h2>
+  <p>On NixOS, or anywhere <a href="https://nixos.org/download/">Nix</a> runs with flakes turned on, the repository is a <dfn>flake</dfn>, Nix’s way to package a program. It needs no installer script:</p>
+<pre><code>nix run github:irie-people/irie     # run Irie once
+nix build github:irie-people/irie   # build it, with a result/bin/irie link
+nix develop github:irie-people/irie # a shell for working on Irie</code></pre>
+  <p>The package puts tmux on Irie’s path. It leaves out your coding agent, such as Claude Code, which you install yourself. Then run <code>irie setup</code> to check the rest. The flake’s <code>overlays.default</code> adds <code>irie</code> to your own flake’s packages.</p>
+
   <h2 id="source">Build it from source</h2>
   <p>To build Irie yourself from its <dfn>source code</dfn>, the files it is written in, you need <dfn>Go</dfn> 1.26 or later, the programming language Irie is written in (<a href="https://go.dev/doc/install">go.dev/doc/install</a>), and <a href="https://git-scm.com/install/">git</a>.</p>
 <pre><code>git clone https://github.com/irie-people/irie
