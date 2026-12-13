@@ -502,6 +502,14 @@ func (t *track) live() string {
 	return ipc.StateWorking
 }
 
+// waitingOnOwner says whether the session is parked waiting on the user for
+// an answer: a turn that asked, or one that stalled. Such a card never holds
+// its agent's night back (DESIGN §4.25), so one unanswered question costs
+// the agent neither its night nor those after it in the user's order.
+func (t *track) waitingOnOwner() bool {
+	return len(t.needs) > 0 || t.stalled != nil
+}
+
 // describe fills a row's state, reason, detail, tail and exit code, and
 // what the user did to it. A frozen row keeps the reason and detail of what
 // it was doing.

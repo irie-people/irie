@@ -260,9 +260,9 @@ func (c *Core) dayWords(id, text string) {
 // with a night_order go first, the lowest first, the arch agents' among
 // them; while the night of a named agent among them is held back, those
 // after it wait. Then the arch agents with none, then the rest, the agent
-// whose last night is oldest first. A card of its at work, or waiting on
-// the user, holds its night back, looked at again at each look; its idle
-// cards rest before it. A night that said not yet, or stopped as the user
+// whose last night is oldest first. A card of its at work holds its night
+// back, looked at again at each look; a card waiting on the user never does
+// (DESIGN §4.25), and its idle cards rest before it. A night that said not yet, or stopped as the user
 // came back, is tried again after namedRetry, and one that could not
 // start, or failed, leaves the turn to the next. The night runs apart from
 // the core, so a restart of the core leaves it be. Once a night ended
@@ -344,8 +344,9 @@ type namedTurn struct {
 // namedTurns are the nights, unspent in night, of the named agents of
 // agents that sleep, in the night's order of r, the agent whose last night
 // is oldest first among those of one place. Each says why it waits: a card
-// of its at work or waiting on the user, or a try in the last namedRetry
-// that said not yet or stopped as the user came back. One that could not
+// of its at work, or a try in the last namedRetry
+// that said not yet or stopped as the user came back. A card waiting on the
+// user never holds it back. One that could not
 // start in it passes the turn on. One the user ordered that waits holds
 // back those after it, which are not due either. It takes c.nights.tmu
 // and c.mu.
@@ -445,8 +446,9 @@ func (c *Core) nightAhead(name string, own bool, now time.Time) string {
 }
 
 // bedtime rests the idle cards of the named agent name for its night, and
-// says why its night must wait while one of them is at work or waits on
-// the user; "" when the night may begin. It takes c.mu.
+// says why its night must wait while one of them is at work; a card waiting
+// on the user never holds it back; "" when the night may begin. It takes
+// c.mu.
 func (c *Core) bedtime(name string, now time.Time) string {
 	c.mu.Lock()
 	why, rest := c.sleepless(name, now)
@@ -467,13 +469,19 @@ func (c *Core) bedtime(name string, now time.Time) string {
 }
 
 // sleepless says why a card of the named agent name holds its night back,
-// at work or waiting on the user, or else gives the cards to rest for it,
-// changing nothing. The caller holds c.mu.
+// at work, or else gives the cards to rest for it, changing nothing. A card
+// waiting on the user never holds its night back (DESIGN §4.25): it is left
+// as it is, neither held against the night nor rested by it, so one
+// unanswered question costs the agent neither its night nor those after it.
+// The caller holds c.mu.
 func (c *Core) sleepless(name string, now time.Time) (string, []*session) {
 	var rest []*session
 	for _, id := range slices.Sorted(maps.Keys(c.sessions)) {
 		x := c.sessions[id]
 		if x.dead || x.track.rest != nil || c.namedOf(x) != name {
+			continue
+		}
+		if x.track.waitingOnOwner() {
 			continue
 		}
 		if why := c.restable(x, false, now); why != "" {

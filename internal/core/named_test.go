@@ -474,6 +474,64 @@ func TestTheNightsGoInTheUsersOrderNamedAndArchAgentsAlike(t *testing.T) {
 	}
 }
 
+// A card waiting on the owner never holds its agent's night back, nor the
+// nights after it in the user's order (the owner's call, 2026-12-12). From
+// the 9th to the 12th of December one card waiting on the owner held the
+// orchestrator's night, and the game and chain agents queued behind it, and
+// three nights went missed. A card at work still holds its night back.
+func TestACardWaitingOnTheOwnerNeverHoldsItsNight(t *testing.T) {
+	srv := httptest.NewServer(&cardOllama{})
+	defer srv.Close()
+	cfg := sleepConfig(srv.URL)
+	// No arch agent to sleep before the named ones, so the nights turn on
+	// the named agents alone.
+	cfg.Arch.Gabriel.On, cfg.Arch.Raphael.On, cfg.Arch.Raguel.On = false, false, false
+	night := sleepNow.Add(-30 * time.Minute)
+	cfg.Agents = map[string]config.Agent{
+		"wren":  {Home: agentHome(t, "wren", "sleep: on\n"), Night: []string{"/bin/true"}, NightOrder: 1},
+		"robin": {Home: agentHome(t, "robin", "sleep: on\n"), Night: []string{"/bin/true"}, NightOrder: 2},
+	}
+	c := bareCore(t, cfg)
+	var started []string
+	c.nights.start = func(a named.Agent) error {
+		started = append(started, a.Name)
+		return nil
+	}
+	dir := c.sleepDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Wren's card waits on the user for an answer; robin has none.
+	x := among(c, &session{id: "s0000000000w1", name: "ask", profile: "wren"})
+	x.track.needs = map[string]event.Event{event.Main: {Kind: event.TurnFailed}}
+
+	away(c, sleepNow, time.Hour)
+	// Wren's night is not held by a card that only waits on the user.
+	if why := c.bedtime("wren", sleepNow); why != "" {
+		t.Errorf("bedtime held by a card waiting on the user: %q", why)
+	}
+	c.namedNights(sleepNow)
+	if !slices.Equal(started, []string{"wren"}) {
+		t.Fatalf("wren's night while its card waits on the user: %v", started)
+	}
+	// With wren spent, robin sleeps too: the waiting card held neither.
+	if err := sleep.Save(dir, sleep.Record{Name: "wren", Night: night, Started: night, Ended: night.Add(time.Hour), Exit: 0}); err != nil {
+		t.Fatal(err)
+	}
+	started = nil
+	away(c, sleepNow.Add(time.Minute), time.Hour)
+	c.namedNights(sleepNow.Add(time.Minute))
+	if !slices.Equal(started, []string{"robin"}) {
+		t.Errorf("robin's night after wren: %v", started)
+	}
+	// A card at work still holds its night back.
+	y := among(c, &session{id: "s0000000000w2", name: "busy", profile: "robin"})
+	y.track.activity = working
+	if why := c.bedtime("robin", sleepNow); why == "" {
+		t.Error("a card at work no longer holds its night back")
+	}
+}
+
 func TestAMorningWakesTheCardsThatRestedThroughTheNightAfresh(t *testing.T) {
 	home := agentHome(t, "wren", wrenFields(t.TempDir()))
 	cfg := sleepConfig("")
