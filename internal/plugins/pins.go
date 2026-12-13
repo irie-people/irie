@@ -23,7 +23,8 @@ import (
 // helpers or tools runs, its program or a script it hands one, each by path
 // with the SHA-256 of its bytes. A helper or a tool runs only while what it
 // names is what you turned it on with, so an edit of a script, by an agent
-// say, waits for your word before it runs.
+// say, waits for your word before it runs. A helper's status file is no
+// part of it: the helper writes that file, so it changes at every run.
 type Pin struct {
 	Files map[string]string `json:"files"`
 	At    string            `json:"at"`
@@ -96,16 +97,22 @@ func (p Plugin) code() bool {
 // that are files, a script say, from the helper's folder when they name no
 // path of their own. A file outside the home folder, the system's or a
 // package manager's, is left out, so that an update of python3 holds
-// nothing.
+// nothing. So is a helper's status file, which its run often names, as
+// Kindling's does with --status: the helper writes it, so pinning it would
+// hold the helper after its first run.
 func Fingerprint(p Plugin) map[string]string {
 	home, _ := homeDir()
 	realHome, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		realHome = home
 	}
+	outputs := p.outputs()
 	files := map[string]string{}
 	add := func(path string) {
 		path = filepath.Clean(path)
+		if outputs[path] {
+			return
+		}
 		real, err := filepath.EvalSymlinks(path)
 		if err != nil || home == "" || !strings.HasPrefix(path, home+string(filepath.Separator)) || !strings.HasPrefix(real, realHome+string(filepath.Separator)) {
 			return
@@ -169,7 +176,7 @@ func (p Plugin) pinHold(pins Pins, started bool) string {
 	if !ok {
 		return "It was turned on without your word, as by a switch set by hand, so " + brand.Name + " doesn't know what you meant it to run. " + again
 	}
-	now := Fingerprint(p)
+	now, outputs := Fingerprint(p), p.outputs()
 	var changed []string
 	for path, sum := range now {
 		if pin.Files[path] != sum {
@@ -177,7 +184,8 @@ func (p Plugin) pinHold(pins Pins, started bool) string {
 		}
 	}
 	for path := range pin.Files {
-		if _, ok := now[path]; !ok {
+		// A status file in a pin an earlier build took is no change.
+		if _, ok := now[path]; !ok && !outputs[path] {
 			changed = append(changed, homeShown(path))
 		}
 	}
@@ -189,6 +197,21 @@ func (p Plugin) pinHold(pins Pins, started bool) string {
 		changed = append(changed[:3], fmt.Sprintf("%d more", len(changed)-3))
 	}
 	return "What it runs changed since you turned it on: " + strings.Join(changed, ", ") + ". " + brand.Name + " runs a changed program only at your word. " + strings.Replace(again, "to run it", "to run this version", 1)
+}
+
+// outputs are the files a plugin's helpers write, by clean absolute path:
+// each one's status file. They are no part of what the plugin runs.
+func (p Plugin) outputs() map[string]bool {
+	out := map[string]bool{}
+	for _, x := range p.Parts {
+		if x.Helper == nil || x.Helper.Status == "" {
+			continue
+		}
+		if abs, ok := helperPath(x.Helper.Status); ok && abs != "" {
+			out[filepath.Clean(abs)] = true
+		}
+	}
+	return out
 }
 
 // homeShown is path with the home folder as ~.
