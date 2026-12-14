@@ -114,6 +114,19 @@ func (c *Core) move(a ipc.MoveArgs) (ipc.Session, error) {
 // resumeProfile is the profile a moved session runs on: the one asked for,
 // which must run Claude Code, or else the profile that lists the sessions.
 func (c *Core) resumeProfile(name string) (string, config.Profile, error) {
+	name, p, err := c.namedProfile(name)
+	if err != nil {
+		return "", config.Profile{}, err
+	}
+	if p.Harness != "claude-code" {
+		return "", config.Profile{}, ipc.Errorf(ipc.CodeBadArgs, "profile +%s runs %s, which cannot carry a Claude Code conversation on", name, p.Harness)
+	}
+	return name, p, nil
+}
+
+// namedProfile is the profile of the name, or, with none, the one that
+// runs Claude Code: what a fork runs on, of any harness (ctx.go).
+func (c *Core) namedProfile(name string) (string, config.Profile, error) {
 	if name == "" {
 		name, p, ok := c.claudeProfile()
 		if !ok {
@@ -124,9 +137,6 @@ func (c *Core) resumeProfile(name string) (string, config.Profile, error) {
 	p, ok := c.profile(name)
 	if !ok {
 		return "", config.Profile{}, ipc.Errorf(ipc.CodeNotFound, "no profile +%s; the profiles are %s, and +%s<model> for a local model", name, strings.Join(slices.Sorted(maps.Keys(c.cfg().Profiles)), ", "), localPrefix)
-	}
-	if p.Harness != "claude-code" {
-		return "", config.Profile{}, ipc.Errorf(ipc.CodeBadArgs, "profile +%s runs %s, which cannot carry a Claude Code conversation on", name, p.Harness)
 	}
 	return name, p, nil
 }

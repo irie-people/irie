@@ -16,7 +16,7 @@ import (
 // /src/app-2. A line that is not JSON is left out.
 func ForkLines(lines []byte, session, from, to string) []byte {
 	from, to = strings.TrimRight(from, "/"), strings.TrimRight(to, "/")
-	rewrite := from != "" && to != "" && from != to && plainPath(from) && plainPath(to)
+	rewrite := movable(from, to)
 	var out bytes.Buffer
 	for _, ln := range bytes.Split(lines, []byte{'\n'}) {
 		if len(bytes.TrimSpace(ln)) == 0 {
@@ -42,6 +42,25 @@ func ForkLines(lines []byte, session, from, to string) []byte {
 		out.WriteByte('\n')
 	}
 	return out.Bytes()
+}
+
+// MovePaths makes every mention of the folder from in text, where it
+// stands whole, the folder to: what a fork's conversation gets as text,
+// for a harness that cannot carry a Claude Code conversation on, so that
+// its agent reads and edits its own copy (ForkLines does the same to
+// transcript lines).
+func MovePaths(text []byte, from, to string) []byte {
+	from, to = strings.TrimRight(from, "/"), strings.TrimRight(to, "/")
+	if !movable(from, to) {
+		return text
+	}
+	return replacePath(text, []byte(from), []byte(to))
+}
+
+// movable reports whether mentions of the folder from can be made the
+// folder to by replacing bytes.
+func movable(from, to string) bool {
+	return from != "" && to != "" && from != to && plainPath(from) && plainPath(to)
 }
 
 // plainPath reports whether p reads the same inside a JSON string as out of

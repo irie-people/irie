@@ -606,3 +606,53 @@ func TestPrompts(t *testing.T) {
 		}
 	}
 }
+
+func TestReadableIsTheConversationAsAPersonReadsIt(t *testing.T) {
+	st := open(t)
+	x := newTx(t, t.TempDir(), "sess-a")
+	x.prompt("one")
+	x.reply("did one, see /home/alice/app/a.md")
+	x.prompt("two")
+	mid := x.tool("Bash", "make")
+	x.reply("did two")
+	head, err := st.Sync(session(x))
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := st.Readable(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## You\n\none\n\ndid one, see /home/alice/app/a.md\n\n## You\n\ntwo\n\n- **Bash** `make`\n\ndid two\n\n"
+	if string(md) != want {
+		t.Fatalf("readable:\n%s\nwant:\n%s", md, want)
+	}
+	// A cut turn reads up to its cut.
+	commit, cut, err := st.Resolve("s0test", mid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cutCommit, err := st.Cut(commit, cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md, err = st.Readable(cutCommit); err != nil || string(md) != "## You\n\none\n\ndid one, see /home/alice/app/a.md\n\n## You\n\ntwo\n\n- **Bash** `make`\n\n" {
+		t.Fatalf("the cut reads:\n%s (%v)", md, err)
+	}
+	if _, err := st.Readable("0000000000000000000000000000000000000000"); err == nil {
+		t.Fatal("a commit that is not there read")
+	}
+}
+
+func TestMovePathsMovesWholePathsInText(t *testing.T) {
+	text := []byte("See /home/alice/app/a.md and /home/alice/app-2/b.md; `/home/alice/app` is the folder.")
+	got := string(MovePaths(text, "/home/alice/app/", "/home/alice/forks/app-2"))
+	if want := "See /home/alice/forks/app-2/a.md and /home/alice/app-2/b.md; `/home/alice/forks/app-2` is the folder."; got != want {
+		t.Fatalf("moved:\n%s\nwant:\n%s", got, want)
+	}
+	for name, c := range map[string][2]string{"same": {"/home/alice/app", "/home/alice/app"}, "none": {"", "/x"}, "relative": {"app", "/x"}, "odd": {"/home/alice/app", "/home/\"alice\"/x"}} {
+		if got := MovePaths(text, c[0], c[1]); string(got) != string(text) {
+			t.Errorf("%s: moved to %q", name, got)
+		}
+	}
+}

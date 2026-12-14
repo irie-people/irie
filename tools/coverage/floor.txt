@@ -20,7 +20,7 @@ internal/chat 80 0
 internal/config 80 0
 internal/core 45 2
 internal/council 90 0
-internal/ctxgit 81 0
+internal/ctxgit 82 0
 internal/designcheck 74 0
 internal/dms 85 0
 internal/dock 94 0
