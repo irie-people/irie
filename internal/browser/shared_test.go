@@ -360,7 +360,11 @@ func TestTheServerKeepsItsPortSweepsWhatItsPredecessorLeftAndRetiresWhenIdle(t *
 	if err := os.MkdirAll(stale, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	left := exec.Command(so.Path, "--profile", stale)
+	// It names its profile on its command line for as long as it runs, as
+	// a real browser does, which is how the sweep knows it. The fake above
+	// execs sleep, whose command line doesn't, and the sweep could look
+	// before that exec or after it: GitHub's Linux runners look after.
+	left := exec.Command("/bin/sh", "-c", "while kill -0 $PPID 2>/dev/null; do sleep 1; done", so.Path, "--profile", stale)
 	if err := left.Start(); err != nil {
 		t.Fatal(err)
 	}

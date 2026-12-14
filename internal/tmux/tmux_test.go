@@ -588,9 +588,12 @@ func TestSnapshotReadsTheCommandAndPasteMode(t *testing.T) {
 		return Pane{}, false
 	}
 	id := run(t, r, "display-message", "-p", "-t", AgentsSession+":=paste", "#{window_id}")
+	// tmux says whether a pane asked for bracketed paste from 3.7 on (its
+	// CHANGES); an older one, such as Ubuntu's 3.6, leaves the flag empty.
+	known := run(t, r, "display-message", "-p", "-t", AgentsSession+":=paste", "#{bracket_paste_flag}") != ""
 	testutil.Eventually(t, 5*time.Second, "the pane did not ask for bracketed paste", func() bool {
 		p, ok := pane(id)
-		return ok && p.BracketPaste && p.Command == "sleep"
+		return ok && (p.BracketPaste || !known) && p.Command == "sleep"
 	})
 	core := run(t, r, "display-message", "-p", "-t", AgentsSession+":0", "#{window_id}")
 	// The core window runs a script that never asks for it.
