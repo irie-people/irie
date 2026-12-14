@@ -272,8 +272,10 @@ func keepAsk(b lessons.Book, ns []int) string {
 // and zero when someone asked: the book keeps the try at once, and the
 // night once the draft comes to an end, lessons or nothing to learn from,
 // so one that comes to nothing for a fault leaves it unspent
-// (lessonsNight). done, when set, is called once the draft ends, or at
-// once if none starts. One draft runs at a time.
+// (lessonsNight). done, when set, is called once the model is done, before
+// the draft shows as ended, so a night job that finds it ended also finds
+// the machine's turn free, or at once if none starts. One draft runs at a
+// time.
 func (c *Core) draftLessons(days int, model string, journalOnly bool, asked string, night, at time.Time, done func()) error {
 	if done == nil {
 		done = func() {}
@@ -299,7 +301,6 @@ func (c *Core) draftLessons(days int, model string, journalOnly bool, asked stri
 	}
 	servers := c.chatServers() // none while local models are off here (localhere.go)
 	go func() {
-		defer done()
 		now := time.Now()
 		ev, err := lessons.Gather(c.paths.Journal(), now.Add(-time.Duration(days)*24*time.Hour), now, !journalOnly)
 		read := err == nil
@@ -323,6 +324,7 @@ func (c *Core) draftLessons(days int, model string, journalOnly bool, asked stri
 			}
 			cancel()
 		}
+		done()
 		st.mu.Lock()
 		switch {
 		case err == nil:
