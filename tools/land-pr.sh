@@ -55,7 +55,18 @@ merge() {
 if git rev-parse -q --verify refs/heads/live >/dev/null && ! git merge-base --is-ancestor live HEAD; then
 	merge live "Merge branch 'live'"
 fi
+# message is the merge's message: the pull request's commits as
+# conventional commits, the first one's subject with the number, then the
+# others' at the bottom, where release-please reads them. It follows
+# main's first parents alone, so a plain "Merge pull request #N" would
+# keep everything the pull request changed out of the next release.
+message() {
+	git log --reverse --no-merges --format=%s "HEAD..$pr" | awk -v n="$n" '
+		NR == 1 { print $0 " (#" n ")"; next }
+		{ print ""; print }
+		END { if (NR == 0) print "Merge pull request #" n }'
+}
 if ! git merge-base --is-ancestor "$pr" HEAD; then
-	merge "$pr" "Merge pull request #$n"
+	merge "$pr" "$(message)"
 fi
 exec tools/live.sh
