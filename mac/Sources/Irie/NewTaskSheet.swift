@@ -21,8 +21,11 @@ struct NewTaskSheet: View {
     @State private var tutor = ""
     @FocusState private var textFocused: Bool
 
-    /// The aliases Claude Code's `--model` takes for its latest models.
-    private static let models = [("Fable", "fable"), ("Opus", "opus"), ("Sonnet", "sonnet")]
+    /// The aliases Claude Code's `--model` takes for its latest models, and
+    /// Fable 5.2 by its full name. `fable` is Fable 5.2 on the Anthropic
+    /// API, but Fable 5 through a Claude apps gateway, and the model
+    /// `ANTHROPIC_DEFAULT_FABLE_MODEL` names wherever that is set.
+    private static let models = [("Fable", "fable"), ("Fable 5.2", "claude-fable-5-2"), ("Opus", "opus"), ("Sonnet", "sonnet")]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -66,7 +69,7 @@ struct NewTaskSheet: View {
                     .labelsHidden()
                     .frame(maxWidth: 200)
                     .disabled(!modelApplies)
-                    .help(modelApplies ? "Runs this task on the latest model of that name" : "This agent picks its own model")
+                    .help(modelApplies ? "Runs this task on that model. Fable, Opus and Sonnet are the latest of each." : "This agent picks its own model")
                 }
                 if store.canTutor {
                     GridRow {
