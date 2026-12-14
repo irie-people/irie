@@ -13,7 +13,7 @@ internal/ab 87 0
 internal/anon 73 0
 internal/arch 87 0
 internal/brand 97 0
-internal/bridge 74 0
+internal/bridge 85 0
 internal/browser 64 1
 internal/chain 85 0
 internal/chat 80 0

@@ -235,7 +235,8 @@ func command(name, arg string, in InputArgs, v View) (Step, error) {
 	case name == "open" && arg != "":
 		// :open FILE[:LINE[:COL]] shows a file in a code card beside the
 		// selected session (docs/MAC.md, Code cards), as `irie ctl open`
-		// does for its agent: a relative FILE is the session's folder's.
+		// does for its agent: a relative FILE is the session's folder's. A
+		// file a plugin's web pane opens shows on that pane's card instead.
 		s, err := selected()
 		if err != nil {
 			return Step{}, err
@@ -248,7 +249,7 @@ func command(name, arg string, in InputArgs, v View) (Step, error) {
 			exists = func(string) bool { return false }
 		}
 		file, line, col := SplitFilePos(OpenPath(arg, cmp.Or(s.Worktree, s.Cwd), v.Home), exists)
-		return step(OpCard, CardArgs{Session: s.ID, Kind: "code", Path: file, Line: line, Col: col}, s)
+		return step(OpCard, CardArgs{Session: s.ID, Kind: "code", Path: file, Line: line, Col: col, Pick: true}, s)
 	case name == "mail" && arg == "":
 		// :mail says how the mail accounts stand; the Mac app also opens
 		// its Mail (docs/proposals/mail.md).

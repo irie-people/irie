@@ -379,6 +379,19 @@ enum Snapshot {
                 try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
                 print(name)
             }
+            // A plugin's web pane on a card of its own (PluginPanes.swift),
+            // at a page of it, and a blank card that offers each web pane by
+            // a digit.
+            store.plugins = withPanes.plugins
+            for (base, front, dark) in [("panes-plugin", PaneKind?.some(.plugin), false), ("panes-plugin-dark", .plugin, true), ("panes-blank-plugins", nil, false)] {
+                store.rolodex.loadFixture(session: Fixture.selected, front: front)
+                UserDefaults.standard.setVolatileDomain([Palette.defaultsKey: Palette.standard.id, "showTerminal": true, DetailsPanel.heightKey: DetailsPanel.compact, DetailsPanel.minimizedKey: false], forName: UserDefaults.argumentDomain)
+                let (rep, _) = window(ContentView().environment(store), dark: dark, width: 1500, height: 720)
+                let name = base + ".png"
+                try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+                print(name)
+            }
+            store.plugins = []
             // A link clicked in the terminal (TerminalLinks.swift): a new
             // page comes up on a browser card at the wheel's right end; a
             // link to the page a card shows already brings that card forward

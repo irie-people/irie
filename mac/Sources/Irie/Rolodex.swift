@@ -49,6 +49,9 @@ enum PaneKind: String, Codable, CaseIterable, Identifiable {
     case mail
     #endif
     case helpers, dock
+    /// A plugin's web pane, the card's own page of it (PluginPanes.swift):
+    /// offered by each pane, not as a kind of its own.
+    case plugin
 
     var id: String { rawValue }
 
@@ -66,6 +69,7 @@ enum PaneKind: String, Codable, CaseIterable, Identifiable {
         #endif
         case .helpers: return "Helpers"
         case .dock: return "Dock"
+        case .plugin: return "Plugin"
         }
     }
 
@@ -83,6 +87,7 @@ enum PaneKind: String, Codable, CaseIterable, Identifiable {
         #endif
         case .helpers: return "person.2"
         case .dock: return "square.grid.2x2"
+        case .plugin: return "puzzlepiece.extension"
         }
     }
 
@@ -101,6 +106,8 @@ enum PaneKind: String, Codable, CaseIterable, Identifiable {
         #endif
         case .helpers: return "h"
         case .dock: return "d"
+        // Never offered: each pane takes a digit on a blank card.
+        case .plugin: return "p"
         }
     }
 
@@ -119,6 +126,7 @@ enum PaneKind: String, Codable, CaseIterable, Identifiable {
         #endif
         case .helpers: return "This session’s helpers: what each was asked, does and found"
         case .dock: return "Controls you keep an eye on, in this session’s folder"
+        case .plugin: return "A plugin’s page, with its logins"
         }
     }
 
@@ -136,9 +144,10 @@ enum PaneKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// The kinds on offer with these plugins: a plugin's only while it is on.
+    /// The kinds on offer with these plugins: a plugin's only while it is
+    /// on. A plugin's web pane is offered by its own name (webPanes).
     static func offered(_ plugins: [PluginInfo], all: Bool = false) -> [PaneKind] {
-        allCases.filter { k in k.plugin.map { p in all || plugins.contains { $0.name == p && $0.on } } ?? true }
+        allCases.filter { k in k != .plugin && (k.plugin.map { p in all || plugins.contains { $0.name == p && $0.on } } ?? true) }
     }
 }
 
@@ -158,6 +167,13 @@ struct DeckPane: Codable, Equatable, Identifiable {
     /// (CodePane.swift).
     var files: [String]?
     var file: String?
+    /// A plugin card's web pane, PLUGIN.PANE, and its icon; its page is
+    /// url, its title the page's (PluginPanes.swift).
+    var plugin: String?
+    var icon: String?
+
+    /// Its index tab's symbol: a plugin card's pane's, or its kind's.
+    var symbol: String { kind == .plugin ? (icon ?? kind.symbol) : kind.symbol }
 
     /// What its index tab says.
     var label: String {
@@ -171,6 +187,42 @@ struct DeckPane: Codable, Equatable, Identifiable {
     static func newID() -> String {
         let chars = Array("abcdefghijklmnopqrstuvwxyz0123456789")
         return String((0..<10).map { _ in chars.randomElement() ?? "a" })
+    }
+}
+
+extension DeckPane {
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, slot, url, title, files, file, plugin, icon
+    }
+
+    /// A plugin's card saves as a browser card at its page, with its pane
+    /// beside: a build from before plugin cards shows it as one, where a
+    /// kind it doesn't know would lose every session's wheel.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let plugin = try c.decodeIfPresent(String.self, forKey: .plugin)
+        self.init(id: try c.decode(String.self, forKey: .id),
+                  kind: plugin == nil ? try c.decode(PaneKind.self, forKey: .kind) : .plugin,
+                  slot: try c.decode(Int.self, forKey: .slot),
+                  url: try c.decodeIfPresent(String.self, forKey: .url),
+                  title: try c.decodeIfPresent(String.self, forKey: .title),
+                  files: try c.decodeIfPresent([String].self, forKey: .files),
+                  file: try c.decodeIfPresent(String.self, forKey: .file),
+                  plugin: plugin,
+                  icon: try c.decodeIfPresent(String.self, forKey: .icon))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind == .plugin ? PaneKind.browser : kind, forKey: .kind)
+        try c.encode(slot, forKey: .slot)
+        try c.encodeIfPresent(url, forKey: .url)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(files, forKey: .files)
+        try c.encodeIfPresent(file, forKey: .file)
+        try c.encodeIfPresent(kind == .plugin ? plugin : nil, forKey: .plugin)
+        try c.encodeIfPresent(kind == .plugin ? icon : nil, forKey: .icon)
     }
 }
 
@@ -590,12 +642,15 @@ final class RolodexModel {
 
     /// A new card at the right end of a session's wheel, in a colour far
     /// round from the card before it and from the session's own.
+    /// A plugin's card shows its web pane, from the pane's own address
+    /// unless url names another page of it.
     @discardableResult
-    func add(_ kind: PaneKind, to session: String, avoiding own: Int?, url: String? = nil) -> DeckPane {
+    func add(_ kind: PaneKind, to session: String, avoiding own: Int?, url: String? = nil, pane: PluginPaneInfo? = nil) -> DeckPane {
         var d = deck(session)
         var slot = d.panes.last.map { ($0.slot + 3) % Theme.agentSlots } ?? ((own ?? 0) + 3) % Theme.agentSlots
         if slot == own { slot = (slot + 1) % Theme.agentSlots }
-        let p = DeckPane(id: DeckPane.newID(), kind: kind, slot: slot, url: url)
+        let p = DeckPane(id: DeckPane.newID(), kind: kind, slot: slot, url: url ?? pane?.address, title: pane?.title,
+                         plugin: pane?.id, icon: pane?.symbol)
         d.panes.append(p)
         if d.panes.count == 1 { d.front = p.id }
         withAnimation(fixture ? nil : Self.settle) { decks[session] = d }
@@ -611,6 +666,7 @@ final class RolodexModel {
         d.panes.remove(at: i)
         if wasFront { d.front = d.panes.isEmpty ? nil : d.panes[i % d.panes.count].id }
         withAnimation(fixture ? nil : Self.settle) { decks[session] = d }
+        PluginPaneWebs.shared.dropCard(pane)
         focus[pane] = nil
         if keys == pane { keys = nil }
         saveSoon()
@@ -717,6 +773,7 @@ final class RolodexModel {
     func prune(keeping live: Set<String>) {
         guard decks.count > 120 || shows.count > 120 else { return }
         decks = decks.filter { live.contains($0.key) }
+        PluginPaneWebs.shared.keepCards(Set(decks.values.flatMap { $0.panes.map(\.id) }))
         for id in shows.keys where !live.contains(id) { put(PaneShow(), for: id) }
         saveSoon()
     }
@@ -995,6 +1052,9 @@ final class RolodexModel {
         panes += (front == .helpers ? [DeckPane(id: "fixturehelpers", kind: .helpers, slot: 3)] : [])
             + (front == .dock ? [DeckPane(id: "fixturedock", kind: .dock, slot: 6)] : [])
             + (front == .vault ? [DeckPane(id: "fixturevault", kind: .vault, slot: 3, files: [note ?? Fixture.vaultNote], file: note ?? Fixture.vaultNote)] : [])
+            // A plugin's web pane at a page of it, as `irie ctl open` sends.
+            + (front == .plugin ? [DeckPane(id: "fixtureplugin", kind: .plugin, slot: 5, url: "http://127.0.0.1:8080/drafts?file=%2Fhome%2Falice%2FMay.inv",
+                                            title: "May · Invoices", plugin: "invoices.invoices", icon: "doc.text")] : [])
         decks = [session: Deck(panes: panes, front: panes.first { $0.kind == front }?.id)]
         keys = panes.first { $0.kind == front }?.id
     }
@@ -1237,6 +1297,32 @@ extension Store {
         r.turn(to: p.id, in: session, keys: false, layout: tabPlace(for: session))
     }
 
+    /// Shows a plugin's web pane on a card beside a session, as `irie ctl
+    /// card PANE` asks through the core, at a page of it when one is given,
+    /// as `irie ctl open` gives a drawing's: the session's card of that
+    /// pane, the front card first, or a new one. Beside the session on show
+    /// the cards slide in and turn to it; beside another it waits in front
+    /// of that session's cards. The keyboard stays where it is.
+    func showPluginCard(_ id: String, address: String?, in session: String) {
+        guard let pane = panes.first(where: { $0.id == id }), pane.isWeb, let row = sessions.first(where: { $0.id == session }) else { return }
+        // Only a page of the pane's own origin.
+        let page = address.flatMap { a in URL(string: a).flatMap { PluginPaneHolder.sameOrigin($0, as: pane) ? a : nil } }
+        let r = rolodex
+        let own = row.hue.map { ($0 - 1) % Theme.agentSlots }
+        let deck = r.deck(session)
+        let mine = { (p: DeckPane) in p.kind == .plugin && p.plugin == id }
+        let card: DeckPane
+        if let had = deck.frontPane.flatMap({ mine($0) ? $0 : nil }) ?? deck.panes.first(where: mine) {
+            card = had
+            if let page { r.update(had.id, in: session, url: page, title: had.title) }
+        } else {
+            if paneSession?.id == session { r.prune(keeping: Set(sessions.map(\.id) + closed.map(\.id))) }
+            card = r.add(.plugin, to: session, avoiding: own, url: page, pane: pane)
+        }
+        if paneSession?.id == session { r.reveal() } else { r.showLater(session) }
+        r.turn(to: card.id, in: session, keys: false, layout: tabPlace(for: session))
+    }
+
     /// A link clicked in a terminal (TerminalLinks.swift): the core says
     /// where it opens, by ui.terminal_links and the session's folder (op
     /// link), and it opens there: on a card of the panes of the session on
@@ -1322,16 +1408,17 @@ extension Store {
         rolodex.turn(to: id, in: s.id, keys: true, layout: tabPlace(for: s.id))
     }
 
-    /// Adds a card at the wheel's right end and turns to it. From a blank
-    /// card, the blank card flips away.
-    func newPane(_ kind: PaneKind) {
-        guard let s = paneSession else { return }
+    /// Adds a card at the wheel's right end and turns to it: a plugin's
+    /// card shows pane, a web pane. From a blank card, the blank card flips
+    /// away.
+    func newPane(_ kind: PaneKind, pane: PluginPaneInfo? = nil) {
+        guard let s = paneSession, kind != .plugin || pane?.isWeb == true else { return }
         let r = rolodex
         r.reveal()
         let was = r.deck(s.id)
         let own = s.hue.map { ($0 - 1) % Theme.agentSlots }
         r.prune(keeping: Set(sessions.map(\.id) + closed.map(\.id)))
-        let p = r.add(kind, to: s.id, avoiding: own)
+        let p = r.add(kind, to: s.id, avoiding: own, pane: pane)
         if was.panes.isEmpty {
             r.keys = p.id
             let x = tabPlace(for: s.id)(0)
@@ -1790,7 +1877,7 @@ private struct RolodexWheel: View {
     private func tabLabel(_ p: DeckPane, front: Bool, width: CGFloat, height: CGFloat = RolodexLayout.tabHeight) -> some View {
         let hovered = hoveredTab == p.id
         return HStack(spacing: 5) {
-            Image(systemName: p.kind.symbol)
+            Image(systemName: p.symbol)
                 .font(.system(size: 10.5, weight: .semibold))
             Text(p.label)
                 .font(Theme.font(11.5, front ? .bold : .medium))
@@ -2027,7 +2114,7 @@ private struct FoldedTabs: View {
                                            bottomTrailingRadius: flip ? out : spine, topTrailingRadius: flip ? out : spine,
                                            style: .continuous)
         return VStack(spacing: 5) {
-            Image(systemName: p.kind.symbol)
+            Image(systemName: p.symbol)
                 .font(.system(size: 10.5, weight: .semibold))
                 .frame(height: 13)
             if let length = fit.words {
@@ -2111,7 +2198,7 @@ private struct CardFace: View {
                 .offset(x: 12, y: RolodexLayout.tabHeight + 4)
             shape.stroke(Theme.edge, lineWidth: 1)
             HStack(spacing: 5) {
-                Image(systemName: pane?.kind.symbol ?? "plus")
+                Image(systemName: pane?.symbol ?? "plus")
                     .font(.system(size: 10.5, weight: .semibold))
                 Text(pane?.label ?? "New card")
                     .font(Theme.font(11.5, .bold))
@@ -2123,7 +2210,7 @@ private struct CardFace: View {
             .frame(width: lay.widths.front, height: RolodexLayout.tabHeight)
             .offset(x: tabX)
             VStack(spacing: 10) {
-                Image(systemName: pane?.kind.symbol ?? "rectangle.stack")
+                Image(systemName: pane?.symbol ?? "rectangle.stack")
                     .font(.system(size: 38, weight: .light))
                 Text(pane?.label ?? "New card")
                     .font(Theme.font(17, .bold))
@@ -2157,11 +2244,21 @@ private struct BlankCard: View {
                     .foregroundStyle(Theme.ink)
                     .padding(.top, 8)
                 if hasSession {
-                    ForEach(store.paneKinds) { k in choice(k) }
-                    Text("Press its letter, or ⌥Tab to go back to the terminal.")
-                        .font(Theme.font(11))
-                        .foregroundStyle(Theme.muted)
-                        .padding(.top, 4)
+                    // With many plugins' panes the list runs past the card,
+                    // and scrolls.
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(store.paneKinds) { k in choice(k) }
+                            // Each plugin's web pane, by a digit.
+                            ForEach(Array(webs.enumerated()), id: \.element.id) { i, p in choice(p, key: i + 1) }
+                            Text(webs.isEmpty ? "Press its letter, or ⌥Tab to go back to the terminal." : "Press its letter or digit, or ⌥Tab to go back to the terminal.")
+                                .font(Theme.font(11))
+                                .foregroundStyle(Theme.muted)
+                                .padding(.top, 4)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 } else {
                     Text("Each session keeps its own cards: a shell in its folder, a page, a plugin’s map.")
                         .font(Theme.font(12))
@@ -2176,6 +2273,10 @@ private struct BlankCard: View {
         .focused($focused)
         .focusEffectDisabled()
         .onKeyPress { press in
+            if let n = Int(press.characters), webs.indices.contains(n - 1) {
+                store.newPane(.plugin, pane: webs[n - 1])
+                return .handled
+            }
             guard let k = store.paneKinds.first(where: { String($0.letter) == press.characters.lowercased() }) else { return .ignored }
             store.newPane(k)
             return .handled
@@ -2186,20 +2287,31 @@ private struct BlankCard: View {
         .onDisappear { r.blankHasKeys = false }
     }
 
+    /// The web panes on offer, nine at most: a digit picks each.
+    private var webs: [PluginPaneInfo] { Array(store.webPanes.prefix(9)) }
+
     private func choice(_ k: PaneKind) -> some View {
-        Button { store.newPane(k) } label: {
+        choice(key: String(k.letter).uppercased(), symbol: k.symbol, title: k.title, about: k.about) { store.newPane(k) }
+    }
+
+    private func choice(_ p: PluginPaneInfo, key: Int) -> some View {
+        choice(key: String(key), symbol: p.symbol, title: p.title, about: PaneKind.plugin.about) { store.newPane(.plugin, pane: p) }
+    }
+
+    private func choice(key: String, symbol: String, title: String, about: String, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
             HStack(spacing: 10) {
-                Text(String(k.letter).uppercased())
+                Text(key)
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(Theme.muted)
                     .frame(width: 20, height: 20)
                     .background(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
-                Image(systemName: k.symbol)
+                Image(systemName: symbol)
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(k.title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
-                    Text(k.about).font(Theme.font(11)).foregroundStyle(Theme.muted)
+                    Text(title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink)
+                    Text(about).font(Theme.font(11)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
             }
@@ -2211,7 +2323,7 @@ private struct BlankCard: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.accentInk)
-        .help("New \(k.title) pane (\(String(k.letter).uppercased()))")
+        .help("New \(title) pane (\(key))")
     }
 }
 
@@ -2398,6 +2510,8 @@ private struct PaneContent: View {
         // beside the session on show, whose they are.
         case .helpers: HelpersTab()
         case .dock: DockTab()
+        // A plugin's web pane, a page of its own (PluginPanes.swift).
+        case .plugin: PluginCardPane(session: owner.id, card: pane, shows: shows, keys: keys, token: token)
         }
     }
 }

@@ -19,20 +19,33 @@ const (
 )
 
 // CardArgs name the session and the kind of card to show beside it. A code
-// card may name a file to open in it, and where in it to put the cursor.
+// card may name a file to open in it, and where in it to put the cursor; a
+// plugin's card names its web pane, and may name a file the pane opens.
 type CardArgs struct {
 	Session string `json:"session"`
 	Kind    string `json:"kind"`
-	// Path is a file a code card opens: absolute and clean, a regular file
-	// of at most CardFileMax bytes. Only a code card takes one.
+	// Pane is a plugin card's web pane: its id, PLUGIN.PANE, or its
+	// plugin's name when the plugin has one web pane.
+	Pane string `json:"pane,omitempty"`
+	// Path is a file the card opens: absolute and clean, a regular file,
+	// of at most CardFileMax bytes on a code card. A code card takes one,
+	// and a plugin's whose pane opens files with its ending.
 	Path string `json:"path,omitempty"`
 	// Line and Col are where in Path the cursor goes, from 1; 0 for none.
 	Line int `json:"line,omitempty"`
 	Col  int `json:"col,omitempty"`
+	// Pick lets the core pick the card for a code card's Path: the card of
+	// a plugin's web pane that is on and opens files with its ending, else
+	// the code card. A core from before it opens a code card.
+	Pick bool `json:"pick,omitempty"`
 }
 
 // CardFileMax is the largest file a code card opens: 8 MiB.
 const CardFileMax = 8 << 20
+
+// CardPlugin is the kind of a plugin's card: the page of one of its web
+// panes, beside a session as other cards are.
+const CardPlugin = "plugin"
 
 // CardKinds are the kinds of card a client can be asked to show: the
 // Mac app's PaneKind, by name.

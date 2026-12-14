@@ -137,12 +137,16 @@ const ctlUsage = `usage: ` + brand.Slug + ` ctl <command>
                                          or a plugin's: ` + brand.Slug + ` ctl card lists them) beside
                                          SESSION, the one this runs in by default, in
                                          the Mac app's panes; the app alone reads what
-                                         it shows
-  ` + brand.Slug + ` ctl open FILE[:LINE[:COL]] [SESSION]
+                                         it shows. KIND may be a plugin's web pane,
+                                         PLUGIN.PANE or PLUGIN, whose page the card shows
+  ` + brand.Slug + ` ctl open [--code] FILE[:LINE[:COL]] [SESSION]
                                          show a file in a code card beside SESSION,
                                          the one this runs in by default, in the
                                          Mac app's panes, at LINE and COL: the
-                                         user reads and edits it there
+                                         user reads and edits it there. A file a
+                                         plugin's web pane opens, by its ending,
+                                         shows on that pane's card instead, unless
+                                         --code
   ` + brand.Slug + ` ctl rename SESSION NAME...        rename a session, by its id or name,
                                          and print the name it got: numbered
                                          when another session has it
@@ -1373,10 +1377,11 @@ func ctlFlip(args []string) error {
 
 // ctlCard asks the Mac app to show a card of a kind beside a session, the
 // one it runs in unless named: an agent asked to open its person's mail
-// beside it runs `irie ctl card mail`.
+// beside it runs `irie ctl card mail`. A kind that is none of the app's own
+// names a plugin's web pane, whose page the card shows.
 func ctlCard(args []string) error {
 	if len(args) < 1 || len(args) > 2 {
-		return errors.New("usage: " + brand.Slug + " ctl card KIND [SESSION]: KIND is " + strings.Join(plugins.CardKinds(), ", "))
+		return errors.New("usage: " + brand.Slug + " ctl card KIND [SESSION]: KIND is " + strings.Join(plugins.CardKinds(), ", ") + ", or a plugin's web pane, PLUGIN.PANE or PLUGIN")
 	}
 	sock, err := socket()
 	if err != nil {
@@ -1390,16 +1395,29 @@ func ctlCard(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ipc.Call(sock, 10*time.Second, ipc.OpCard, ipc.CardArgs{Session: id, Kind: args[0]}, nil)
+	return ipc.Call(sock, 10*time.Second, ipc.OpCard, cardArgs(id, args[0]), nil)
+}
+
+// cardArgs ask for a card of kind beside the session id: a kind of the
+// app's own, or else a plugin's web pane by its name.
+func cardArgs(id, kind string) ipc.CardArgs {
+	if slices.Contains(plugins.CardKinds(), kind) {
+		return ipc.CardArgs{Session: id, Kind: kind}
+	}
+	return ipc.CardArgs{Session: id, Kind: ipc.CardPlugin, Pane: kind}
 }
 
 // ctlOpen asks the Mac app to show a file in a code card beside a session,
 // the one it runs in unless named: an agent asked to pull up a file for its
 // person runs `irie ctl open FILE:LINE`. A relative FILE is the current
-// directory's, as the agent's is.
+// directory's, as the agent's is. The core picks the card: a plugin's web
+// pane that opens files with the file's ending shows it on its card, as a
+// drawing, unless --code asks for the code card.
 func ctlOpen(args []string) error {
+	code := slices.Contains(args, "--code")
+	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--code" })
 	if len(args) < 1 || len(args) > 2 {
-		return errors.New("usage: " + brand.Slug + " ctl open FILE[:LINE[:COL]] [SESSION]")
+		return errors.New("usage: " + brand.Slug + " ctl open [--code] FILE[:LINE[:COL]] [SESSION]")
 	}
 	name := args[0]
 	if strings.HasPrefix(name, "~/") {
@@ -1429,5 +1447,5 @@ func ctlOpen(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ipc.Call(sock, 10*time.Second, ipc.OpCard, ipc.CardArgs{Session: id, Kind: "code", Path: filepath.Clean(file), Line: line, Col: col}, nil)
+	return ipc.Call(sock, 10*time.Second, ipc.OpCard, ipc.CardArgs{Session: id, Kind: "code", Path: filepath.Clean(file), Line: line, Col: col, Pick: !code}, nil)
 }
