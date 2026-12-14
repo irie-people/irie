@@ -7,7 +7,7 @@ import (
 )
 
 func TestParseScript(t *testing.T) {
-	got, err := parseScript("prompt, tool:Bash,ask,permission,sub:a1b2c3:tool:Read+ask+sleep:10ms,stopfail:rate_limit,limit:fable,sleep:1s,stop,write:notes.md,commit,stop:bg,stop:ask,test:pass,test:fail,stop:passes,box,box:away,exit:3")
+	got, err := parseScript("prompt, tool:Bash,ask,permission,sub:a1b2c3:tool:Read+ask+sleep:10ms,stopfail:rate_limit,limit:fable,sleep:1s,stop,write:notes.md,commit,stop:bg,stop:ask,test:pass,test:fail,stop:passes,box,box:away,kids,strays,exit:3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +30,8 @@ func TestParseScript(t *testing.T) {
 		{kind: "stop", arg: "passes"},
 		{kind: "box"},
 		{kind: "box", arg: "away"},
+		{kind: "kids"},
+		{kind: "strays"},
 		{kind: "exit", n: 3},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -42,6 +44,7 @@ func TestParseScriptRefusesWhatIsNotAScript(t *testing.T) {
 		"", "describe this repo in one paragraph", "say hello", "keep running", "prompt,", "tool:", "tool:a b",
 		"sleep:soon", "exit:x", "exit:300", "stopfail:", "sub:a1", "sub:a1:prompt", "sub:a1:sub:a2:tool:Bash",
 		"sub:a1:stop", "sub:a1:exit:1", "prompt:now", "stop:now", "write:", "write:../x", "write:a/b", "commit:all", "sub:a1:write:x", "test", "test:maybe", "box:on", "box:", "sub:a1:box", "limit", "limit:", "limit:a b", "sub:a1:limit:fable",
+		"kids:2", "sub:a1:kids", "strays:now", "sub:a1:strays",
 	} {
 		if steps, err := parseScript(s); err == nil {
 			t.Errorf("%q parsed as %+v", s, steps)

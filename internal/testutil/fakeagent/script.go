@@ -10,7 +10,7 @@ import (
 
 // step is one step of a script.
 type step struct {
-	kind string        // prompt, tool, test, permission, stop, stopfail, sub, sleep, exit, status, kids, write, commit, box
+	kind string        // prompt, tool, test, permission, stop, stopfail, sub, sleep, exit, status, kids, strays, write, commit, box
 	arg  string        // the tool name, error, subagent id, cost, file, how a test run goes (pass, fail), how a stop goes (bg, ask, passes), or where box's cursor waits (away)
 	d    time.Duration // sleep
 	n    int           // exit code
@@ -114,7 +114,7 @@ func parseStep(item string, inSub bool) (step, error) {
 			return bad()
 		}
 		return step{kind: name, n: n}, nil
-	case "kids":
+	case "kids", "strays":
 		if hasArg || inSub {
 			return bad()
 		}

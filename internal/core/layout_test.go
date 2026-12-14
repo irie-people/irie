@@ -19,6 +19,13 @@ import (
 func TestALostSessionComesBackInItsPlaceSpaceAndGroup(t *testing.T) {
 	c := setup(t)
 	id := c.spawnNamed("alpha", "beta", "gamma", "delta")
+	// Every agent is at work before the server ends. A session whose host
+	// has not started by then never ran, so it is not lost with the server
+	// and no reopen finds it: on a busy machine the last one spawned was
+	// sometimes that far behind, and the test failed on its reopen.
+	for _, s := range id {
+		c.waitState(s, ipc.StateWorking)
+	}
 	other := c.spaces(ipc.SpacesArgs{Do: ipc.SpacesNew, Name: "Gigbot"}).Space
 	if err := c.call(ipc.OpSpace, ipc.SpaceArgs{Sessions: []string{id["beta"], id["gamma"]}, Space: other}, nil); err != nil {
 		t.Fatal(err)
