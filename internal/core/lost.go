@@ -104,7 +104,7 @@ func (c *Core) findLost(now time.Time) {
 				data[k] = true
 			}
 		}
-		for k, v := range map[string]string{"space": r.Space, "group": r.Group} {
+		for k, v := range map[string]string{"space": r.Space, "group": r.Group, "opener": r.Opener} {
 			if v != "" {
 				data[k] = v
 			}
@@ -215,7 +215,7 @@ func (c *Core) lostRecord(l lostOne, evs []event.Event, now time.Time) closedRec
 	if r.Created.IsZero() {
 		r.Created = l.born.UTC().Truncate(time.Millisecond)
 	}
-	r.VendorID = t.vendorID
+	r.VendorID, r.Opener = t.vendorID, t.opener
 	if r.VendorID == "" {
 		r.VendorID = argAfter(l.spec.Argv, "--resume")
 	}
