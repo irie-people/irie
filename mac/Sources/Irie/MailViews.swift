@@ -221,7 +221,7 @@ struct MailAccountStrip: View {
                         .foregroundStyle(a.failing ? Theme.needs : Theme.agent(slot: a.colour))
                 }
                 Text(title)
-                    .font(Theme.font(11.5, on ? .bold : .medium))
+                    .steady(on: on) { $0.font(Theme.font(11.5, $1 ? .bold : .medium)) }
                     .foregroundStyle(a.map { Theme.agentInk(slot: $0.colour) } ?? Theme.ink)
                 if count > 0 {
                     Text("\(count)")

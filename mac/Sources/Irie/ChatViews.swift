@@ -211,7 +211,7 @@ private struct ChatAccountStrip: View {
                         .foregroundStyle(a.failing ? Theme.needs : Theme.agent(slot: a.colour))
                 }
                 Text(a?.name ?? "All")
-                    .font(Theme.font(11.5, on ? .bold : .medium))
+                    .steady(on: on) { $0.font(Theme.font(11.5, $1 ? .bold : .medium)) }
                     .foregroundStyle(a.map { Theme.agentInk(slot: $0.colour) } ?? Theme.ink)
             }
             .padding(.horizontal, 8)
