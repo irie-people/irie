@@ -74,18 +74,24 @@ func (c *Core) steady() {
 // It asks tmux nothing, so it works while the server is stopped. -1 means
 // there is none, as for a core started outside tmux.
 func (c *Core) findServer() int {
-	name := filepath.Base(c.tmux.Bin)
-	pid := os.Getppid()
+	return serverAbove(os.Getppid(), filepath.Base(c.tmux.Bin), proc.One)
+}
+
+// serverAbove returns the first of pid and its forebears, up to four, whose
+// name is the tmux binary's, name: 0 when one of them cannot be read, -1
+// when none is tmux. The system keeps the first 15 or 16 bytes of a
+// command's name, and on Linux a tmux server names itself "tmux: server"
+// (isTmux).
+func serverAbove(pid int, name string, one func(int) (proc.Proc, error)) int {
 	for range 4 {
 		if pid <= 1 {
 			break
 		}
-		p, err := proc.One(pid)
+		p, err := one(pid)
 		if err != nil {
 			return 0 // try again next time
 		}
-		// The system keeps the first 15 or 16 bytes of a command's name.
-		if p.Name != "" && strings.HasPrefix(name, p.Name) {
+		if p.Name != "" && (strings.HasPrefix(name, p.Name) || strings.HasPrefix(p.Name, name+": ")) {
 			return pid
 		}
 		pid = p.PPID

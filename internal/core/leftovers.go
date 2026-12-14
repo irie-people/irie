@@ -153,6 +153,11 @@ type leftoverLook struct {
 	blind   bool
 }
 
+// isTmux reports whether p is tmux. On Linux a tmux server renames itself
+// "tmux: server", by prctl's PR_SET_NAME (its compat/setproctitle.c), while
+// on macOS it keeps the name "tmux".
+func isTmux(p proc.Proc) bool { return p.Name == "tmux" || strings.HasPrefix(p.Name, "tmux: ") }
+
 // lookForLeftovers reads t for the leftover's look. own are the sockets
 // this core runs, by name, and self the process it runs as: the server it
 // runs under is its own whatever its name.
@@ -160,7 +165,7 @@ func lookForLeftovers(t proc.Table, own []string, us string, self int) leftoverL
 	var l leftoverLook
 	mine := 0
 	for p, ok := t.Get(self); ok; p, ok = t.Get(p.PPID) {
-		if p.Name == "tmux" {
+		if isTmux(p) {
 			mine = p.PID
 			break
 		}
@@ -177,7 +182,7 @@ func lookForLeftovers(t proc.Table, own []string, us string, self int) leftoverL
 			}
 			continue
 		}
-		if p.Name != "tmux" || p.PID == mine || p.Zombie {
+		if !isTmux(p) || p.PID == mine || p.Zombie {
 			continue
 		}
 		argv, env, err := proc.Args(p.PID)

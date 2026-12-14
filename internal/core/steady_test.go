@@ -46,6 +46,33 @@ func TestWaitRunningContinuesAStoppedChild(t *testing.T) {
 	}
 }
 
+// TestTheServerAboveIsFoundByEitherName: on Linux a tmux server names
+// itself "tmux: server", and the freeze dog must find it there as it does
+// "tmux" on macOS, or a stopped server stays stopped.
+func TestTheServerAboveIsFoundByEitherName(t *testing.T) {
+	for _, server := range []string{"tmux", "tmux: server"} {
+		tree := map[int]proc.Proc{
+			30: {PID: 30, PPID: 20, Name: "irie"},
+			20: {PID: 20, PPID: 1, Name: server},
+		}
+		one := func(pid int) (proc.Proc, error) {
+			if p, ok := tree[pid]; ok {
+				return p, nil
+			}
+			return proc.Proc{}, os.ErrNotExist
+		}
+		if got := serverAbove(30, "tmux", one); got != 20 {
+			t.Errorf("a server named %q: serverAbove = %d, want 20", server, got)
+		}
+		if got := serverAbove(30, "screen", one); got != -1 {
+			t.Errorf("no screen above: serverAbove = %d, want -1", got)
+		}
+		if got := serverAbove(40, "tmux", one); got != 0 {
+			t.Errorf("a process gone: serverAbove = %d, want 0", got)
+		}
+	}
+}
+
 // ownProcs are the pids of Irie's own processes in c's server: the tmux
 // server, the core's supervisor and the core, the sidebar's supervisor and
 // the sidebar.
