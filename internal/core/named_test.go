@@ -318,6 +318,85 @@ func TestNamedAgentsSleepInTurnOnceTheArchAgentsHave(t *testing.T) {
 	}
 }
 
+func TestACardAtWorkStopsHoldingBackTheNightsAfterItsOwn(t *testing.T) {
+	srv := httptest.NewServer(&cardOllama{})
+	defer srv.Close()
+	cfg := sleepConfig(srv.URL)
+	night := sleepNow.Add(-30 * time.Minute)
+	cfg.Agents = map[string]config.Agent{
+		"wren":  {Home: agentHome(t, "wren", "sleep: on\n"), Night: []string{"/bin/true"}, NightOrder: 1},
+		"robin": {Home: agentHome(t, "robin", "sleep: on\n"), Night: []string{"/bin/true"}, NightOrder: 2},
+		"owl":   {Home: agentHome(t, "owl", "sleep: on\n"), Night: []string{"/bin/true"}, NightOrder: 3},
+	}
+	c := bareCore(t, cfg)
+	var started []string
+	c.nights.start = func(a named.Agent) error {
+		started = append(started, a.Name)
+		return nil
+	}
+	dir := c.sleepDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	slept := func(name string, n time.Time) {
+		t.Helper()
+		if err := sleep.Save(dir, sleep.Record{Name: name, Night: n, Started: n, Ended: n.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Raffi has slept, so the named agents' nights may begin.
+	c.lessons.mu.Lock()
+	c.lessons.book.Night = night
+	c.lessons.mu.Unlock()
+	look := func(at time.Time) []string {
+		t.Helper()
+		away(c, at, time.Hour)
+		started = nil
+		c.namedNights(at)
+		return started
+	}
+	due := func(at time.Time, name string) bool {
+		t.Helper()
+		away(c, at, time.Hour)
+		return sleeperNamed(t, c.sleepReport(at), name).Due
+	}
+	// A card of wren's is at work, and wren is first in the user's order,
+	// so the nights after it wait for it: the order comes first.
+	x := among(c, &session{id: "s0000000000w1", name: "jump", profile: "wren"})
+	x.track.activity = working
+	if s := look(sleepNow); len(s) != 0 {
+		t.Fatalf("with wren's card at work: %v", s)
+	}
+	if s := look(sleepNow.Add(nightHold - time.Minute)); len(s) != 0 {
+		t.Fatalf("a minute before nightHold: %v", s)
+	}
+	if due(sleepNow.Add(nightHold-time.Minute), "robin") {
+		t.Error("robin was due while wren's card had held it back under nightHold")
+	}
+	// A card can work for hours: once it has held them nightHold, they go
+	// on, in their own order, rather than lose the night (10 Dec 2026).
+	if !due(sleepNow.Add(nightHold+time.Minute), "robin") {
+		t.Error("robin was not due once wren's card had held it back nightHold")
+	}
+	if s := look(sleepNow.Add(nightHold + time.Minute)); !slices.Equal(s, []string{"robin"}) {
+		t.Fatalf("after nightHold: %v", s)
+	}
+	slept("robin", night)
+	if s := look(sleepNow.Add(nightHold + 2*time.Minute)); !slices.Equal(s, []string{"owl"}) {
+		t.Fatalf("after robin: %v", s)
+	}
+	slept("owl", night)
+	// Wren's own night waits for its card however long it takes, and
+	// begins the moment the card is done.
+	if s := look(sleepNow.Add(nightHold + 3*time.Minute)); len(s) != 0 {
+		t.Fatalf("while wren's card is still at work: %v", s)
+	}
+	x.dead = true
+	if s := look(sleepNow.Add(nightHold + 4*time.Minute)); !slices.Equal(s, []string{"wren"}) {
+		t.Fatalf("once wren's card is done: %v", s)
+	}
+}
+
 func TestTheNightsGoInTheUsersOrderNamedAndArchAgentsAlike(t *testing.T) {
 	f := &cardOllama{reply: `{"lessons":[{"lesson":"Read a file before you edit it.","kinds":[1]}]}`}
 	srv := httptest.NewServer(f)
