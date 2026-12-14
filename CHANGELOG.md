@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.14.1](https://github.com/irie-people/irie/compare/v1.14.0...v1.14.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **core:** find a Linux tmux server by the name it gives itself ([f97a1bf](https://github.com/irie-people/irie/commit/f97a1bfce31cd3fd4430215b09399b02ceaa18a9))
+* **core:** give back the machine's turn before a lessons draft shows as ended ([2a782f3](https://github.com/irie-people/irie/commit/2a782f3aef5971a7a4de8ac21918f60d44274759))
+* **core:** keep new_tabs = "next" sessions in the order they started ([e4cc63c](https://github.com/irie-people/irie/commit/e4cc63c4009f688587ba87108606099fcd167781))
+* **filetx:** lock and sync on Windows too, so Irie for Windows builds again ([04d4dd7](https://github.com/irie-people/irie/commit/04d4dd72a196556374162992143c413085263cc4))
+* **raphael:** leave a cache folder's own block out of what a clean frees ([9c0d27a](https://github.com/irie-people/irie/commit/9c0d27a9359b8850e6307d72d4a460225f5d4a9c))
+* **rebrand:** leave the site's pages alone in a copy that has pruned their packages ([7f9a703](https://github.com/irie-people/irie/commit/7f9a703a1ea423b79b16ee85d0eb1b788e00edc7))
+* **rebrand:** write the copy's own site pages, so a renamed copy's checks pass ([dac7c56](https://github.com/irie-people/irie/commit/dac7c56088c57f4926946c2aed5f5e7b5494c0c7))
+* **tools:** name a landed pull request's changes in its merge, for release-please ([df2784b](https://github.com/irie-people/irie/commit/df2784b7dacec4e597a550f46e5213c67f47d344))
+* **vpn:** say where Mullvad VPN's app comes from when its CLI is missing ([794df6a](https://github.com/irie-people/irie/commit/794df6afba275ff04b804778d0784f280cea26f5))
+* **web:** give the web apps' tab rows the keys, name and focus of tabs ([f59f7cd](https://github.com/irie-people/irie/commit/f59f7cdb96b64b01dfaa7dc2d6d92af3afb783d5))
+
 ## [1.14.0](https://github.com/irie-people/irie/compare/v1.13.0...v1.14.0) (2026-12-14)
 
 
