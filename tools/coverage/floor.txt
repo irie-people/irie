@@ -48,7 +48,7 @@ internal/ledger 86 0
 internal/lessons 80 0
 internal/lid 68 0
 internal/localcouncil 79 0
-internal/localmodel 75 0
+internal/localmodel 76 0
 internal/lock 81 0
 internal/loginenv 88 0
 internal/mail 77 0
