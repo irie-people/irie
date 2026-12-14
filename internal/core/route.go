@@ -261,6 +261,9 @@ func (c *Core) localReady(name string, p config.Profile, probe bool) (need, budg
 	switch {
 	case m.Why != "":
 		return 0, 0, model + " " + m.Why, false
+	case m.Uncapped:
+		// The router picks on its own, and Irie never picks such a model.
+		return 0, 0, model + " runs on Ollama's MLX engine, whose memory " + brand.Name + " cannot cap", false
 	case !m.Fits:
 		return 0, 0, model + " is too big for this machine", false
 	case m.Loaded:

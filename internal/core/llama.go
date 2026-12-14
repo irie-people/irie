@@ -666,14 +666,14 @@ func (c *Core) llamaNote(name string, p config.Profile) string {
 	return strings.Join(parts, " · ")
 }
 
-// fitsNow is the best model of list, other than model, that an agent can
-// run on and the machine can hold now, with freed given back: the best one
-// Irie suggests, else the largest. "" when there is none.
+// fitsNow is the best model of list, other than model, that Irie may pick
+// and the machine can hold now, with freed given back: the best one Irie
+// suggests, else the largest. "" when there is none.
 func fitsNow(list []ipc.LocalModel, model string, m localmodel.Machine, freed int64, rank func(string) int) string {
 	free := m.Available + freed - localmodel.Reserve(m)
 	var ok []ipc.LocalModel
 	for _, x := range list {
-		if x.Name != model && runnable(x) && (x.Need <= free || x.Loaded) {
+		if x.Name != model && pickable(x) && (x.Need <= free || x.Loaded) {
 			ok = append(ok, x)
 		}
 	}

@@ -209,6 +209,7 @@ type (
 	SpawnResult       = ipc.SpawnResult
 	CompleteArgs      = ipc.CompleteArgs
 	CompleteResult    = ipc.CompleteResult
+	Unrunnable        = ipc.Unrunnable
 	PreflightArgs     = ipc.PreflightArgs
 	PreflightResult   = ipc.PreflightResult
 	LocalArgs         = ipc.LocalArgs

@@ -927,6 +927,15 @@ struct CompleteResult: Decodable {
     var items: [String]
     /// What each item runs and costs, for the + words.
     var notes: [String]?
+    /// The local models the + words name that no task can run on, each with
+    /// why: listed apart from the items, never to be picked.
+    var unrunnable: [Unrunnable]?
+}
+
+/// A local model no task can run on, and why (DESIGN §6.3).
+struct Unrunnable: Decodable {
+    var item: String
+    var note: String
 }
 
 struct ShowArgs: Encodable {
