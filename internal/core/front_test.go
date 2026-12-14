@@ -12,6 +12,7 @@ import (
 	"time"
 
 	irie "github.com/irie-people/irie/core"
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/event"
 	"github.com/irie-people/irie/internal/ipc"
@@ -186,7 +187,7 @@ func TestAPlainTaskGoesToTheOrchestratorAndOnAsTheUsersOwnWords(t *testing.T) {
 	if !strings.HasPrefix(id, "w") || len(id) != 13 {
 		t.Fatalf("the words' id %q", id)
 	}
-	if len(r.typed) != 1 || !strings.HasPrefix(r.typed[0], enki.id+": [front door] Words "+id+", from the task bar.") || !strings.Contains(r.typed[0], "irie ctl forward "+id+" SESSION|new") || !strings.HasSuffix(r.typed[0], "\n\nthe footer overlaps on phones") {
+	if len(r.typed) != 1 || !strings.HasPrefix(r.typed[0], enki.id+": [front door] Words "+id+", from the task bar.") || !strings.Contains(r.typed[0], brand.Slug+" ctl forward "+id+" SESSION|new") || !strings.HasSuffix(r.typed[0], "\n\nthe footer overlaps on phones") {
 		t.Fatalf("typed %q", r.typed)
 	}
 
@@ -359,7 +360,7 @@ func TestTheFrontDoorKeepsItsWordsThroughARestart(t *testing.T) {
 	if len(started) != 1 || started[0].Task != "check the build" {
 		t.Errorf("the words whose wait is over start: %+v", started)
 	}
-	if tells := r.tells(); len(tells) != 2 || !strings.Contains(tells[1].Text+tells[0].Text, "Irie restarted while “Check the Docs” was handed on") {
+	if tells := r.tells(); len(tells) != 2 || !strings.Contains(tells[1].Text+tells[0].Text, brand.Name+" restarted while “Check the Docs” was handed on") {
 		t.Errorf("tells %+v", tells)
 	}
 	b, err := os.ReadFile(filepath.Join(r.c.paths.State, frontFile))

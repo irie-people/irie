@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/irie-people/irie/internal/brand"
 )
 
 func TestAgents(t *testing.T) {
@@ -49,8 +51,8 @@ night_order = 5
 func TestAgentsRefused(t *testing.T) {
 	for body, want := range map[string]string{
 		"[agents.Wren]\nhome = \"~/A\"\n":                   "a named agent's name is lower case",
-		"[agents.teach]\nhome = \"~/A\"\n":                  "+teach is a word of Irie's own",
-		"[agents.claude]\nhome = \"~/A\"\n":                 "is one of Irie's own profiles",
+		"[agents.teach]\nhome = \"~/A\"\n":                  "+teach is a word of " + brand.Name + "'s own",
+		"[agents.claude]\nhome = \"~/A\"\n":                 "is one of " + brand.Name + "'s own profiles",
 		"[agents.wren]\n":                                   `agents.wren.home = "": must be a /… or ~/… path`,
 		"[agents.wren]\nhome = \"Agents/Wren\"\n":           "must be a /… or ~/… path",
 		"[agents.wren]\nhome = \"~/A\"\nnight = [\" \"]\n":  "its first word is the program to run",

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/council"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/sleep"
@@ -20,7 +21,7 @@ func TestANightJobRunsOnceANightInItsTurn(t *testing.T) {
 	asleep := func() (*ipc.ArchSleep, error) { return s, nil }
 	out := filepath.Join(t.TempDir(), "until")
 	var w bytes.Buffer
-	if err := sleepTurn(&w, dir, "mikael", []string{"sh", "-c", `echo "$IRIE_SLEEP_UNTIL" > "$0"`, out}, s, asleep); err != nil {
+	if err := sleepTurn(&w, dir, "mikael", []string{"sh", "-c", `echo "$` + brand.Env("SLEEP_UNTIL") + `" > "$0"`, out}, s, asleep); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(out); strings.TrimSpace(string(b)) != s.Until.Format(time.RFC3339) {
