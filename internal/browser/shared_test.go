@@ -246,18 +246,28 @@ func TestASessionsBrowserFollowsItsFreezeAndItsEnd(t *testing.T) {
 		t.Fatalf("after the thaw the tabs are still there: %d %q", code, text)
 	}
 
-	// The agent exits: its browser closes and its profile goes.
+	// The agent exits: its browser closes and its profile goes. Both happen
+	// beside the tick (Shared.Tick), the profile once the browser has gone.
 	agent.Process.Kill()
 	agent.Wait()
 	e.s.Tick(context.Background(), time.Now())
-	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pidA, 0) == nil; {
+	deadline := time.Now().Add(10 * time.Second)
+	for syscall.Kill(pidA, 0) == nil {
 		if time.Now().After(deadline) {
 			t.Fatal("session 1's browser still runs after its agent exited")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if _, err := os.Stat(filepath.Join(dirA, "browser")); !os.IsNotExist(err) {
-		t.Errorf("session 1's profile is still there: %v", err)
+	for {
+		_, err := os.Stat(filepath.Join(dirA, "browser"))
+		if os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("session 1's profile is still there: %v", err)
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if syscall.Kill(pidB, 0) != nil {
 		t.Error("session 2's browser closed with session 1's")
