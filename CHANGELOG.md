@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.15.0](https://github.com/irie-people/irie/compare/v1.14.1...v1.15.0) (2026-12-14)
+
+
+### Features
+
+* **demo:** film with every desktop in sight when the user asks ([5ffce51](https://github.com/irie-people/irie/commit/5ffce5107bf3025fe6c23844f26a4a6132da6eb5))
+* **local:** offer every local model when a jot is made, the ones no task can run on apart ([dee1a1e](https://github.com/irie-people/irie/commit/dee1a1e6120e9e8e4aa2a051de688c245e3a1aea))
+* **mac:** fork a session onto another agent and model from its card menu ([#73](https://github.com/irie-people/irie/issues/73)) ([174c2f7](https://github.com/irie-people/irie/commit/174c2f720396c18ea9cfa93b4b4dc97e5a40374a))
+* **mac:** offer Fable 5.2 in the new-task sheet and agent settings ([#65](https://github.com/irie-people/irie/issues/65)) ([0654f69](https://github.com/irie-people/irie/commit/0654f691c418a1ea8939e50ef92f138aa9321e15))
+* **mac:** show where a row of chips hides more, and keep the picked one in view ([10f5ad3](https://github.com/irie-people/irie/commit/10f5ad36131ddf32e90efa501523a4d5e4d3bd70))
+* **panes:** let :open show a file on the plugin card that opens it ([9742ced](https://github.com/irie-people/irie/commit/9742cedd35772dd77876199518466abe8bb7802b))
+* **panes:** show a plugin's web pane on a card beside a session ([9742ced](https://github.com/irie-people/irie/commit/9742cedd35772dd77876199518466abe8bb7802b))
+
+
+### Bug Fixes
+
+* **core:** a boost holds the others back only while it works, and what a held tool lets go comes out ([#70](https://github.com/irie-people/irie/issues/70)) ([026da63](https://github.com/irie-people/irie/commit/026da63d32ab9ad5af8825c36949c8213b067e1a))
+* **mac:** keep picked chips at their heavier width, so a pick moves nothing after it ([#67](https://github.com/irie-people/irie/issues/67)) ([10f5ad3](https://github.com/irie-people/irie/commit/10f5ad36131ddf32e90efa501523a4d5e4d3bd70))
+* **mac:** show Permissions for agents on a local model in Settings ([9742ced](https://github.com/irie-people/irie/commit/9742cedd35772dd77876199518466abe8bb7802b))
+
 ## [1.14.1](https://github.com/irie-people/irie/compare/v1.14.0...v1.14.1) (2026-12-14)
 
 
