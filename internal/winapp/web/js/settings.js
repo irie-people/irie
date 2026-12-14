@@ -4,7 +4,7 @@
 // as the core lists them, knowing none of them by name (docs/CORE.md §2,
 // 7 and 8).
 
-import { h, ICON } from '../shared/ui.js';
+import { h, ICON, tabList } from '../shared/ui.js';
 import { dialog, confirm, picker } from './menu.js';
 
 /** Puts kids in el in place of what it holds, leaving out null and false, as h() does. */
@@ -22,12 +22,15 @@ const get = (tree, key) => key.split('.').reduce((t, k) => (t == null ? undefine
 export function openSettings(ctx) {
   const tabs = [['general', 'General'], ['look', 'Appearance'], ['arch', 'Arch agents'], ['plugins', 'Plugins'], ['about', 'About']];
   let tab = 'general';
-  const bar = h('div', { class: 'set-tabs', role: 'tablist' });
-  const body = h('div', { class: 'set-body' });
+  // Each page reads the config first, so a key only moves among them,
+  // and Enter or Space opens one (tabList's manual).
+  const bar = tabList(h('div', { class: 'set-tabs', role: 'tablist', 'aria-label': 'Settings pages', 'aria-orientation': 'vertical' }), { manual: true });
+  const body = h('div', { class: 'set-body', id: 'set-body', role: 'tabpanel' });
   const d = dialog({ title: 'Settings', wide: true, content: h('div', { class: 'settings' }, bar, body), buttons: [{ label: 'Done', primary: true }] });
   const show = (t) => {
     tab = t;
-    fill(bar, ...tabs.map(([id, label]) => h('button', { role: 'tab', 'aria-selected': String(id === tab), text: label, onclick: () => show(id) })));
+    fill(bar, ...tabs.map(([id, label]) => h('button', { role: 'tab', id: 'set-tab-' + id, 'aria-controls': 'set-body', 'aria-selected': String(id === tab), text: label, onclick: () => show(id) })));
+    body.setAttribute('aria-labelledby', 'set-tab-' + t);
     fill(body, h('div', { class: 'set-hint' }, h('span', { class: 'spin-ring', html: ICON.ring }), ' Reading…'));
     const draw = { general, look, arch, plugins, about }[t];
     draw(ctx, body).catch((e) => fill(body, h('p', { class: 'set-problem', text: e.message })));

@@ -5,7 +5,7 @@
 // you in its terminal, or why it can't take a message now; in Term, keys
 // to press there too.
 
-import { h, ICON, actions, toast } from './ui.js';
+import { h, ICON, actions, toast, tabList } from './ui.js';
 import { md, esc } from './md.js';
 import * as L from './look.js';
 import { Stream, call } from './net.js';
@@ -153,7 +153,7 @@ export class SessionView {
     this.zenEl = h('div', { class: 'zen-calm', hidden: true });
     const modes = h('div', { class: 'modes on-dark' },
       h('span', { class: 'modes-side' }),
-      h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Show it as' }, this.browserBtn, this.termBtn),
+      tabList(h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Show it as' }, this.browserBtn, this.termBtn)),
       h('span', { class: 'modes-side end' }, this.zoomBtn));
     return h('section', { class: 'screen session', 'aria-label': 'Session' }, header, modes, this.detailsEl,
       h('div', { class: 'feed-wrap' }, this.scrollEl, this.pill, this.term.el), this.zenEl, this.bottomEl);
