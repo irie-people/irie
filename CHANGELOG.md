@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.14.0](https://github.com/irie-people/irie/compare/v1.13.0...v1.14.0) (2026-12-14)
+
+
+### Features
+
+* **agents:** give the user's plain tasks to their orchestrator first, and hand on their words by id ([5826345](https://github.com/irie-people/irie/commit/5826345d2670aa82b8d5bed2ce6004aec0ae7a8e))
+* **agents:** let an arch agent be a named agent with a night of its own ([66694ef](https://github.com/irie-people/irie/commit/66694efc5476595d67dd0e078050eff9d5400566))
+* **agents:** let the user move a request that came through the front door ([d623e0b](https://github.com/irie-people/irie/commit/d623e0b570491d647011b685351e96bbb6244c8a))
+* **agents:** put the arch agents in the user's order of the nights, and sleep again after the user comes back ([f7555f7](https://github.com/irie-people/irie/commit/f7555f7746353f0e61ace18f80925a60d827355e))
+* **agents:** run the user's named agents, with their nights, a fresh wake and their words ([ef6d726](https://github.com/irie-people/irie/commit/ef6d726b0cdac3bd5fdb34d0b45b138e9db0e3e1))
+* **agents:** sleep the named agents in the user's order, the first before the arch agents ([b95a026](https://github.com/irie-people/irie/commit/b95a0265f84fc6a429283faa83b6ccef00d9b591))
+* **arch:** let the arch agents sleep each night on local models, at no token cost ([f742b74](https://github.com/irie-people/irie/commit/f742b74f11079308b83930f21629dd991066a996))
+* **fork:** carry a conversation into a session on another harness as text ([822575e](https://github.com/irie-people/irie/commit/822575e32008e18c588d2be2b4bc39747e6e23eb))
+* **remote:** let the phone app's home screen link to a page of your own, from remote.link ([234b4d7](https://github.com/irie-people/irie/commit/234b4d789783b19f0d09df11a18e87f15eec4c45))
+* **remote:** serve the phone's setup page on the app's own port, and log failed handshakes ([9d6ac91](https://github.com/irie-people/irie/commit/9d6ac917d84299fa80d47010e2900d9f8efab6f2))
+* **sleep:** let a night job say not yet with exit 75, leaving its night unspent ([063775a](https://github.com/irie-people/irie/commit/063775ae5889176c7d241e43a6dac5c14ca7b438))
+
+
+### Bug Fixes
+
+* **agents:** a busy card stops holding back the nights after its own ([5a17dfc](https://github.com/irie-people/irie/commit/5a17dfc8e44a028a9059e399f03668f6535d38b4))
+* **agents:** keep the front door out of the orchestrator's night, and wake its resting card by day ([76169c5](https://github.com/irie-people/irie/commit/76169c580fafaabf649f10af63198e003899f892))
+* **agents:** name the product through brand at the front door, and claim words to hand on in one step ([6ffeed8](https://github.com/irie-people/irie/commit/6ffeed8df969511c683adec4d318a44a4e9cc10e))
+* **agents:** name the product through brand in the config's refusals, and give the wire the night's rest ([c49dbf9](https://github.com/irie-people/irie/commit/c49dbf92b3d81f5659be41f1f593d301244bfeba))
+* **agents:** read a night run by hand, and of a day's nights the one written last ([aaa0c6c](https://github.com/irie-people/irie/commit/aaa0c6c9d79157310a3dd55591b0e71d242952ff))
+* **arch:** keep the local council's model call out of the wire, which Windows links ([cbbac33](https://github.com/irie-people/irie/commit/cbbac33f3db2c310f2e2fc8929637a7ba42fd8be))
+* **config:** accept a named agent as spawn.default_profile ([d323da2](https://github.com/irie-people/irie/commit/d323da2f53be7702bc9a30019a7d217d8c2586d9))
+* **plugins:** leave a helper's status file out of its plugin's pin ([8ab4e0e](https://github.com/irie-people/irie/commit/8ab4e0e59e30a1a7fb7742fccd93a06a53e86f8c))
+* **remote:** keep js/zen.js in the phone app's offline copy, so it opens without its machine ([e3e2dc4](https://github.com/irie-people/irie/commit/e3e2dc4bf780290c07a416bf73070c140371b448))
+* **sleep:** let a card waiting on the user never hold a night ([ef6a8fb](https://github.com/irie-people/irie/commit/ef6a8fb355c842484ff575b788faa287fa723697))
+* **sleep:** make the arch agents sleep every night, trying again after a fault and before other night jobs ([5187d5c](https://github.com/irie-people/irie/commit/5187d5c80574bdd62661c82d7ed2a8db514157b8))
+* **sleep:** say the agents sleep whether the user is at the computer or not when trod.away is 0 ([605e395](https://github.com/irie-people/irie/commit/605e395c606ea2440435cf8d67ba503414e8de12))
+* **tools:** live.sh checks each agent's own process, not only its host ([5e0ac9a](https://github.com/irie-people/irie/commit/5e0ac9a55f2b5043a249f4224a66547546ae58ab))
+
 ## [1.13.0](https://github.com/irie-people/irie/compare/v1.12.0...v1.13.0) (2026-12-06)
 
 
