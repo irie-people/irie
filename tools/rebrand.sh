@@ -132,7 +132,12 @@ for want in "Name = \"$name\"" "Slug = \"$slug\"" "EnvPrefix = \"$env\"" 'Bar = 
 done
 sh tools/brand.sh --swift >mac/Sources/Irie/Brand.swift
 # The site's pages name the product, and their tests compare them with
-# this build's: write the copy's.
-go run ./tools/schools >/dev/null
-go run ./tools/charters >/dev/null
+# this build's: write the copy's, unless the copy has taken their
+# packages out (tools/prune), as Pesto has.
+if [ -d internal/schools ] && [ -d tools/schools ]; then
+	go run ./tools/schools >/dev/null
+fi
+if [ -d internal/founding ] && [ -d tools/charters ]; then
+	go run ./tools/charters >/dev/null
+fi
 sh tools/brand.sh
