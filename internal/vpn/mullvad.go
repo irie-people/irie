@@ -25,7 +25,15 @@ func init() {
 		Name:  "mullvad",
 		Title: "Mullvad VPN",
 		Get:   "https://mullvad.net/download",
-		find:  func(s Settings) (string, error) { return FindMullvad(s.CLI) },
+		find: func(s Settings) (string, error) {
+			bin, err := FindMullvad(s.CLI)
+			if err != nil && s.CLI == "" {
+				// Nowhere Irie looks: Find then says where its app
+				// comes from, as it does for every kind.
+				return "", errMissing
+			}
+			return bin, err
+		},
 		open: func(bin string, s Settings) (VPN, error) {
 			return Mullvad{Bin: bin, Timeout: s.Timeout}, nil
 		},
@@ -151,6 +159,9 @@ func ParseLockdown(out string) (bool, bool) {
 	return false, false
 }
 
+// mullvadPaths are where Mullvad's own packages put its CLI.
+var mullvadPaths = []string{"/usr/local/bin/mullvad", "/usr/bin/mullvad"}
+
 // FindMullvad returns the mullvad CLI: the configured one, else mullvad on
 // the PATH, else where Mullvad's own packages put it.
 func FindMullvad(configured string) (string, error) {
@@ -163,7 +174,7 @@ func FindMullvad(configured string) (string, error) {
 	if p, err := exec.LookPath("mullvad"); err == nil {
 		return p, nil
 	}
-	for _, p := range []string{"/usr/local/bin/mullvad", "/usr/bin/mullvad"} {
+	for _, p := range mullvadPaths {
 		if _, err := os.Stat(p); err == nil {
 			return p, nil
 		}
