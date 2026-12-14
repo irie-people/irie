@@ -117,6 +117,27 @@ func steadyBound(t *testing.T) time.Duration {
 	return 3 * time.Second
 }
 
+// stopLanded stops pid and waits until the stop has landed, saying
+// whether it showed. A stop lands when the process next runs, not when
+// kill returns, and Linux shows the process running until then: a stop
+// that had not landed was taken for one undone, and the next one then
+// stopped the core while the supervisor that continues it was stopped too,
+// each waiting on the other. So it waits until pid shows as stopped, or
+// for twice steadyEvery at most, long enough for Irie to have undone a
+// stop that never showed, as the core's supervisor does at once.
+func stopLanded(t *testing.T, name string, pid int) bool {
+	t.Helper()
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatalf("stop the %s: %v", name, err)
+	}
+	for end := time.Now().Add(2 * steadyEvery); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if p, err := proc.One(pid); err == nil && p.Stopped {
+			return true
+		}
+	}
+	return false
+}
+
 // TestIrieKeepsItsOwnProcessesRunning plays a chaos monkey: it stops each
 // of Irie's own processes in turn, the tmux server first, and kills the
 // core. Each runs again within moments, and the core answers.
@@ -126,15 +147,16 @@ func TestIrieKeepsItsOwnProcessesRunning(t *testing.T) {
 	bound := steadyBound(t)
 	for _, name := range []string{"server", "core's supervisor", "core", "sidebar supervisor", "sidebar"} {
 		pid := own[name]
-		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
-			t.Fatalf("stop the %s: %v", name, err)
+		if !stopLanded(t, name, pid) {
+			t.Logf("the %s ran again before its stop showed", name)
+		} else {
+			start := time.Now()
+			testutil.Eventually(t, bound, "the "+name+" stayed stopped", func() bool {
+				p, err := proc.One(pid)
+				return err == nil && !p.Stopped
+			})
+			t.Logf("the %s ran again after %s", name, time.Since(start).Round(time.Millisecond))
 		}
-		start := time.Now()
-		testutil.Eventually(t, bound, "the "+name+" stayed stopped", func() bool {
-			p, err := proc.One(pid)
-			return err == nil && !p.Stopped
-		})
-		t.Logf("the %s ran again after %s", name, time.Since(start).Round(time.Millisecond))
 		var r ipc.ListResult
 		testutil.Eventually(t, bound, "the core did not answer after the "+name+" was stopped", func() bool {
 			return c.call("list", nil, &r) == nil
