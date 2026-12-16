@@ -66,7 +66,7 @@ var reaches = map[string]Reach{
 
 	// What leaves Irie.
 	OpSpawn: ReachOutside, OpFork: ReachOutside, OpBench: ReachOutside, OpTool: ReachOutside,
-	OpMarkets: ReachOutside, OpInput: ReachOutside, OpSend: ReachOutside, OpContinue: ReachOutside,
+	OpMarkets: ReachOutside, OpInput: ReachOutside, OpSend: ReachOutside, OpForward: ReachOutside, OpReroute: ReachOutside, OpContinue: ReachOutside,
 	OpKeys: ReachOutside, OpStopSub: ReachOutside, OpMove: ReachOutside, OpPair: ReachOutside,
 	OpVPN: ReachOutside, OpAnon: ReachOutside, OpMail: ReachOutside, OpVariorum: ReachOutside,
 	OpRaphael: ReachOutside, OpDock: ReachOutside, OpTrod: ReachOutside,

@@ -72,7 +72,24 @@ type paneFile struct {
 	Icon    string `toml:"icon"`
 	Start   string `toml:"start"`
 	Remote  bool   `toml:"remote"`
+	// Opens are the endings of the files the pane opens, such as
+	// .excalidraw, and Open the page on its origin that shows one, with
+	// {path} where the file's path goes (cards.go).
+	Opens []string `toml:"opens"`
+	Open  string   `toml:"open"`
 }
+
+// The most endings a pane opens files by, and an ending's and an open
+// page's longest.
+const (
+	maxOpens    = 16
+	maxEnding   = 32
+	maxOpenPage = 300
+)
+
+// fileEnding is an ending a pane opens files by: a dot and lowercase
+// letters, digits, +, _ or -, once or more, such as .excalidraw or .tar.gz.
+var fileEnding = regexp.MustCompile(`^(\.[a-z0-9+_-]+)+$`)
 
 // Bundle is one of your bundles: plugins, or parts of them, that go on and
 // off together under one switch.
@@ -302,15 +319,63 @@ func panePart(p Plugin, id string, f paneFile) Part {
 	if why != "" {
 		return fails(why)
 	}
+	opens, page, why := paneOpens(f, w)
+	if why != "" {
+		return fails(why)
+	}
 	icon := strings.TrimSpace(f.Icon)
 	if !symbolName.MatchString(icon) {
 		icon = ""
 	}
 	start := line(f.Start, 500)
-	x.Summary = "A tab in the Mac app's right sidebar that shows " + w.page + ", with logins of its own that last."
+	x.Summary = "A tab in the Mac app's right sidebar, or a card beside a session, that shows " + w.page + ", with logins of its own that last."
+	x.Brings = append(x.Brings, "a card beside a session")
+	if len(opens) > 0 {
+		x.Summary += " It opens " + strings.Join(opens, ", ") + " files beside a session, as " + brand.Slug + " ctl open asks."
+	}
 	x.Pane = &ipc.PluginPane{Title: title, Icon: icon, Kind: ipc.PaneWeb, Address: w.page, Origin: w.origin, Remote: w.remote, Start: start}
+	x.opens, x.page = opens, page
 	x.check = func(_ Env, on bool) (bool, string) { return checkWebPane(w, start, on) }
 	return x
+}
+
+// paneOpens reads a pane's opens and open: the endings of the files it
+// opens, lowercase and each once, and the page on its origin that shows
+// one, with {path} where the file's path goes. What is wrong with them is
+// in a sentence, or "".
+func paneOpens(f paneFile, w web) ([]string, string, string) {
+	open := strings.TrimSpace(f.Open)
+	switch {
+	case len(f.Opens) == 0 && open == "":
+		return nil, "", ""
+	case len(f.Opens) == 0:
+		return nil, "", "open names the page that shows a file, and opens no ending: opens = [\".excalidraw\"] says which files the pane opens."
+	case open == "":
+		return nil, "", "opens names the files the pane opens, and open no page to show one: open = \"/?file={path}\" names it, with {path} where the file's path goes."
+	case len(f.Opens) > maxOpens:
+		return nil, "", fmt.Sprintf("opens has %d endings: a pane opens files by at most %d.", len(f.Opens), maxOpens)
+	}
+	var opens []string
+	for _, e := range f.Opens {
+		end := strings.ToLower(strings.TrimSpace(e))
+		if !fileEnding.MatchString(end) || len(end) > maxEnding {
+			return nil, "", "opens: " + strconv.Quote(e) + " isn't a file's ending: a dot and letters, digits, +, _ or -, such as .excalidraw."
+		}
+		if !slices.Contains(opens, end) {
+			opens = append(opens, end)
+		}
+	}
+	bad := "open = " + strconv.Quote(open) + " isn't a page on the pane's own address: it takes a path from /, with {path} once where the file's path goes, such as \"/?file={path}\"."
+	if !strings.HasPrefix(open, "/") || strings.HasPrefix(open, "//") || strings.Count(open, "{path}") != 1 || len(open) > maxOpenPage ||
+		strings.ContainsFunc(open, func(r rune) bool { return r <= ' ' || r == '\\' || r == 0x7f }) {
+		return nil, "", bad
+	}
+	// With a path in it, it is a page on the pane's origin.
+	u, err := url.Parse(w.origin + strings.Replace(open, "{path}", "x", 1))
+	if err != nil || u.User != nil || u.Scheme+"://"+u.Host != w.origin {
+		return nil, "", bad
+	}
+	return opens, open, ""
 }
 
 // web is a web pane's address: the page, the one origin it may load from,

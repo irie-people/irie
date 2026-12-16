@@ -106,6 +106,11 @@ const OpSend = "send"
 type SendArgs struct {
 	Session string `json:"session"`
 	Text    string `json:"text"`
+	// From is who sent it, when not the user: the session whose agent
+	// did, which irie ctl send gives from its environment, or a part of
+	// Irie's own. "" is the user's own words, which a named agent's night
+	// may learn from (DESIGN §4.25).
+	From string `json:"from,omitempty"`
 }
 
 // OpContinue is an addition to the ops of DESIGN §2.4: it types

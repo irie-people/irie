@@ -289,7 +289,7 @@ func TestPairOpensACodeTheGatewayTakes(t *testing.T) {
 		t.Errorf("link %q", r.Link)
 	}
 	for _, u := range r.URLs {
-		if !strings.HasPrefix(u, "http://") || !strings.HasSuffix(u, ":7386/") {
+		if !strings.HasPrefix(u, "http://") || !strings.HasSuffix(u, ":7387/") {
 			t.Errorf("setup URL %q", u)
 		}
 	}

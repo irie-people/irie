@@ -187,3 +187,20 @@ func TestListen(t *testing.T) {
 		t.Errorf("ran %q", b)
 	}
 }
+
+// TestAMissingMullvadSaysWhereItsAppComesFrom: with Mullvad VPN's CLI
+// nowhere Irie looks, the VPN says where its app comes from, as every kind
+// does; a configured CLI that isn't there is named by its setting.
+func TestAMissingMullvadSaysWhereItsAppComesFrom(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	old := mullvadPaths
+	mullvadPaths = nil
+	t.Cleanup(func() { mullvadPaths = old })
+	k, _ := KindOf("mullvad")
+	if _, err := k.Find(Settings{Provider: "mullvad"}); err == nil || !strings.Contains(err.Error(), "https://mullvad.net/download") {
+		t.Errorf("nowhere: %v", err)
+	}
+	if _, err := k.Find(Settings{Provider: "mullvad", CLI: filepath.Join(t.TempDir(), "mullvad")}); err == nil || !strings.Contains(err.Error(), "vpn.mullvad") {
+		t.Errorf("configured but not there: %v", err)
+	}
+}

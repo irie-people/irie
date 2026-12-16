@@ -21,6 +21,8 @@ A part brings a pane by saying so: `ipc.Pane` on the part, with an `id`, a `titl
 
 The tab keeps its page while you go to another tab and back, with its scroll and a half-filled form. Its web view goes when its plugin goes off. Like every tab, a pane never opens or comes forward by itself.
 
+A web pane also shows on a card of the panes beside a session (added 2026-12-06), in a web view of the card's own with its plugin's logins: View › New Pane lists each, a blank card takes 1 to 9 for them, and `irie ctl card PANE` asks for one. A pane that names the files it opens (§2) shows such a file on its card, at the page for it, when `irie ctl open FILE` sends it, as a drawing on an Excalidraw card. The card keeps the page it is on across launches.
+
 ## 2. Manifests
 
 `~/.config/irie/plugins/NAME.toml`, where NAME is lower-case words joined by hyphens, is a plugin named NAME:
@@ -34,7 +36,11 @@ title = "Invoices"                    # the tab's name; the plugin's title when 
 address = "http://127.0.0.1:8080/"    # the page, on this Mac unless remote = true
 icon = "doc.text"                     # an SF Symbols name; a globe when left out
 start = "cd ~/code/invoices && make serve"   # shown when nothing answers; never run
+opens = [".invoice"]                  # optional: the endings of the files it opens
+open = "/open?file={path}"            # the page that shows one: {path} is the file's path, escaped
 ```
+
+With `opens` and `open`, `irie ctl open /home/alice/May.invoice` shows the file on the pane's card, at `http://127.0.0.1:8080/open?file=%2Fhome%2Falice%2FMay.invoice`, and the app behind the pane reads the file; `irie ctl open --code` keeps the code card.
 
 A manifest is data: Irie reads it and runs nothing from it, but a helper's program once you turn its plugin on: a `[helpers.<id>]` table names a program of yours that Irie keeps running in a window of its own, a status file it keeps and a file to open, and the right sidebar's Helpers tab shows it (DESIGN §4.17).
 
@@ -92,6 +98,7 @@ Each line is a plugin's name or a part of one, `PLUGIN.PART`. The bundle's switc
 - **Settings › Plugins:** each bundle first, with its one switch and a row for each of its plugins, then Irie's plugins, then yours, each with its manifest's path.
 - **The Plugins menu:** each bundle's switch, then each plugin's, as now. A pane's part has Show in Right Sidebar.
 - **View › Right Sidebar** lists the panes after Irie's own tabs.
+- **The panes beside a session:** View › New Pane lists each web pane, a blank card takes 1 to 9 for them, and `irie ctl card PANE` and `irie ctl open FILE` ask for one (§1).
 - **`irie plugins`** and `:plugins` print the bundles first. `irie plugins on|off NAME [PART]` takes a bundle's name too.
 - **The `plugins` op** answers with `bundles`, and takes `bundle` with `on`.
 
@@ -107,7 +114,7 @@ Each line is a plugin's name or a part of one, `PLUGIN.PART`. The bundle's switc
 
 ## 7. Not yet
 
-- A pane's own window, or a zoom over the terminal, for an app that wants more room than the sidebar has.
+- A pane's own window. A card beside a session (§1) gives an app that wants more room than the sidebar the panes' room, over the terminal if need be.
 - Forget a pane's logins from Settings (`WKWebsiteDataStore.remove(forIdentifier:)`).
 - Plugins from a repository of their own, pinned to a commit (DESIGN §4.17, Later).
 - The terminal sidebar and the phone list plugins and bundles but draw no panes. The phone reaches the web panes that `remote.panes` names instead, each at an address of its own, in Safari or on its Home Screen ([PHONE.md](../PHONE.md) §2.2), not inside Irie's app.

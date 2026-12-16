@@ -47,6 +47,7 @@ A key of the terminal stays the agent's: in the terminal, the app's own keys hav
 | Ctrl+Z, Ctrl+Y (outside the terminal) | Undo, redo |
 | Alt+Shift+↑ ↓ | Move the selected card up or down |
 | Ctrl+Alt+1 to 9 | Show that space |
+| ← →, Home, End | Along a row of tabs, List and Repo or the spaces, showing the one reached; each row is one stop for Tab. In Settings, ↑ ↓ go along its pages and Enter opens one |
 | Ctrl+C, Ctrl+V | Copy what is selected (Ctrl+C is the agent's while nothing is), paste |
 | Drag, Shift+drag | Select in tmux, which copies as you let go; or in the terminal itself |
 | Ctrl+=, Ctrl+-, Ctrl+0, Ctrl+wheel | The terminal's text bigger, smaller, the default |

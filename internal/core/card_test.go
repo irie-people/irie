@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -183,5 +184,106 @@ func TestACodeCardCarriesItsFile(t *testing.T) {
 	b, _ = json.Marshal(next())
 	if string(b) != `{"t":"card","id":"s0000000000c2","kind":"code"}` {
 		t.Errorf("on the wire: %s", b)
+	}
+}
+
+// TestAPluginCardShowsItsWebPane: a plugin's card names its web pane and
+// the page it opens; `irie ctl open` sends a file a web pane opens to that
+// pane's card, at the page for the file, and any other file to the code
+// card, as it does while the plugin is off; and what can't show says why.
+func TestAPluginCardShowsItsWebPane(t *testing.T) {
+	c := bareCore(t, config.Default())
+	if err := os.MkdirAll(c.paths.Plugins(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "title = \"Drawings\"\n\n[panes.drawings]\naddress = \"http://127.0.0.1:8686/\"\nopens = [\".excalidraw\"]\nopen = \"/?file={path}\"\n"
+	if err := os.WriteFile(filepath.Join(c.paths.Plugins(), "drawings.toml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x := &session{id: "s0000000000c3", name: "sketch"}
+	c.mu.Lock()
+	c.sessions[x.id] = x
+	c.mu.Unlock()
+	raw, _ := json.Marshal(ipc.SubscribeArgs{View: ipc.ViewApp})
+	frames, cancel, err := c.Subscribe(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	next := func() ipc.Frame {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case f := <-frames:
+				if f.T == ipc.FrameCard {
+					return f
+				}
+			case <-deadline:
+				t.Fatal("the app got no card frame")
+			}
+		}
+	}
+
+	if err := c.cardOp(ipc.CardArgs{Session: x.id, Kind: ipc.CardPlugin, Pane: "drawings"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(next())
+	if string(b) != `{"t":"card","id":"s0000000000c3","kind":"plugin","pane":"drawings.drawings","address":"http://127.0.0.1:8686/"}` {
+		t.Errorf("on the wire: %s", b)
+	}
+
+	dir := t.TempDir()
+	drawing := filepath.Join(dir, "Hall plan.excalidraw")
+	gofile := filepath.Join(dir, "main.go")
+	for _, p := range []string{drawing, gofile} {
+		if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.cardOp(ipc.CardArgs{Session: x.id, Kind: "code", Path: drawing, Line: 3, Pick: true}); err != nil {
+		t.Fatal(err)
+	}
+	f := next()
+	if want := "http://127.0.0.1:8686/?file=" + strings.ReplaceAll(url.QueryEscape(drawing), "+", "%20"); f.Kind != ipc.CardPlugin || f.Pane != "drawings.drawings" || f.Address != want || f.Path != "" || f.Line != 0 {
+		t.Errorf("a drawing picked: %+v, want its page %s", f, want)
+	}
+	if err := c.cardOp(ipc.CardArgs{Session: x.id, Kind: "code", Path: gofile, Line: 3, Pick: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f := next(); f.Kind != "code" || f.Path != gofile || f.Line != 3 || f.Pane != "" {
+		t.Errorf("a Go file picked: %+v", f)
+	}
+	if err := c.cardOp(ipc.CardArgs{Session: x.id, Kind: "code", Path: drawing}); err != nil {
+		t.Fatal(err)
+	}
+	if f := next(); f.Kind != "code" || f.Path != drawing {
+		t.Errorf("a drawing on the code card, as --code asks: %+v", f)
+	}
+
+	for name, a := range map[string]ipc.CardArgs{
+		"no such pane":           {Kind: ipc.CardPlugin, Pane: "nope"},
+		"a file it doesn't open": {Kind: ipc.CardPlugin, Pane: "drawings", Path: gofile},
+		"a missing drawing":      {Kind: ipc.CardPlugin, Pane: "drawings", Path: filepath.Join(dir, "gone.excalidraw")},
+		"a missing drawing too":  {Kind: "code", Path: filepath.Join(dir, "gone.excalidraw"), Pick: true},
+	} {
+		a.Session = x.id
+		if err := c.cardOp(a); err == nil || code(err) != ipc.CodeBadArgs {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	// Turned off, its card waits, and its files open as code.
+	cfg := *c.cfg()
+	cfg.Plugins.Manifests = map[string]bool{"drawings": false}
+	c.useConfig(cfg)
+	if err := c.cardOp(ipc.CardArgs{Session: x.id, Kind: ipc.CardPlugin, Pane: "drawings"}); err == nil || !strings.Contains(err.Error(), "is off") {
+		t.Errorf("off: %v", err)
+	}
+	if err := c.cardOp(ipc.CardArgs{Session: x.id, Kind: "code", Path: drawing, Pick: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f := next(); f.Kind != "code" || f.Path != drawing {
+		t.Errorf("a drawing picked while its plugin is off: %+v", f)
 	}
 }

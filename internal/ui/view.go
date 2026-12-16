@@ -376,9 +376,13 @@ func cost(s ipc.Session) string {
 
 // routed says how a session was routed and rated (DESIGN §6.4): "small→local",
 // "↳ delegated", "rated good"; its tutor mode, "teach mode"
-// (docs/proposals/learning.md); and its compartment, "anon acme" (§4.16).
+// (docs/proposals/learning.md); its compartment, "anon acme" (§4.16); and
+// first the named agent it runs as, "⚒️ Wren" (§4.25).
 func routed(s ipc.Session) string {
 	var parts []string
+	if s.As != "" {
+		parts = append(parts, s.As)
+	}
 	if s.Anon != "" {
 		parts = append(parts, "anon "+s.Anon)
 	}

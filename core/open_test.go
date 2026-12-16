@@ -36,7 +36,8 @@ func TestSplitFilePos(t *testing.T) {
 }
 
 // :open FILE[:LINE[:COL]] opens a file on the selected session's code
-// card: a relative name is the session's folder's, ~/ the home folder's,
+// card, or the card of a plugin's web pane that opens it, as the core
+// picks: a relative name is the session's folder's, ~/ the home folder's,
 // and a trailing line splits off unless the name as given is a file.
 func TestOpenShowsAFileBesideTheSelectedSession(t *testing.T) {
 	v := view()
@@ -48,14 +49,14 @@ func TestOpenShowsAFileBesideTheSelectedSession(t *testing.T) {
 		text, session string
 		want          CardArgs
 	}{
-		{":open main.go", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/code/web-login/main.go"}},
-		{":open internal/core/pane.go:12", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/code/web-login/internal/core/pane.go", Line: 12}},
-		{":open ./a/../b.go:3:9", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/code/web-login/b.go", Line: 3, Col: 9}},
-		{":open odd:3", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/code/web-login/odd:3"}},
-		{":open ~/notes.md", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/notes.md"}},
-		{":open /etc/hosts:2", "s2", CardArgs{Session: "s2", Kind: "code", Path: "/etc/hosts", Line: 2}},
+		{":open main.go", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/code/web-login/main.go", Pick: true}},
+		{":open internal/core/pane.go:12", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/code/web-login/internal/core/pane.go", Line: 12, Pick: true}},
+		{":open ./a/../b.go:3:9", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/code/web-login/b.go", Line: 3, Col: 9, Pick: true}},
+		{":open odd:3", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/code/web-login/odd:3", Pick: true}},
+		{":open ~/notes.md", "s1", CardArgs{Session: "s1", Kind: "code", Path: "/home/alice/notes.md", Pick: true}},
+		{":open /etc/hosts:2", "s2", CardArgs{Session: "s2", Kind: "code", Path: "/etc/hosts", Line: 2, Pick: true}},
 		// A session without a folder reads from home.
-		{":open todo.txt", "s3", CardArgs{Session: "s3", Kind: "code", Path: "/home/alice/todo.txt"}},
+		{":open todo.txt", "s3", CardArgs{Session: "s3", Kind: "code", Path: "/home/alice/todo.txt", Pick: true}},
 	} {
 		st, err := Read(InputArgs{Text: c.text, Session: c.session}, v)
 		if err != nil {

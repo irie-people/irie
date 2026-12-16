@@ -66,6 +66,10 @@ type (
 	FoundingDoc       = ipc.FoundingDoc
 	FoundingBlock     = ipc.FoundingBlock
 	FoundingHit       = ipc.FoundingHit
+	ForwardArgs       = ipc.ForwardArgs
+	ForwardResult     = ipc.ForwardResult
+	RerouteArgs       = ipc.RerouteArgs
+	RerouteResult     = ipc.RerouteResult
 	Group             = ipc.Group
 	GroupArgs         = ipc.GroupArgs
 	GroupResult       = ipc.GroupResult
@@ -147,6 +151,9 @@ type (
 	TrodArgs          = ipc.TrodArgs
 	TrodHand          = ipc.TrodHand
 	ArchResult        = ipc.ArchResult
+	ArchSleep         = ipc.ArchSleep
+	SleepTurn         = ipc.SleepTurn
+	Sleeper           = ipc.Sleeper
 	ArchAgent         = ipc.ArchAgent
 	ArchAction        = ipc.ArchAction
 	ArchItem          = ipc.ArchItem
@@ -175,6 +182,7 @@ type (
 	Subs              = ipc.Subs
 	Teammate          = ipc.Teammate
 	Header            = ipc.Header
+	Link              = ipc.Link
 	Boost             = ipc.Boost
 	Load              = ipc.Load
 	Window            = ipc.Window
@@ -201,6 +209,7 @@ type (
 	SpawnResult       = ipc.SpawnResult
 	CompleteArgs      = ipc.CompleteArgs
 	CompleteResult    = ipc.CompleteResult
+	Unrunnable        = ipc.Unrunnable
 	PreflightArgs     = ipc.PreflightArgs
 	PreflightResult   = ipc.PreflightResult
 	LocalArgs         = ipc.LocalArgs
@@ -362,6 +371,7 @@ const (
 	RestMemory           = ipc.RestMemory
 	RestYou              = ipc.RestYou
 	RestRestore          = ipc.RestRestore
+	RestNight            = ipc.RestNight
 	OpConversation       = ipc.OpConversation
 	FrameConversation    = ipc.FrameConversation
 	ItemUser             = ipc.ItemUser
@@ -392,6 +402,9 @@ const (
 	DockStateExited      = ipc.DockStateExited
 	DockStateReady       = ipc.DockStateReady
 	OpFounding           = ipc.OpFounding
+	OpForward            = ipc.OpForward
+	ForwardTo            = ipc.ForwardTo
+	OpReroute            = ipc.OpReroute
 	OpGroup              = ipc.OpGroup
 	GroupList            = ipc.GroupList
 	GroupNew             = ipc.GroupNew
@@ -407,6 +420,7 @@ const (
 	InputAnswered        = ipc.InputAnswered
 	InputRan             = ipc.InputRan
 	InputAsked           = ipc.InputAsked
+	InputSent            = ipc.InputSent
 	MaxMessage           = ipc.MaxMessage
 	OpJammin             = ipc.OpJammin
 	JamLook              = ipc.JamLook
@@ -523,6 +537,7 @@ const (
 	OpPane               = ipc.OpPane
 	OpCard               = ipc.OpCard
 	CardFileMax          = ipc.CardFileMax
+	CardPlugin           = ipc.CardPlugin
 	OpSizes              = ipc.OpSizes
 	SizeMax              = ipc.SizeMax
 	OpPeers              = ipc.OpPeers

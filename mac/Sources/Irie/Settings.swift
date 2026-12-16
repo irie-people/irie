@@ -1151,16 +1151,18 @@ private struct AgentSettings: View {
 }
 
 /// One profile's model, effort and permissions. A Claude Code profile takes
-/// them; a local one picks its model from the local server, and a generic
-/// one is set in the file.
+/// them; a local one names its model on the local server and takes
+/// permissions, since its Claude Code asks as any does (the core passes the
+/// mode to both, internal/harness/claude); a generic one is set in the file.
 private struct ProfileEditor: View {
     @ObservedObject var model: SettingsModel
     let name: String
     let profile: CoreConfig.Profile
 
     /// Claude Code's models by their full names.
-    private static let models = [("Fable 5.1", "claude-fable-5-1"), ("Opus 5.5", "claude-opus-5-5"),
-                                 ("Sonnet 5.5", "claude-sonnet-5-5"), ("Haiku 5.5", "claude-haiku-5-5")]
+    private static let models = [("Fable 5.2", "claude-fable-5-2"), ("Fable 5.1", "claude-fable-5-1"),
+                                 ("Opus 5.5", "claude-opus-5-5"), ("Sonnet 5.5", "claude-sonnet-5-5"),
+                                 ("Haiku 5.5", "claude-haiku-5-5")]
     /// `claude --effort`'s levels.
     private static let efforts = ["low", "medium", "high", "xhigh", "max"]
     /// `claude --permission-mode`'s modes.
@@ -1177,6 +1179,7 @@ private struct ProfileEditor: View {
             LabeledContent("Runs") { Text("Claude Code on a local model").foregroundStyle(.secondary) }
             CommitField(title: "Model", prompt: "the one \(Brand.slug) setup local chose",
                         value: model.bind(profile: name, profile, \.model, "model"))
+            permissions
         } else {
             Picker("Model", selection: model.bind(profile: name, profile, \.model, "model")) {
                 Text("Claude Code’s default").tag("")
@@ -1191,12 +1194,18 @@ private struct ProfileEditor: View {
                     Text(e == "xhigh" ? "Extra high" : e.prefix(1).uppercased() + e.dropFirst()).tag(e)
                 }
             }
-            Picker("Permissions", selection: model.bind(profile: name, profile, \.permissionMode, "permission_mode")) {
-                Text("Claude Code’s default").tag("")
-                ForEach(Self.modes, id: \.1) { m in Text(m.0).tag(m.1) }
-                if !profile.permissionMode.isEmpty, !Self.modes.contains(where: { $0.1 == profile.permissionMode }) {
-                    Text(profile.permissionMode).tag(profile.permissionMode)
-                }
+            permissions
+        }
+    }
+
+    /// `claude --permission-mode`, for a Claude Code profile on Claude or on
+    /// a local model.
+    private var permissions: some View {
+        Picker("Permissions", selection: model.bind(profile: name, profile, \.permissionMode, "permission_mode")) {
+            Text("Claude Code’s default").tag("")
+            ForEach(Self.modes, id: \.1) { m in Text(m.0).tag(m.1) }
+            if !profile.permissionMode.isEmpty, !Self.modes.contains(where: { $0.1 == profile.permissionMode }) {
+                Text(profile.permissionMode).tag(profile.permissionMode)
             }
         }
     }

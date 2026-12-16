@@ -91,6 +91,27 @@ struct Session: Codable, Identifiable, Equatable {
     }
 }
 
+/// Forks an open session's context into a new session that carries it on
+/// from a point of it, to run on another agent and model (DESIGN §4.13).
+/// Profile and Model pick who runs the fork; with neither, it runs as its
+/// source did. At names a turn, a tag or a commit; empty forks the newest.
+struct ForkArgs: Encodable {
+    var session: String
+    var at: String?
+    var task: String?
+    var name: String?
+    var profile: String?
+    var model: String?
+    var here: Bool?
+}
+
+/// The fork's new session, and the commit and turn it carries on from.
+struct ForkResult: Decodable {
+    var session: Session
+    var from: String
+    var turn: Int
+}
+
 /// A session's prompt-cache rebuilds, today and this week, at list price
 /// (DESIGN §6.3). The core writes the card's words, "$4.10 today: woke cold 3
 /// times", once today's cost usage.rebuild_card.
@@ -276,11 +297,14 @@ struct Frame: Decodable {
     var notepad: Notepad?
     /// A card frame: show a card of this kind beside the session id
     /// (Rolodex.swift, `irie ctl card`); for a code card, the file to open
-    /// on it and the line and column to go to (`irie ctl open`).
+    /// on it and the line and column to go to (`irie ctl open`); for a
+    /// plugin's card, its web pane and the page of it to open.
     var kind: String?
     var path: String?
     var line: Int?
     var col: Int?
+    var pane: String?
+    var address: String?
 }
 
 /// What a snapshot says besides its rows.
@@ -903,6 +927,15 @@ struct CompleteResult: Decodable {
     var items: [String]
     /// What each item runs and costs, for the + words.
     var notes: [String]?
+    /// The local models the + words name that no task can run on, each with
+    /// why: listed apart from the items, never to be picked.
+    var unrunnable: [Unrunnable]?
+}
+
+/// A local model no task can run on, and why (DESIGN §6.3).
+struct Unrunnable: Decodable {
+    var item: String
+    var note: String
 }
 
 struct ShowArgs: Encodable {

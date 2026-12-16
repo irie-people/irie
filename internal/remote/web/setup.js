@@ -6,7 +6,8 @@
     document.getElementById('elsewhere').hidden = false;
     document.getElementById('here').textContent = location.href.replace(/[?#].*$/, '');
   }
-  var https = 'https://' + location.hostname + ':7387/';
+  // The app is at this page's own address, over https; setup.json says so too.
+  var https = 'https://' + location.host + '/';
   function use(c) {
     if (c.name) {
       document.getElementById('name').textContent = c.name;

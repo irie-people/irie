@@ -152,7 +152,7 @@ func TestDefaultsMatchDesign(t *testing.T) {
 	if want := (Arch{
 		Mikael:  Mikael{On: true, Door: true, Good: []string{}},
 		Gabriel: Gabriel{On: true, Outside: true, Away: 5 * time.Minute, Word: 10 * time.Minute, Heavy: 50, Spare: GabrielSpare(), Boost: time.Hour, Guard: true, Tune: true},
-		Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true},
+		Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true, Lessons: true},
 		Raguel:  Raguel{On: true, Every: 0, Plans: 5, Folder: ""},
 	}); !reflect.DeepEqual(c.Arch, want) {
 		t.Errorf("arch = %+v, want %+v", c.Arch, want)
@@ -956,11 +956,11 @@ func TestArchGabrielFromTheFile(t *testing.T) {
 }
 
 func TestArchRaguelFromTheFile(t *testing.T) {
-	c, err := Load(writeFile(t, "[arch.raguel]\nevery = \"168h\"\nplans = 3\nfolder = \"~/Notes/Council\"\n"))
+	c, err := Load(writeFile(t, "[arch.raguel]\nevery = \"168h\"\nplans = 3\nfolder = \"~/Notes/Council\"\nlocal = true\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Raguel{On: true, Every: 168 * time.Hour, Plans: 3, Folder: "~/Notes/Council"}); c.Arch.Raguel != want {
+	if want := (Raguel{On: true, Every: 168 * time.Hour, Plans: 3, Folder: "~/Notes/Council", Local: true}); c.Arch.Raguel != want {
 		t.Errorf("arch.raguel = %+v, want %+v", c.Arch.Raguel, want)
 	}
 	// +raguel runs as him, on Opus at high effort.
@@ -1060,6 +1060,26 @@ func TestFallbackModel(t *testing.T) {
 	}
 }
 
+// TestRemoteLink: remote.link is a page the phone app's home screen links
+// to, which must be an http or https address.
+func TestRemoteLink(t *testing.T) {
+	c, err := Load(writeFile(t, "[remote]\nlink = \"https://example.com/links/\"\nlink_label = \"Alice's links\"\n"))
+	if err != nil || c.Remote.Link != "https://example.com/links/" || c.Remote.LinkLabel != "Alice's links" {
+		t.Fatalf("remote.link = %q, %q, %v", c.Remote.Link, c.Remote.LinkLabel, err)
+	}
+	for body, want := range map[string]string{
+		"[remote]\nlink = \"javascript:alert(1)\"\n":                          "must be an http or https address",
+		"[remote]\nlink = \"example.com/links/\"\n":                           "must be an http or https address",
+		"[remote]\nlink = \"https:///links/\"\n":                              "must be an http or https address",
+		"[remote]\nlink = \"https://example.com/\"\nlink_label = \"a\\nb\"\n": "must be one line of at most 20 characters",
+		"[remote]\nlink_label = \"Alice's links and more\"\n":                 "must be one line of at most 20 characters",
+	} {
+		if _, err := Load(writeFile(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", body, err, want)
+		}
+	}
+}
+
 // TestRemotePanes: remote.panes names the panes phones reach, each at a
 // port of its own that isn't the phone app's or another pane's.
 func TestRemotePanes(t *testing.T) {
@@ -1067,12 +1087,17 @@ func TestRemotePanes(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(c.Remote.Panes, map[string]int{"invoices.invoices": 7390, "shop-front.till": 7391}) {
 		t.Fatalf("remote.panes = %v, %v", c.Remote.Panes, err)
 	}
+	// The phone app has one port: the one below it, its setup page's
+	// until December 2026, is free for a pane.
+	if c, err := Load(writeFile(t, "[remote.panes]\n\"invoices.invoices\" = 7386\n")); err != nil || c.Remote.Panes["invoices.invoices"] != 7386 {
+		t.Errorf("a pane on the port below the app's: %v, %v", c.Remote.Panes, err)
+	}
 	for body, want := range map[string]string{
 		"[remote.panes]\ninvoices = 7390\n":                                     `"invoices" isn't a pane's id`,
 		"[remote.panes]\n\"Invoices.invoices\" = 7390\n":                        `"Invoices.invoices" isn't a pane's id`,
 		"[remote.panes]\n\"invoices.invoices\" = 80\n":                          `remote.panes."invoices.invoices" = 80: must be a port from 1024`,
 		"[remote.panes]\n\"invoices.invoices\" = 7387\n":                        "the phone app has that port",
-		"[remote]\nport = 7500\n[remote.panes]\n\"invoices.invoices\" = 7499\n": "the phone app has that port",
+		"[remote]\nport = 7500\n[remote.panes]\n\"invoices.invoices\" = 7500\n": "the phone app has that port",
 		"[remote.panes]\n\"a.a\" = 7390\n\"b.b\" = 7390\n":                      `remote.panes."b.b" = 7390: a.a has that port too`,
 	} {
 		if _, err := Load(writeFile(t, body)); err == nil || !strings.Contains(err.Error(), want) {

@@ -21,8 +21,11 @@ struct NewTaskSheet: View {
     @State private var tutor = ""
     @FocusState private var textFocused: Bool
 
-    /// The aliases Claude Code's `--model` takes for its latest models.
-    private static let models = [("Fable", "fable"), ("Opus", "opus"), ("Sonnet", "sonnet")]
+    /// The aliases Claude Code's `--model` takes for its latest models, and
+    /// Fable 5.2 by its full name. `fable` is Fable 5.2 on the Anthropic
+    /// API, but Fable 5 through a Claude apps gateway, and the model
+    /// `ANTHROPIC_DEFAULT_FABLE_MODEL` names wherever that is set.
+    private static let models = [("Fable", "fable"), ("Fable 5.2", "claude-fable-5-2"), ("Opus", "opus"), ("Sonnet", "sonnet")]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -48,10 +51,19 @@ struct NewTaskSheet: View {
                 }
                 GridRow {
                     label("Agent")
-                    Picker("Agent", selection: $agent) {
+                    Picker("Agent", selection: agentChoice) {
                         Text("The default agent").tag("")
                         ForEach(store.agents) { a in
                             Text(a.note.isEmpty ? a.name : "\(a.name) · \(a.note)").tag(a.name)
+                        }
+                        // Every local model shows: those no task can run on
+                        // apart, with why, never to be picked (DESIGN §6.3).
+                        if !store.unrunnable.isEmpty {
+                            Section("Can’t run a task") {
+                                ForEach(store.unrunnable) { a in
+                                    Text("\(a.name) · \(a.note)").tag(a.name).disabled(true)
+                                }
+                            }
                         }
                     }
                     .labelsHidden()
@@ -66,7 +78,7 @@ struct NewTaskSheet: View {
                     .labelsHidden()
                     .frame(maxWidth: 200)
                     .disabled(!modelApplies)
-                    .help(modelApplies ? "Runs this task on the latest model of that name" : "This agent picks its own model")
+                    .help(modelApplies ? "Runs this task on that model. Fable, Opus and Sonnet are the latest of each." : "This agent picks its own model")
                 }
                 if store.canTutor {
                     GridRow {
@@ -134,6 +146,14 @@ struct NewTaskSheet: View {
         var out = store.repoNames
         if !repo.isEmpty, !out.contains(repo) { out.insert(repo, at: 0) }
         return out
+    }
+
+    /// The agent menu's selection, which never takes a model no task can run
+    /// on, should the menu let one be chosen.
+    private var agentChoice: Binding<String> {
+        Binding(get: { agent }, set: { name in
+            if !store.unrunnable.contains(where: { $0.name == name }) { agent = name }
+        })
     }
 
     /// A model applies to a Claude Code profile, and only when the core takes

@@ -2,6 +2,7 @@
 package claude
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,15 @@ func (Harness) Launch(p config.Profile, s harness.Spawn) ([]string, map[string]s
 	argv = append(argv, "--session-id", s.VendorID)
 	if s.Probe.Flags["--name"] && s.Name != "" {
 		argv = append(argv, "--name", s.Name)
+	}
+	// A session that starts with no task, as a named agent's card wakes
+	// into a new conversation after its night (DESIGN §4.25), waits for
+	// input, and keeps the task it was first given in its file.
+	if s.Task == "" {
+		if p.SDK {
+			return sdkArgv(s, argv, false), env, files, nil
+		}
+		return argv, env, files, nil
 	}
 	files[TaskFile] = []byte(s.Task)
 	if p.SDK {
@@ -147,6 +157,9 @@ func base(p config.Profile, s harness.Spawn) ([]string, map[string]string, map[s
 	if p.Local != nil {
 		deny = append(slices.Clone(s.Deny), LocalDenied...)
 	}
+	if len(s.Allow) > 0 {
+		allow = append(slices.Clone(allow), s.Allow...)
+	}
 	x := Extra{Status: status, Teams: s.Teams, Style: Styles[s.Tutor], Doors: doors, Allow: allow, Deny: deny}
 	// A session no one watches refuses what would wait on a prompt. An
 	// older Claude Code doesn't know the key, so its file leaves it out and
@@ -235,18 +248,28 @@ func base(p config.Profile, s harness.Spawn) ([]string, map[string]string, map[s
 		if taken.As != "" && !slices.Contains(names, taken.As) {
 			names = append(slices.Clone(names), taken.As)
 		}
-		defs, err := arch.Definitions(names, taken.Good)
+		defs, err := arch.DefinitionMap(names, taken.Good)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if defs != "" {
-			argv = append(argv, "--agents", defs)
+		// The user's named agents join them (DESIGN §4.25).
+		for _, n := range s.Named {
+			if slices.Contains(taken.Named, n.Name) {
+				defs[n.Name] = arch.Definition{Description: n.Description, Prompt: n.Prompt, Tools: n.Tools, Color: n.Color, Model: n.Model}
+			}
 		}
-		if taken.As != "" {
-			argv = append(argv, "--agent", taken.As)
+		v, err := arch.Encode(defs)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if v != "" {
+			argv = append(argv, "--agents", v)
+		}
+		if as := cmp.Or(taken.As, taken.NamedAs); as != "" {
+			argv = append(argv, "--agent", as)
 		}
 	}
-	if len(taken.With) > 0 || taken.As != "" {
+	if len(taken.With) > 0 || taken.As != "" || len(taken.Named) > 0 {
 		b, err := json.Marshal(taken)
 		if err != nil {
 			return nil, nil, nil, err
@@ -265,15 +288,32 @@ func base(p config.Profile, s harness.Spawn) ([]string, map[string]string, map[s
 // the profile's args must not pass themselves. They keep the door only on
 // a Claude Code of MinVersion or later, whose prompt hooks take if and
 // continueOnBlock. A session that runs as an arch agent fails to start
-// when the CLI cannot take him, rather than start as someone else.
+// when the CLI cannot take him, rather than start as someone else. The
+// user's named agents (s.Named, DESIGN §4.25) come the same way: those on
+// call only where --agents may be passed, and the one a session runs as
+// (NamedAs) or none, alone, by its definition.
 func TakeArch(p config.Profile, s harness.Spawn) (harness.Arch, error) {
-	a := harness.Arch{With: slices.Clone(s.Arch.With), As: s.Arch.As, Good: slices.Clone(s.Arch.Good)}
-	if len(a.With) == 0 && a.As == "" {
+	a := harness.Arch{With: slices.Clone(s.Arch.With), As: s.Arch.As, Good: slices.Clone(s.Arch.Good), NamedAs: s.Arch.NamedAs}
+	for _, n := range s.Named {
+		a.Named = append(a.Named, n.Name)
+	}
+	if len(a.With) == 0 && a.As == "" && len(a.Named) == 0 {
 		return harness.Arch{}, nil
 	}
+	if a.NamedAs != "" && (a.As != "" || !slices.Contains(a.Named, a.NamedAs)) {
+		return harness.Arch{}, fmt.Errorf("claude: this session runs as the named agent %s, which needs its definition, and no arch agent besides", a.NamedAs)
+	}
 	flags := s.Probe.Flags["--agents"] && !hasFlag(p.Args, "--agents")
-	if a.As != "" && (!flags || !s.Probe.Flags["--agent"] || hasFlag(p.Args, "--agent")) {
-		return harness.Arch{}, fmt.Errorf("claude: this session runs as the arch agent %s, which needs a Claude Code whose --help lists --agents and --agent, and a profile that passes neither itself", a.As)
+	if as := cmp.Or(a.As, a.NamedAs); as != "" && (!flags || !s.Probe.Flags["--agent"] || hasFlag(p.Args, "--agent")) {
+		who := "arch"
+		if a.NamedAs != "" {
+			who = "named"
+		}
+		return harness.Arch{}, fmt.Errorf("claude: this session runs as the %s agent %s, which needs a Claude Code whose --help lists --agents and --agent, and a profile that passes neither itself", who, as)
+	}
+	// The named agents come only through --agents.
+	if !flags {
+		a.Named = nil
 	}
 	a.OnCall = flags
 	a.Door = s.Arch.Door && len(a.With) > 0 && AtLeast(s.Probe.Version, MinVersion)

@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,5 +88,85 @@ run = ["~/bin/server", "~/bin/sh-link"]
 	}
 	if h, _, why := runs(); h || !strings.Contains(why, "without your word") {
 		t.Errorf("on without a pin: helper %v, %q", h, why)
+	}
+}
+
+// TestAHelpersStatusFileIsNotPinned: a helper whose run names the status
+// file it writes, as Kindling's does with --status, is not held once it has
+// written it; the file is no part of what the plugin runs, and one that an
+// earlier build pinned is no change either. Its program changing still
+// holds it.
+func TestAHelpersStatusFileIsNotPinned(t *testing.T) {
+	e := env(t)
+	h := home(t)
+	e.Paths.Config = filepath.Join(h, ".config", "irie")
+	write := func(rel, text string) string {
+		path := filepath.Join(h, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	server := write("bin/server", "#!/bin/sh\necho serve\n")
+	path := manifest(t, e, "grants.toml", `
+[helpers.serve]
+run = ["~/bin/server", "--status", "~/.local/state/grants/status.json"]
+dir = "~"
+status = "~/.local/state/grants/status.json"
+`)
+	e.Config.Plugins.Manifests["grants"] = true
+	status := filepath.Join(h, ".local", "state", "grants", "status.json")
+	runs := func() (bool, string) {
+		hs := Helpers(e)
+		if len(hs) != 1 {
+			t.Fatalf("helpers %+v", hs)
+		}
+		return hs[0].On, hs[0].Held
+	}
+
+	// Turned on before the helper ever ran: no status file yet.
+	pins := PinsNow(e)
+	files := pins["grants"].Files
+	if len(files) != 2 || files[server] == "" || files[path] == "" {
+		t.Fatalf("pinned %v: want the manifest and the server", files)
+	}
+	if err := WritePins(e.Paths, pins); err != nil {
+		t.Fatal(err)
+	}
+	if on, why := runs(); !on || why != "" {
+		t.Fatalf("pinned: on %v, %q", on, why)
+	}
+
+	// The helper runs and writes its status file, then writes it again.
+	write(".local/state/grants/status.json", `{"state":"ok"}`)
+	if on, why := runs(); !on || why != "" {
+		t.Fatalf("after the first run: on %v, %q", on, why)
+	}
+	if files := PinsNow(e, "grants")["grants"].Files; files[status] != "" {
+		t.Errorf("the status file is pinned: %v", files)
+	}
+	write(".local/state/grants/status.json", `{"state":"ok","line":"two"}`)
+	if on, why := runs(); !on || why != "" {
+		t.Fatalf("after the second run: on %v, %q", on, why)
+	}
+
+	// A pin an earlier build took, with the status file in it, holds nothing.
+	pin := pins["grants"]
+	pin.Files = maps.Clone(pin.Files)
+	pin.Files[status] = "0000"
+	if err := WritePins(e.Paths, Pins{"grants": pin}); err != nil {
+		t.Fatal(err)
+	}
+	if on, why := runs(); !on || why != "" {
+		t.Fatalf("with an old pin of the status file: on %v, %q", on, why)
+	}
+
+	// The program itself changing still holds it.
+	write("bin/server", "#!/bin/sh\necho other\n")
+	if on, why := runs(); on || !strings.Contains(why, "~/bin/server") {
+		t.Fatalf("changed server: on %v, %q", on, why)
 	}
 }

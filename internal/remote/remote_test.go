@@ -398,7 +398,7 @@ func TestTheAppsFilesAreServed(t *testing.T) {
 	if res, _ := http.Get(ts.URL + "/../../etc/passwd"); res != nil && res.StatusCode == http.StatusOK {
 		t.Error("a path out of the app's files was served")
 	}
-	// The setup port serves its page and nothing of the app's.
+	// The setup side of the port serves its page and nothing of the app's.
 	_, srv, _ := gateway(t)
 	setup := httptest.NewServer(srv.Setup())
 	defer setup.Close()
@@ -413,7 +413,7 @@ func TestTheAppsFilesAreServed(t *testing.T) {
 			t.Errorf("setup port %s: %d, want %d", path, res.StatusCode, want)
 		}
 	}
-	if _, err := QRSVG("http://studio.local:7386/"); err != nil {
+	if _, err := QRSVG("http://studio.local:7387/"); err != nil {
 		t.Error(err)
 	}
 	if errors.Is(nil, io.EOF) {

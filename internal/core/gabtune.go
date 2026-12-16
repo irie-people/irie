@@ -453,27 +453,53 @@ func tuneNote(at time.Time, has, next gabLines, before, after gabScore, enough, 
 // maybeTune starts the night's tuning once a night: in the trod bot's
 // hours (trod.start to trod.end), once the user has been away for
 // trod.away, or by the hours alone where Irie cannot read the machine's
-// idle time, with Gabriel on and tuning. A test core never tunes. It holds
-// no lock.
+// idle time, with Gabriel on and tuning, and no night before his in the
+// night's order that may begin (tuneWaits). A test core never tunes. It
+// holds no lock.
 func (c *Core) maybeTune(now time.Time, st gabState, g config.Gabriel) {
-	if !g.On || !g.Tune || gabrielOff() || !proc.CanBackground || g.Busy > 0 && g.Calm > 0 {
+	if !tunes(g) {
 		return
 	}
-	n := c.cfg().Trod
-	night, _, in := n.Shift(now)
-	if !in || n.Away > 0 && st.idleKnown && st.idle < n.Away {
+	night, asleep := c.sleepNight(now, st.idle, st.idleKnown)
+	if !asleep {
 		return
 	}
 	c.mu.Lock()
 	done := !c.tune.Night.Before(night)
 	c.mu.Unlock()
-	if done || !c.gabTuning.CompareAndSwap(false, true) {
+	if done || c.tuneWaits(now) || !c.gabTuning.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
 		defer c.gabTuning.Store(false)
 		c.tuneNight(night, now)
 	}()
+}
+
+// tunes says whether Gabriel tunes his lines at night with g: on, tuning,
+// and with a line of his own to move.
+func tunes(g config.Gabriel) bool {
+	return g.On && g.Tune && !gabrielOff() && proc.CanBackground && !(g.Busy > 0 && g.Calm > 0)
+}
+
+// tuneLook is how long Gabriel's tune, once it found a night before his
+// in the night's order that may begin, waits before it looks again: his
+// loop comes round far more often than that.
+const tuneLook = 30 * time.Second
+
+// tuneWaits says whether Gabriel's tune waits at now for a night before
+// his in the night's order (nightAhead, DESIGN §4.25). It holds no lock.
+func (c *Core) tuneWaits(now time.Time) bool {
+	if t := c.tuneHeld.Load(); t != 0 {
+		if d := now.Sub(time.Unix(0, t)); d >= 0 && d < tuneLook {
+			return true
+		}
+	}
+	if c.nightAhead("gabriel", true, now) == "" {
+		return false
+	}
+	c.tuneHeld.Store(now.UnixNano())
+	return true
 }
 
 // tuneNight replays the day before now against his lines, moves them a

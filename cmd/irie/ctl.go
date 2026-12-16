@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -102,7 +103,7 @@ const ctlUsage = `usage: ` + brand.Slug + ` ctl <command>
                                          it on your OK; mine N tells him a startup
                                          item is yours; on and off turn him on or
                                          off (arch.raphael.on)
-` + councilUsage + lessonsUsage + `  ` + brand.Slug + ` ctl trod [on|off|now [--until HH:MM]|stop] [--json]
+` + councilUsage + lessonsUsage + sleepHelp + agentsHelp + `  ` + brand.Slug + ` ctl trod [on|off|now [--until HH:MM]|stop] [--json]
                                          the trod bot: whether it works now,
                                          the rules and guidelines it gives each
                                          agent it sends on, and what it did
@@ -136,12 +137,16 @@ const ctlUsage = `usage: ` + brand.Slug + ` ctl <command>
                                          or a plugin's: ` + brand.Slug + ` ctl card lists them) beside
                                          SESSION, the one this runs in by default, in
                                          the Mac app's panes; the app alone reads what
-                                         it shows
-  ` + brand.Slug + ` ctl open FILE[:LINE[:COL]] [SESSION]
+                                         it shows. KIND may be a plugin's web pane,
+                                         PLUGIN.PANE or PLUGIN, whose page the card shows
+  ` + brand.Slug + ` ctl open [--code] FILE[:LINE[:COL]] [SESSION]
                                          show a file in a code card beside SESSION,
                                          the one this runs in by default, in the
                                          Mac app's panes, at LINE and COL: the
-                                         user reads and edits it there
+                                         user reads and edits it there. A file a
+                                         plugin's web pane opens, by its ending,
+                                         shows on that pane's card instead, unless
+                                         --code
   ` + brand.Slug + ` ctl rename SESSION NAME...        rename a session, by its id or name,
                                          and print the name it got: numbered
                                          when another session has it
@@ -150,6 +155,18 @@ const ctlUsage = `usage: ` + brand.Slug + ` ctl <command>
   ` + brand.Slug + ` ctl send SESSION TEXT...          type a message to a session's agent, by
                                          id or name, as a person would; TEXT -
                                          reads stdin
+  ` + brand.Slug + ` ctl forward WORDS SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION] [--why TEXT...]
+                                         hand on the user's words that came
+                                         through the front door, by their id,
+                                         to a session, by id or name, or to a
+                                         new one, as the user's own (DESIGN
+                                         §4.25)
+  ` + brand.Slug + ` ctl reroute WORDS|SESSION SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION]
+                                         move a request that came through the
+                                         front door, by its words' id or the
+                                         session it is in, to another session
+                                         or a new one: yours to do, never an
+                                         agent's (DESIGN §4.25)
   ` + brand.Slug + ` ctl continue SESSION              send a session's agent on, by id or
                                          name: type "continue" and Enter, only
                                          while its prompt shows with nothing
@@ -254,6 +271,10 @@ func ctl(args []string) error {
 		return ctlCouncil(args[1:])
 	case "lessons", "lesson":
 		return ctlLessons(args[1:])
+	case "sleep":
+		return ctlSleep(args[1:])
+	case "agents":
+		return ctlAgents(args[1:])
 	case "arch":
 		return ctlArch(args[1:])
 	case "show":
@@ -264,6 +285,10 @@ func ctl(args []string) error {
 		return ctlConversation(args[1:])
 	case "send":
 		return ctlSend(args[1:])
+	case "forward":
+		return ctlForward(args[1:])
+	case "reroute":
+		return ctlReroute(args[1:])
 	case "continue":
 		return ctlContinue(args[1:])
 	case "flip":
@@ -863,6 +888,140 @@ func conversationLine(it ipc.Item) string {
 	return line
 }
 
+// ctlForward hands on words that came through the front door (DESIGN
+// §4.25), by their id, to a session, named by id or name, or to a new one.
+// The session that runs it names itself, as only the one the words went to
+// may hand them on.
+// wordsID is the shape of the id of words that came through the front
+// door: "w" and 12 base32 characters, as a session's id has "s".
+var wordsID = regexp.MustCompile(`^w[0-9a-hjkmnp-tv-z]{12}$`)
+
+// ctlReroute moves a request that came through the front door: the
+// user's own routing, which the core refuses from an agent.
+func ctlReroute(args []string) error {
+	usage := errors.New("usage: " + brand.Slug + " ctl reroute WORDS|SESSION SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION]")
+	var a ipc.RerouteArgs
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch f := args[i]; {
+		case f == "--space" || f == "--lead":
+			if i+1 >= len(args) {
+				return usage
+			}
+			if f == "--space" {
+				a.Space = args[i+1]
+			} else {
+				a.Lead = args[i+1]
+			}
+			i++
+		case len(f) > 1 && f[0] == '+':
+			a.Profile = f[1:]
+		case len(f) > 1 && f[0] == '@':
+			a.Repo, a.InPlace = strings.TrimSuffix(f[1:], "!"), strings.HasSuffix(f, "!")
+		default:
+			rest = append(rest, f)
+		}
+	}
+	if len(rest) != 2 {
+		return usage
+	}
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	if wordsID.MatchString(rest[0]) {
+		a.Words = rest[0]
+	} else {
+		ids, err := groupTargets(sock, "reroute", rest[:1])
+		if err != nil {
+			return err
+		}
+		a.Session = ids[0]
+	}
+	a.To = rest[1]
+	if a.To != ipc.ForwardTo {
+		ids, err := groupTargets(sock, "reroute", []string{a.To})
+		if err != nil {
+			return err
+		}
+		a.To = ids[0]
+	}
+	if a.Lead != "" {
+		ids, err := groupTargets(sock, "reroute", []string{a.Lead})
+		if err != nil {
+			return err
+		}
+		a.Lead = ids[0]
+	}
+	var r ipc.RerouteResult
+	if err := ipc.Call(sock, 10*time.Minute, ipc.OpReroute, a, &r); err != nil {
+		return err
+	}
+	fmt.Printf("Moved “%s” to %s (%s).\n", r.Title, r.Session.Name, r.Session.ID)
+	if r.Untold != "" {
+		fmt.Printf("%s wasn’t told: %s.\n", r.Left, r.Untold)
+	}
+	return nil
+}
+
+func ctlForward(args []string) error {
+	usage := errors.New("usage: " + brand.Slug + " ctl forward WORDS SESSION|new [+PROFILE] [@REPO[!]] [--space NAME] [--lead SESSION] [--why TEXT...]")
+	var a ipc.ForwardArgs
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch f := args[i]; {
+		case f == "--space" || f == "--lead":
+			if i+1 >= len(args) {
+				return usage
+			}
+			if f == "--space" {
+				a.Space = args[i+1]
+			} else {
+				a.Lead = args[i+1]
+			}
+			i++
+		case f == "--why":
+			a.Why = strings.Join(args[i+1:], " ")
+			i = len(args)
+		case len(f) > 1 && f[0] == '+':
+			a.Profile = f[1:]
+		case len(f) > 1 && f[0] == '@':
+			a.Repo, a.InPlace = strings.TrimSuffix(f[1:], "!"), strings.HasSuffix(f, "!")
+		default:
+			rest = append(rest, f)
+		}
+	}
+	if len(rest) != 2 {
+		return usage
+	}
+	a.Words, a.To = rest[0], rest[1]
+	sock, err := socket()
+	if err != nil {
+		return err
+	}
+	if a.To != ipc.ForwardTo {
+		ids, err := groupTargets(sock, "forward", []string{a.To})
+		if err != nil {
+			return err
+		}
+		a.To = ids[0]
+	}
+	if a.Lead != "" {
+		ids, err := groupTargets(sock, "forward", []string{a.Lead})
+		if err != nil {
+			return err
+		}
+		a.Lead = ids[0]
+	}
+	a.From = os.Getenv(brand.Env("SESSION"))
+	var r ipc.ForwardResult
+	if err := ipc.Call(sock, 10*time.Minute, ipc.OpForward, a, &r); err != nil {
+		return err
+	}
+	fmt.Printf("%s: %s\n", r.Session.ID, r.Session.Name)
+	return nil
+}
+
 // ctlSend types TEXT to the agent of SESSION, named by id or name, as close
 // and park take it: an agent that started another names it as it named it.
 func ctlSend(args []string) error {
@@ -885,7 +1044,8 @@ func ctlSend(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ipc.Call(sock, 10*time.Second, ipc.OpSend, ipc.SendArgs{Session: ids[0], Text: text}, nil)
+	// An agent's message is its own, not the user's (DESIGN §4.25).
+	return ipc.Call(sock, 10*time.Second, ipc.OpSend, ipc.SendArgs{Session: ids[0], Text: text, From: os.Getenv(brand.Env("SESSION"))}, nil)
 }
 
 // ctlContinue sends the agent of SESSION, by id or name, on.
@@ -1217,10 +1377,11 @@ func ctlFlip(args []string) error {
 
 // ctlCard asks the Mac app to show a card of a kind beside a session, the
 // one it runs in unless named: an agent asked to open its person's mail
-// beside it runs `irie ctl card mail`.
+// beside it runs `irie ctl card mail`. A kind that is none of the app's own
+// names a plugin's web pane, whose page the card shows.
 func ctlCard(args []string) error {
 	if len(args) < 1 || len(args) > 2 {
-		return errors.New("usage: " + brand.Slug + " ctl card KIND [SESSION]: KIND is " + strings.Join(plugins.CardKinds(), ", "))
+		return errors.New("usage: " + brand.Slug + " ctl card KIND [SESSION]: KIND is " + strings.Join(plugins.CardKinds(), ", ") + ", or a plugin's web pane, PLUGIN.PANE or PLUGIN")
 	}
 	sock, err := socket()
 	if err != nil {
@@ -1234,16 +1395,29 @@ func ctlCard(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ipc.Call(sock, 10*time.Second, ipc.OpCard, ipc.CardArgs{Session: id, Kind: args[0]}, nil)
+	return ipc.Call(sock, 10*time.Second, ipc.OpCard, cardArgs(id, args[0]), nil)
+}
+
+// cardArgs ask for a card of kind beside the session id: a kind of the
+// app's own, or else a plugin's web pane by its name.
+func cardArgs(id, kind string) ipc.CardArgs {
+	if slices.Contains(plugins.CardKinds(), kind) {
+		return ipc.CardArgs{Session: id, Kind: kind}
+	}
+	return ipc.CardArgs{Session: id, Kind: ipc.CardPlugin, Pane: kind}
 }
 
 // ctlOpen asks the Mac app to show a file in a code card beside a session,
 // the one it runs in unless named: an agent asked to pull up a file for its
 // person runs `irie ctl open FILE:LINE`. A relative FILE is the current
-// directory's, as the agent's is.
+// directory's, as the agent's is. The core picks the card: a plugin's web
+// pane that opens files with the file's ending shows it on its card, as a
+// drawing, unless --code asks for the code card.
 func ctlOpen(args []string) error {
+	code := slices.Contains(args, "--code")
+	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--code" })
 	if len(args) < 1 || len(args) > 2 {
-		return errors.New("usage: " + brand.Slug + " ctl open FILE[:LINE[:COL]] [SESSION]")
+		return errors.New("usage: " + brand.Slug + " ctl open [--code] FILE[:LINE[:COL]] [SESSION]")
 	}
 	name := args[0]
 	if strings.HasPrefix(name, "~/") {
@@ -1273,5 +1447,5 @@ func ctlOpen(args []string) error {
 	if err != nil {
 		return err
 	}
-	return ipc.Call(sock, 10*time.Second, ipc.OpCard, ipc.CardArgs{Session: id, Kind: "code", Path: filepath.Clean(file), Line: line, Col: col}, nil)
+	return ipc.Call(sock, 10*time.Second, ipc.OpCard, ipc.CardArgs{Session: id, Kind: "code", Path: filepath.Clean(file), Line: line, Col: col, Pick: !code}, nil)
 }

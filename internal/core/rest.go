@@ -19,6 +19,7 @@ package core
 // work resting, so that it never starts every agent at once (lost.go).
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/event"
+	"github.com/irie-people/irie/internal/harness"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/localmodel"
 	"github.com/irie-people/irie/internal/sysload"
@@ -526,17 +528,20 @@ func (c *Core) wake(id, why string, thawing bool) error {
 	}()
 	r := c.reopenable(x)
 	r.Name = x.name
+	// A named agent's card wakes into a new conversation after its night
+	// (named.go).
+	r.Fresh = c.wakesFresh(x, r)
 	ending := c.rest.ending[id]
 	c.mu.Unlock()
 	// Two agents must never share one conversation.
 	if ending != nil {
 		<-ending
 	}
-	if !r.Resume {
+	if !r.Resume && !r.Fresh {
 		return ipc.Errorf(ipc.CodeBusy, "%s has no conversation to carry on", r.Name)
 	}
 	j, err := c.reopenJob(r)
-	if err == nil {
+	if err == nil && !r.Fresh {
 		err = c.freeConversation(r, j)
 	}
 	if err != nil {
@@ -577,7 +582,8 @@ func (c *Core) respawn(id, why string, j job, name string) error {
 			profile.Model, warnings = m, append(warnings, why)
 		}
 	}
-	x.vendorID, x.model, x.local, x.warnings = j.resume, profile.Model, profile.Local != nil, warnings
+	// A wake into a new conversation names one of its own (named.go).
+	x.vendorID, x.model, x.local, x.warnings = cmp.Or(j.resume, harness.NewUUID()), profile.Model, profile.Local != nil, warnings
 	os.Remove(c.paths.ExitFile(id))
 	os.Remove(c.paths.FreezeFile(id))
 	s, argv, files, spec, err := c.prepareRun(j, x, profile, h)
@@ -590,7 +596,11 @@ func (c *Core) respawn(id, why string, j job, name string) error {
 	}); err != nil {
 		return fmt.Errorf("cannot wake %s: %w", name, err)
 	}
-	c.record(x, event.Event{Source: event.SourceIrie, Kind: event.RestOff, Data: map[string]any{"why": why, "resume": j.resume}})
+	data := map[string]any{"why": why, "resume": j.resume}
+	if j.resume == "" {
+		data["fresh"] = true
+	}
+	c.record(x, event.Event{Source: event.SourceIrie, Kind: event.RestOff, Data: data})
 	if err := c.refresh(); err != nil {
 		c.log.Warn("wake", "session", id, "err", err)
 	}

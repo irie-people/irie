@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/ipc"
 )
 
@@ -65,6 +66,47 @@ func TestGabrielNamesTheTabOnTop(t *testing.T) {
 	for _, want := range []string{"it is at work (230% of a CPU now), so every other session but an install steps back for it", "Stepping back for the tab you are on: told"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("at work: no %q in\n%s", want, got)
+		}
+	}
+}
+
+// The user's own boosts hold the rest back while they work, at the
+// computer or away: the report says so, where "nothing is held back" once
+// stood alone while every other session's tools ran in the background.
+func TestGabrielSaysWhetherTheBoostedHoldTheRestBack(t *testing.T) {
+	report := func(r ipc.GabrielResult) string {
+		var b strings.Builder
+		if err := printGabriel(&b, r); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	away := ipc.GabrielResult{On: true, Idle: "15m27s", CPUs: 12}
+	if got := report(away); strings.Contains(got, "Boosted") {
+		t.Errorf("no one boosted:\n%s", got)
+	}
+	away.Boosted = []ipc.GabrielSession{{ID: "s1", Name: "the bench"}}
+	got := report(away)
+	for _, want := range []string{"you are away (no keyboard or mouse for 15m27s), so nothing is held back.", "Boosted: the bench; not at work, so nothing steps back for it.", "ctl unboost SESSION` ends a boost"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("done: no %q in\n%s", want, got)
+		}
+	}
+	away.Boosted = append(away.Boosted, ipc.GabrielSession{ID: "s2", Name: "the build"})
+	away.BoostedWork = true
+	here := away
+	here.Present = true
+	for _, r := range []ipc.GabrielResult{away, here} {
+		got := report(r)
+		// What he holds back is his alone while a boost works: the first
+		// line no longer says that nothing is.
+		for _, want := range []string{", so " + brand.He + " holds nothing back; the boosted do (below).", "Boosted: the bench, the build; at work, so every other session's tools step back for them, whether you are at the computer or away."} {
+			if !strings.Contains(got, want) {
+				t.Errorf("at work, at the computer %v: no %q in\n%s", r.Present, want, got)
+			}
+		}
+		if strings.Contains(got, "nothing is held back") {
+			t.Errorf("at work, at the computer %v: nothing is held back, it says:\n%s", r.Present, got)
 		}
 	}
 }

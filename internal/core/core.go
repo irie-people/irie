@@ -31,6 +31,7 @@ import (
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/journal"
 	"github.com/irie-people/irie/internal/localmodel"
+	"github.com/irie-people/irie/internal/named"
 	"github.com/irie-people/irie/internal/paths"
 	"github.com/irie-people/irie/internal/perf"
 	"github.com/irie-people/irie/internal/statusline"
@@ -55,8 +56,13 @@ type Options struct {
 
 // Core is the running core.
 type Core struct {
-	conf    atomic.Pointer[config.Config] // the config in effect, which settings swap whole (settings.go)
-	confMu  sync.Mutex                    // one edit of the config file at a time
+	conf    atomic.Pointer[config.Config]          // the config in effect, which settings swap whole (settings.go)
+	rawConf atomic.Pointer[config.Config]          // the config as written, before the named agents' profiles join it (named.go)
+	named   atomic.Pointer[map[string]named.Agent] // the user's named agents, as last read (named.go)
+	namedMu sync.Mutex                             // one config or reading of the named agents goes in at a time
+	nights  nightsState                            // the named agents' nights (named.go)
+	front   frontDoor                              // the orchestrator's front door (front.go)
+	confMu  sync.Mutex                             // one edit of the config file at a time
 	paths   paths.Paths
 	tmux    *tmux.Runner
 	bin     string
@@ -73,6 +79,7 @@ type Core struct {
 	sampling    atomic.Bool  // a memory sample is running
 	gabSweeping atomic.Bool  // Gabriel's sweep is running (gabriel.go)
 	gabTuning   atomic.Bool  // Gabriel's night tuning is running (gabtune.go)
+	tuneHeld    atomic.Int64 // when his tune last found a night before his, in Unix nanoseconds (tuneWaits)
 	gabWarned   atomic.Bool  // Gabriel has warned that he cannot keep his records
 	sweeping    atomic.Bool  // the jot dog looks at the finished jots (dog.go)
 	ease        easeState    // what Irie's own model servers let go of (localhere.go)
@@ -149,6 +156,8 @@ type Core struct {
 	hues       map[string]int        // the colours the core gave the sessions, the closed ones' too (hue.go)
 	layout     map[string]string     // the layout options' copy in the state folder, as last written (layout.go)
 	bg         map[int]bgProc        // the processes Irie put in the background, by pid (priority.go)
+	push       pushState             // whether the promoted sessions work, so that the others step back (priority.go)
+	strays     strayState            // what finds the jobs a tree in the background let go (priority.go)
 	gab        gabState              // what Gabriel sees and holds back (gabriel.go)
 	tune       gabTune               // Gabriel's nights: his own lines and the last note (gabtune.go)
 	zen        zenState              // your zen, and zen as the app shows it (zen.go)
@@ -360,7 +369,15 @@ func newCore(o Options, r *tmux.Runner) *Core {
 // whole, so two reads may see two configs, each of them sound.
 func (c *Core) cfg() *config.Config { return c.conf.Load() }
 
-func (c *Core) useConfig(cfg config.Config) { c.conf.Store(&cfg) }
+// useConfig puts cfg in effect, with the profiles of the named agents it
+// names, whose homes it reads (named.go).
+func (c *Core) useConfig(cfg config.Config) {
+	agents := loadNamed(cfg.Agents)
+	c.namedMu.Lock()
+	defer c.namedMu.Unlock()
+	c.rawConf.Store(&cfg)
+	c.storeNamed(cfg, agents)
+}
 
 // Run is `irie core`. It holds core.lock, builds the layout, then serves the
 // socket and polls tmux once a second until it is told to stop.
@@ -540,6 +557,12 @@ func Run(o Options) error {
 			}
 			if n%zenEvery == 0 {
 				go c.zenSweep()
+			}
+			if n%namedEvery == 0 {
+				go c.namedSweep()
+			}
+			if n%frontEvery == 0 {
+				go c.frontSweep()
 			}
 		case s := <-stop:
 			c.log.Info("core stopping", "signal", s.String())
@@ -830,6 +853,7 @@ func (c *Core) trodFrom(now time.Time) time.Time {
 // and colour. The caller holds c.mu.
 func (c *Core) row(x *session, from time.Time) ipc.Session {
 	s := x.wire()
+	s.As = c.namedMark(x)
 	s.Space = c.spaceOf(x)
 	s.Group = c.groupOf(x)
 	s.Lead = c.leadOf(x)
@@ -990,6 +1014,12 @@ func (c *Core) CallFrom(peer int, op string, raw json.RawMessage) (any, error) {
 		}
 		if a.On != nil && *a.On && c.fromAgent(peer) {
 			return nil, ipc.Errorf(ipc.CodeBadArgs, "An agent can't turn a plugin on: a plugin can run programs of yours and give every agent its tools, so that is yours to do, in %s's Settings › Plugins or from a terminal of your own. Turning one off works.", brand.Name)
+		}
+	case ipc.OpReroute:
+		// A move is the user's own routing, which teaches the
+		// orchestrator (DESIGN §4.25): never an agent's.
+		if c.fromAgent(peer) {
+			return nil, errAgentMoves
 		}
 	}
 	return c.Call(op, raw)
@@ -1204,6 +1234,7 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 				return nil, err
 			}
 			c.markWord(r.Session.ID)
+			c.dayWords(r.Session.ID, a.Task)
 			return r, nil
 		}
 		s, err := c.spawn(a, true)
@@ -1214,6 +1245,11 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 		if !a.Delegate {
 			c.recordAction(actSpawn, s.ID, nil)
 			c.markWord(s.ID)
+		}
+		// Only a task the user typed is their own words; an agent's irie
+		// ctl spawn says whose it is.
+		if !a.Delegate && a.Parent == "" && a.Lead == "" && a.After == "" {
+			c.dayWords(s.ID, a.Task)
 		}
 		return ipc.SpawnResult{Session: s}, nil
 	case ipc.OpShow:
@@ -1347,10 +1383,21 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 		if err := decode(raw, &a); err != nil {
 			return nil, err
 		}
-		items, notes := c.complete(a.Text)
-		return ipc.CompleteResult{Items: items, Notes: notes}, nil
+		return c.complete(a.Text), nil
 	case ipc.OpFlip:
 		return c.flip()
+	case ipc.OpForward:
+		var a ipc.ForwardArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.forwardWords(a)
+	case ipc.OpReroute:
+		var a ipc.RerouteArgs
+		if err := decode(raw, &a); err != nil {
+			return nil, err
+		}
+		return c.rerouteWords(a)
 	case ipc.OpSend:
 		var a ipc.SendArgs
 		if err := decode(raw, &a); err != nil {
@@ -1360,6 +1407,10 @@ func (c *Core) Call(op string, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		c.markWord(a.Session)
+		// The user's own words to a named agent, for its night (named.go).
+		if a.From == "" {
+			c.dayWords(a.Session, a.Text)
+		}
 		return nil, nil
 	case ipc.OpContinue:
 		var a ipc.ContinueArgs

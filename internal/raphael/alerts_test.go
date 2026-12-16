@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -340,13 +341,20 @@ func TestLoginItemsCrashesThisWeek(t *testing.T) {
 func TestALookWithoutTheLogSaysNothingOfWhatMacOSAsked(t *testing.T) {
 	f := &fakeNC{apps: []ncApp{{btm, alertFlags}}}
 	fs, fine := alertFindings(context.Background(), f.runner(t), alertsInput{Home: t.TempDir(), Now: time.Now()})
-	for _, line := range fine {
-		if strings.Contains(line, "asked you") || strings.Contains(line, "background item") {
-			t.Errorf("a log that didn't read said %q", line)
+	if runtime.GOOS != "darwin" {
+		// Off macOS, a look without the log has nothing to weigh.
+		if len(fs) != 0 || len(fine) != 0 {
+			t.Errorf("off macOS, without the log: %+v, %q", fs, fine)
 		}
-	}
-	if len(fs) != 1 || fs[0].ID != "alerts:style:"+btm {
-		t.Errorf("findings %+v", fs)
+	} else {
+		for _, line := range fine {
+			if strings.Contains(line, "asked you") || strings.Contains(line, "background item") {
+				t.Errorf("a log that didn't read said %q", line)
+			}
+		}
+		if len(fs) != 1 || fs[0].ID != "alerts:style:"+btm {
+			t.Errorf("findings %+v", fs)
+		}
 	}
 	log := btmLog + tccLog
 	fs, _ = alertFindings(context.Background(), f.runner(t), alertsInput{Home: t.TempDir(), Now: time.Now(), Log: &log})

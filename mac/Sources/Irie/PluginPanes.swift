@@ -96,9 +96,15 @@ struct BundleInfo: Decodable, Equatable, Identifiable {
 extension Store {
     /// The panes that show: those of every part that is on, in the order of
     /// the plugins, Irie's own first.
-    var panes: [PluginPaneInfo] {
+    var panes: [PluginPaneInfo] { Self.panes(of: plugins) }
+
+    /// The panes of the parts on of these plugins.
+    nonisolated static func panes(of plugins: [PluginInfo]) -> [PluginPaneInfo] {
         plugins.filter { $0.on && $0.problem == nil }.flatMap { p in p.parts.compactMap { $0.isOn ? $0.pane : nil } }
     }
+
+    /// The web panes that show, which a card beside a session shows too.
+    var webPanes: [PluginPaneInfo] { panes.filter(\.isWeb) }
 
     /// The pane on show in the right sidebar, while one is.
     var shownPane: PluginPaneInfo? {
@@ -250,6 +256,71 @@ private struct PluginLiveWebPane: View {
                 holder.retry(quietly: true)
             }
         }
+    }
+}
+
+// MARK: Cards
+
+/// A plugin's web pane on a card beside a session (Rolodex.swift): its page
+/// in a web view of the card's own, with its plugin's logins, as the right
+/// sidebar shows the pane. The card opens the page it was asked for, such
+/// as a drawing's that `irie ctl open` sent it, and keeps the page it is on
+/// for its tab and the next launch.
+@MainActor
+struct PluginCardPane: View {
+    @Environment(Store.self) private var store
+    let session: String
+    let card: DeckPane
+    let shows: Bool
+    /// The keyboard is meant for this card: it takes it as it first shows.
+    let keys: Bool
+    let token: Int
+
+    var body: some View {
+        if let pane = store.webPanes.first(where: { $0.id == card.plugin }) {
+            if store.isFixture {
+                PluginPaneFrame(pane: pane, place: card.url.flatMap(URL.init(string:)).map(PluginPaneHolder.place) ?? PluginPaneFixture.place(pane),
+                                canGoBack: false, back: {}, reload: {}, browser: {}) {
+                    PluginPaneFixture.Page(pane: pane)
+                }
+            } else if let holder = PluginPaneWebs.shared.card(card.id, pane: pane, page: card.url, say: { store.say($0, error: $1) }) {
+                PluginCardLive(session: session, card: card, pane: pane, holder: holder, shows: shows, keys: keys, token: token)
+            } else {
+                SideNote(title: pane.title, text: "Its address doesn’t read.")
+            }
+        } else {
+            SideNote(title: card.label, text: "Its plugin is off, or its manifest changed. Settings › Plugins turns it on again, and the card shows it.")
+        }
+    }
+}
+
+/// A plugin card's live page, which it watches: the page it is on and its
+/// title go to the card, and a page asked of the card comes to it.
+@MainActor
+private struct PluginCardLive: View {
+    @Environment(Store.self) private var store
+    let session: String
+    let card: DeckPane
+    let pane: PluginPaneInfo
+    @ObservedObject var holder: PluginPaneHolder
+    let shows: Bool
+    let keys: Bool
+    let token: Int
+
+    var body: some View {
+        PluginLiveWebPane(pane: pane, holder: holder)
+            // A page asked for since, as another file `irie ctl open` sent.
+            .onChange(of: card.url) { _, u in holder.go(to: u) }
+            .onChange(of: holder.shown) { keep() }
+            .onChange(of: holder.title) { keep() }
+            .onAppear { if shows && keys { holder.takeKeys() } }
+            .onChange(of: token) { holder.takeKeys() }
+    }
+
+    /// Keeps the page on show and its title on the card.
+    private func keep() {
+        let title = holder.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.rolodex.update(card.id, in: session, url: holder.shown?.absoluteString ?? card.url, title: title.isEmpty ? pane.title : title)
     }
 }
 
@@ -410,6 +481,8 @@ final class PluginPaneWebs {
     static let shared = PluginPaneWebs()
 
     private var holders: [String: PluginPaneHolder] = [:]
+    /// Each plugin card's, by card: a card has a web view of its own.
+    private var cards: [String: PluginPaneHolder] = [:]
 
     /// The pane's holder, made the first time it shows; nil for a pane with
     /// no address. A pane whose address or origin changed gets a new one.
@@ -421,18 +494,50 @@ final class PluginPaneWebs {
         return h
     }
 
-    /// Each pane looks at its page again, as Bitwarden unlocks.
+    /// A plugin card's holder, made the first time the card shows, at page
+    /// when it is a page of the pane's origin, else at the pane's own
+    /// address; nil for a pane with no address. A card whose pane moved to
+    /// another origin or store gets a new one.
+    func card(_ id: String, pane: PluginPaneInfo, page: String?, say: @escaping (String, Bool) -> Void) -> PluginPaneHolder? {
+        if let h = cards[id], h.pane.origin == pane.origin, h.pane.store == pane.store { return h }
+        var at = pane
+        if let page, let u = URL(string: page), PluginPaneHolder.sameOrigin(u, as: pane) { at.address = page }
+        guard let h = PluginPaneHolder(pane: at, say: say, follows: true) else { return nil }
+        cards[id]?.close()
+        cards[id] = h
+        return h
+    }
+
+    /// A card that went: its web view goes too.
+    func dropCard(_ id: String) {
+        cards[id]?.close()
+        cards[id] = nil
+    }
+
+    /// Keeps only the cards still on a wheel.
+    func keepCards(_ ids: Set<String>) {
+        for (id, h) in cards where !ids.contains(id) {
+            h.close()
+            cards[id] = nil
+        }
+    }
+
+    /// Each pane and card looks at its page again, as Bitwarden unlocks.
     func lookAgain() {
-        for h in holders.values {
+        for h in Array(holders.values) + Array(cards.values) {
             Task { await BitwardenFill.look(h) }
         }
     }
 
-    /// Keeps only the panes that are on.
+    /// Keeps only the panes that are on, and the cards of those.
     func keep(_ ids: Set<String>) {
         for (id, h) in holders where !ids.contains(id) {
             h.close()
             holders[id] = nil
+        }
+        for (id, h) in cards where !ids.contains(h.pane.id) {
+            h.close()
+            cards[id] = nil
         }
     }
 }
@@ -454,8 +559,14 @@ final class PluginPaneHolder: NSObject, ObservableObject, BitwardenPage {
     /// The page shows a sign-in form Bitwarden could fill, and Bitwarden
     /// filled this page's already (Bitwarden.swift).
     @Published var signIn = false
+    /// The page on show while it is on the pane's origin, and its title.
+    @Published private(set) var shown: URL?
+    @Published private(set) var title = ""
     var filled = false
-    private let address: URL
+    /// The page it loads, as when its app starts: a card's follows the
+    /// page on show, so it comes back to it.
+    private var address: URL
+    private let follows: Bool
     private let origin: URL
     private let say: (String, Bool) -> Void
     private var watches: [NSKeyValueObservation] = []
@@ -473,10 +584,11 @@ final class PluginPaneHolder: NSObject, ObservableObject, BitwardenPage {
     /// When the page's web process last stopped.
     private var lastCrash: Date?
 
-    init?(pane: PluginPaneInfo, say: @escaping (String, Bool) -> Void) {
+    init?(pane: PluginPaneInfo, say: @escaping (String, Bool) -> Void, follows: Bool = false) {
         guard let a = pane.address.flatMap(URL.init(string:)), let o = pane.origin.flatMap(URL.init(string:)), o.host != nil else { return nil }
         self.pane = pane
         address = a
+        self.follows = follows
         origin = o
         self.say = say
         place = Self.place(a)
@@ -500,7 +612,15 @@ final class PluginPaneHolder: NSObject, ObservableObject, BitwardenPage {
                 MainActor.assumeIsolated { self?.canGoBack = web.canGoBack }
             },
             web.observe(\.url) { [weak self] web, _ in
-                MainActor.assumeIsolated { if let u = web.url, let self, self.sameOrigin(u) { self.place = Self.place(u) } }
+                MainActor.assumeIsolated {
+                    guard let u = web.url, let self, self.sameOrigin(u) else { return }
+                    self.place = Self.place(u)
+                    if self.shown != u { self.shown = u }
+                    if self.follows { self.address = u }
+                }
+            },
+            web.observe(\.title) { [weak self] web, _ in
+                MainActor.assumeIsolated { if let self, self.title != web.title ?? "" { self.title = web.title ?? "" } }
             },
         ]
         Self.originOnly(o) { [weak self] list in
@@ -520,6 +640,27 @@ final class PluginPaneHolder: NSObject, ObservableObject, BitwardenPage {
         guard ruled else { return }
         if !quietly { state = .loading }
         web.load(URLRequest(url: address))
+    }
+
+    /// Goes to a page of the pane's origin, as a card is asked to: unless
+    /// it is the page it is on, or on its way to.
+    func go(to page: String?) {
+        guard let page, let u = URL(string: page), sameOrigin(u), u != address, u != shown else { return }
+        address = u
+        retry()
+    }
+
+    /// The page takes the keyboard, as a card that comes to the front with
+    /// it does: once it is in the window.
+    func takeKeys() {
+        if let window = web.window {
+            window.makeFirstResponder(web)
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.web.window else { return }
+            window.makeFirstResponder(self.web)
+        }
     }
 
     /// Reloads the page on show, or the pane's address when none showed.
@@ -561,7 +702,13 @@ final class PluginPaneHolder: NSObject, ObservableObject, BitwardenPage {
         u.scheme?.lowercased() == origin.scheme?.lowercased() && u.host?.lowercased() == origin.host?.lowercased() && Self.port(u) == Self.port(origin)
     }
 
-    private static func port(_ u: URL) -> Int? {
+    /// Whether u is a page of the pane's origin.
+    nonisolated static func sameOrigin(_ u: URL, as pane: PluginPaneInfo) -> Bool {
+        guard let o = pane.origin.flatMap(URL.init(string:)), o.host != nil else { return false }
+        return u.scheme?.lowercased() == o.scheme?.lowercased() && u.host?.lowercased() == o.host?.lowercased() && port(u) == port(o)
+    }
+
+    private nonisolated static func port(_ u: URL) -> Int? {
         u.port ?? (u.scheme?.lowercased() == "https" ? 443 : u.scheme?.lowercased() == "http" ? 80 : nil)
     }
 

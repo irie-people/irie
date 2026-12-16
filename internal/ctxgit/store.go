@@ -612,6 +612,38 @@ var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 // Transcript is the conversation at commit as transcript lines, oldest
 // first, cut after the entry cut when it is given.
 func (st *Store) Transcript(commit, cut string) ([]byte, error) {
+	all, err := st.turnFiles(commit, "jsonl")
+	if err != nil {
+		return nil, err
+	}
+	if cut == "" {
+		return all, nil
+	}
+	b := all
+	for off := 0; off < len(b); {
+		end := bytes.IndexByte(b[off:], '\n')
+		if end < 0 {
+			end = len(b) - off
+		}
+		var l line
+		if lineUUID(b[off:off+end], &l) == cut {
+			return b[:off+end+1], nil
+		}
+		off += end + 1
+	}
+	return nil, fmt.Errorf("no entry %s at %s", cut, commit[:12])
+}
+
+// Readable is the conversation at commit as a person reads it: each turn's
+// Markdown (render), oldest first. A fork onto a harness that cannot carry
+// a Claude Code conversation on gets it this way, as text in its task.
+func (st *Store) Readable(commit string) ([]byte, error) {
+	return st.turnFiles(commit, "md")
+}
+
+// turnFiles is the turn files with the extension ext at commit, oldest
+// first, joined.
+func (st *Store) turnFiles(commit, ext string) ([]byte, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	tree, err := st.lsTurns(commit)
@@ -624,7 +656,7 @@ func (st *Store) Transcript(commit, cut string) ([]byte, error) {
 	}
 	var files []file
 	for _, e := range tree {
-		if m := turnFile.FindStringSubmatch(e.name); m != nil && m[2] == "jsonl" {
+		if m := turnFile.FindStringSubmatch(e.name); m != nil && m[2] == ext {
 			n, _ := strconv.Atoi(m[1])
 			files = append(files, file{n, e.id})
 		}
@@ -656,22 +688,7 @@ func (st *Store) Transcript(commit, cut string) ([]byte, error) {
 		out = rest[size:]
 		out = bytes.TrimPrefix(out, []byte{'\n'})
 	}
-	if cut == "" {
-		return all.Bytes(), nil
-	}
-	b := all.Bytes()
-	for off := 0; off < len(b); {
-		end := bytes.IndexByte(b[off:], '\n')
-		if end < 0 {
-			end = len(b) - off
-		}
-		var l line
-		if lineUUID(b[off:off+end], &l) == cut {
-			return b[:off+end+1], nil
-		}
-		off += end + 1
-	}
-	return nil, fmt.Errorf("no entry %s at %s", cut, commit[:12])
+	return all.Bytes(), nil
 }
 
 // Cut stores a commit on commit that drops what its last turn holds after

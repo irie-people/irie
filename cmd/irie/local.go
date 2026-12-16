@@ -132,6 +132,8 @@ func printModels(w io.Writer, models []ipc.LocalModel, profile, pick, chosen str
 			note = append(note, m.Why)
 		case !m.Fits:
 			note = append(note, "too big for this machine")
+		case m.Uncapped:
+			note = append(note, "on Ollama's MLX engine, whose memory "+brand.Name+" cannot cap: runs only when named, as +ollama:"+m.Name)
 		}
 		if m.Loaded {
 			note = append(note, "in memory")
@@ -323,7 +325,8 @@ func setupLocal(args []string, stdin io.Reader, stdout io.Writer) error {
 
 // pickModel is the model setup offers: the best suggestion that fits the
 // machine, which the server has or the disk can take; else the largest
-// model there that an agent can run and the machine can hold.
+// model there that an agent can run, the machine can hold and Irie can cap
+// the memory of.
 func pickModel(st ipc.LocalResult) string {
 	fitting, _ := localmodel.Fitting(st.Memory.Budget, st.Context, st.KVCache, 1)
 	for _, s := range fitting {
@@ -334,7 +337,7 @@ func pickModel(st ipc.LocalResult) string {
 	best := ""
 	var need int64
 	for _, m := range st.Models {
-		if m.Why == "" && m.Fits && !m.Remote && m.Need > need {
+		if m.Why == "" && m.Fits && !m.Remote && !m.Uncapped && m.Need > need {
 			best, need = m.Name, m.Need
 		}
 	}

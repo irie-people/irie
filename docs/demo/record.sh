@@ -11,6 +11,10 @@
 # framework, are scanned for anything from outside the sandbox.
 #
 #   docs/demo/record.sh [REEL...]   default: every reel in docs/demo
+#   IRIE_RECORD_HERE=1 docs/demo/record.sh [REEL...]
+#                                   film with every desktop in sight, on the
+#                                   user's own say-so: the window stays far
+#                                   off the screen, behind their work
 #
 # It needs the app built (mac/build.sh, or IRIE_RECORD_APP=path/to/Irie.app),
 # ffmpeg and ffprobe, swiftc, and what setup.sh needs: tmux, go and git.
@@ -136,8 +140,10 @@ record() {
 	defaults delete "$bundle" >/dev/null 2>&1 || true
 	raw=$root/$name.mp4
 	# A wall-clock limit, so a reel that waits forever cannot stall the shell.
+	# IRIE_RECORD_HERE=1, the user's own say-so, films with every desktop in
+	# sight: the window stays far off the screen on the desktop they are on.
 	in_sandbox perl -e 'alarm 600; exec @ARGV' "$root/Irie.app/Contents/MacOS/Irie" \
-		--record "$raw" --reel "$reel" --socket "$root/run/irie/core.sock"
+		--record "$raw" --reel "$reel" --socket "$root/run/irie/core.sock" ${IRIE_RECORD_HERE:+--here}
 	[ -s "$raw" ] || die "Irie --record wrote no $name.mp4"
 
 	# The muxer's neutral tags only, as render.sh keeps.

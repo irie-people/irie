@@ -325,12 +325,15 @@ func serverPID(bin, sock string) int {
 }
 
 // tmuxAt runs tmux against the server at sock, for at most 3 s: a server
-// that hangs never holds up a cleanup.
+// that hangs never holds up a cleanup. A client hands the server its
+// stdout, so a stopped server holds the pipe open after the client is
+// killed, and WaitDelay stops the wait for the pipe too.
 func tmuxAt(bin, sock string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, append([]string{"-S", sock}, args...)...)
 	cmd.Env = ownEnviron()
+	cmd.WaitDelay = time.Second
 	return cmd.Output()
 }
 

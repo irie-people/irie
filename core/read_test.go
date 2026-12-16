@@ -203,6 +203,8 @@ func TestReadRefusesInWords(t *testing.T) {
 		{":lead parser", "", "", CodeBadArgs, ":lead takes the selected session"},
 		{":lead fix login", "s1", "", CodeNotFound, "No other session of this machine's is \"fix login\""},
 		{":unlead", "s1", "", CodeBadArgs, "must be under a lead"},
+		{":reroute parser", "", "", CodeBadArgs, ":reroute takes the selected session"},
+		{":reroute fix login", "s1", "", CodeNotFound, "No other session of this machine's is \"fix login\", to move the request to"},
 		{":prio", "", "", CodeBadArgs, ":prio acts on the selected session"},
 		{":move", "s1", "", CodeBadArgs, "the selected session under Outside " + brand.Name + ", or one you name"},
 		{":move nothing-here", "", "", CodeNotFound, "No session outside " + brand.Name + " is called “nothing-here”"},
@@ -403,6 +405,10 @@ func TestSaidWordsWhatHappened(t *testing.T) {
 			InputResult{Did: InputRan, Op: OpGroup, Session: parser, Text: "Took parser out of its group. :undo puts it back."}},
 		{"lead", Step{Op: OpLead, Session: login, Lead: parser}, LeadResult{Sessions: []string{"s1"}, Steps: 1}, nil,
 			InputResult{Did: InputRan, Op: OpLead, Session: login, Text: "Put fix login under parser, which it now goes along with. :unlead takes it out."}},
+		{"reroute", Step{Op: OpReroute, Session: login}, RerouteResult{Words: "w1", Title: "Fix the Footer", Session: *parser, Left: "fix login"}, nil,
+			InputResult{Did: InputRan, Op: OpReroute, Session: login, Text: "Moved “Fix the Footer” to parser."}},
+		{"reroute, untold", Step{Op: OpReroute, Session: login}, RerouteResult{Words: "w1", Title: "Fix the Footer", Session: *parser, Left: "fix login", Untold: "it is waiting for you"}, nil,
+			InputResult{Did: InputRan, Op: OpReroute, Session: login, Text: "Moved “Fix the Footer” to parser. fix login wasn’t told: it is waiting for you."}},
 		{"under it already", Step{Op: OpLead, Session: login, Lead: parser}, LeadResult{}, nil,
 			InputResult{Did: InputAnswered, Op: OpLead, Session: login, Text: "fix login is under parser already."}},
 		{"unlead", Step{Op: OpLead, Session: login}, LeadResult{Sessions: []string{"s1"}, Steps: 1}, nil,
@@ -526,6 +532,28 @@ func TestAPluginsWordStartsASession(t *testing.T) {
 		if IsCommand(name) {
 			t.Errorf("IsCommand(%q) = true", name)
 		}
+	}
+}
+
+// :reroute moves the request the selected session holds, one that came
+// through the front door, to the session it names, or to a new one.
+func TestReadReroutes(t *testing.T) {
+	v := view()
+	st, err := Read(InputArgs{Text: ":reroute new", Session: "s1"}, v)
+	if err != nil || st.Op != OpReroute || !reflect.DeepEqual(st.Args, RerouteArgs{Session: "s1", To: ForwardTo}) || st.Session == nil || st.Session.ID != "s1" {
+		t.Errorf(":reroute new: %+v, %v", st, err)
+	}
+	st, err = Read(InputArgs{Text: ":reroute parser", Session: "s1"}, v)
+	if err != nil || !reflect.DeepEqual(st.Args, RerouteArgs{Session: "s1", To: "s2"}) {
+		t.Errorf(":reroute parser: %+v, %v", st, err)
+	}
+	// Another machine's session holds none of this machine's requests.
+	v.Sessions = append(v.Sessions, Session{ID: "Asahi/s9", Name: "kiosk", Host: "Asahi"})
+	if _, err := Read(InputArgs{Text: ":reroute parser", Session: "Asahi/s9"}, v); code(err) != CodeBadArgs {
+		t.Errorf(":reroute from another machine's: %v", err)
+	}
+	if !IsCommand("reroute") {
+		t.Error("IsCommand(reroute) = false")
 	}
 }
 

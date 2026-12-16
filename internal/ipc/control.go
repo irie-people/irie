@@ -83,6 +83,7 @@ const (
 	RestMemory  = "memory"
 	RestYou     = "you"
 	RestRestore = "restore"
+	RestNight   = "night" // a named agent's night (DESIGN §4.25)
 )
 
 // FreezeResult lists the sessions that were frozen or thawed. A thaw of

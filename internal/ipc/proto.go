@@ -3,6 +3,7 @@ package ipc
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -230,9 +231,13 @@ type Session struct {
 	Branch   string    `json:"branch,omitempty"`   // the worktree's branch
 	Copied   []string  `json:"copied,omitempty"`   // the local files copied into the worktree
 	Profile  string    `json:"profile,omitempty"`
-	VendorID string    `json:"vendor_id,omitempty"`
-	Pane     string    `json:"pane,omitempty"`
-	Shown    bool      `json:"shown,omitempty"`
+	// As is the named agent of the user's the session runs as, as its
+	// card shows it: its icon and called name, such as "⚒️ Wren"
+	// (DESIGN §4.25); "" for none.
+	As       string `json:"as,omitempty"`
+	VendorID string `json:"vendor_id,omitempty"`
+	Pane     string `json:"pane,omitempty"`
+	Shown    bool   `json:"shown,omitempty"`
 	// Subagents are the session's running subagents, oldest first.
 	Subagents []Subagent `json:"subagents,omitempty"`
 	// Team is the session's teammates, each in a terminal pane of its own
@@ -480,6 +485,76 @@ type TrodHand struct {
 // one as it comes, so a new arch agent needs no change to any client.
 type ArchResult struct {
 	Agents []ArchAgent `json:"agents"`
+	Sleep  *ArchSleep  `json:"sleep,omitempty"` // their sleep, `irie ctl sleep`
+}
+
+// ArchSleep is the arch agents' sleep (DESIGN §4.11): once a night, in the
+// trod bot's hours (trod.start to trod.end) once the user has been away
+// trod.away, each gets better at his job with plain code and the local
+// models on this computer, at no tokens. A night job, such as Mikael's
+// training, runs in it through `irie ctl sleep --turn`.
+type ArchSleep struct {
+	Asleep bool      `json:"asleep"`          // they sleep now
+	Night  time.Time `json:"night"`           // the night it is, or the last one: when its hours start
+	Until  time.Time `json:"until"`           // when that night's hours end
+	Away   string    `json:"away,omitempty"`  // how long the user must have been away first, such as "15m"
+	Idle   string    `json:"idle,omitempty"`  // since the user's last keyboard or mouse input, when read
+	Model  string    `json:"model,omitempty"` // the local model they sleep with, "" for the best that fits
+	// Turn is the night job that has the machine now, when one has: one at
+	// a time, so two never load models at once.
+	Turn     *SleepTurn `json:"turn,omitempty"`
+	Sleepers []Sleeper  `json:"sleepers"` // each arch agent and night job, and his last night
+	// Order is the user's order of the nights (night_order, DESIGN §4.25),
+	// the first first: the named agents' and the arch agents' that have
+	// one. The rest sleep after them, the arch agents first (Place).
+	Order []string `json:"order,omitempty"`
+}
+
+// SleepTurn is the night job that has the turn on the machine.
+type SleepTurn struct {
+	Name  string    `json:"name"`
+	PID   int       `json:"pid,omitempty"`
+	Since time.Time `json:"since"`
+}
+
+// Sleeper is an arch agent, or a night job, in their sleep.
+type Sleeper struct {
+	Name  string    `json:"name"`           // gabriel, raphael and raguel, or a night job's name
+	Job   bool      `json:"job,omitempty"`  // a night job run by `irie ctl sleep --turn`, not the core
+	Night time.Time `json:"night,omitzero"` // the night he last slept
+	Note  string    `json:"note,omitempty"` // what came of it, in a line
+	// Due says the sleeper's night may begin in the night under way: an
+	// arch agent who sleeps in it and has not yet, or a named agent whose
+	// night is not spent and not held back. A night after it in the order
+	// waits for it (ArchSleep.Ahead).
+	Due bool `json:"due,omitempty"`
+}
+
+// Place is name's place in the night's order (DESIGN §4.25): its place in
+// Order, the user's; after those, an arch agent's own sleep, own; then the
+// rest. A night waits while one with a lower place may begin.
+func (s ArchSleep) Place(name string, own bool) int {
+	if i := slices.Index(s.Order, name); i >= 0 {
+		return i
+	}
+	if own {
+		return len(s.Order)
+	}
+	return len(s.Order) + 1
+}
+
+// Ahead are the sleepers whose nights may begin and come before name's in
+// the night's order, whom its night waits for; own says name is an arch
+// agent's own sleep, as a sleeper that is no Job is.
+func (s ArchSleep) Ahead(name string, own bool) []Sleeper {
+	me := s.Place(name, own)
+	var ahead []Sleeper
+	for _, x := range s.Sleepers {
+		if x.Due && x.Name != name && s.Place(x.Name, !x.Job) < me {
+			ahead = append(ahead, x)
+		}
+	}
+	return ahead
 }
 
 // ArchAgent is one arch agent as a client shows him.
@@ -690,6 +765,11 @@ type GabrielResult struct {
 	Back    []GabrielSession `json:"back,omitempty"`    // the sessions of the focus that step back for the top now
 	Held    []GabrielSession `json:"held,omitempty"`    // the sessions he holds back, out of the focus
 	Apps    []GabrielApp     `json:"apps,omitempty"`    // the apps outside Irie he slowed
+	// Boosted are the sessions the user boosted (§4.3). While they work
+	// (BoostedWork) every other session steps back for them, whether the
+	// user is at the computer or away, which is no holding back of his.
+	Boosted     []GabrielSession `json:"boosted,omitempty"`
+	BoostedWork bool             `json:"boosted_work,omitempty"`
 }
 
 // GabrielSession is a session in Gabriel's report.
@@ -929,6 +1009,16 @@ type Header struct {
 	// Tells is the news the arch agents tell the person once, which no
 	// client has shown yet, oldest first (Tell).
 	Tells []Tell `json:"tells,omitempty"`
+	// Link is remote.link: a page of the person's own that the phone app's
+	// home screen links to from its header.
+	Link *Link `json:"link,omitempty"`
+}
+
+// Link is a page for a client to link to: the words on the link, and the
+// page's http or https address.
+type Link struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
 }
 
 // Boost is Gabriel's boost as the header gives it: the user's focus gets
@@ -1334,6 +1424,17 @@ type CompleteArgs struct {
 type CompleteResult struct {
 	Items []string `json:"items"`
 	Notes []string `json:"notes,omitempty"` // one per item
+	// Unrunnable are the local models a + token names that no task can run
+	// on, each with why, so that a list can show every model: apart from
+	// Items, since Tab never completes to one and a task that names one is
+	// refused.
+	Unrunnable []Unrunnable `json:"unrunnable,omitempty"`
+}
+
+// Unrunnable is a local model no task can run on, and why.
+type Unrunnable struct {
+	Item string `json:"item"` // as a + word names it, such as +ollama:embed:latest
+	Note string `json:"note"` // why it cannot run, then what it takes in memory
 }
 
 // PreflightArgs check a local profile's model before a spawn (DESIGN §6.1).
@@ -1405,7 +1506,11 @@ type LocalModel struct {
 	Fits     bool   `json:"fits"`             // Need is within the budget
 	Why      string `json:"why,omitempty"`    // why a coding agent cannot run on it, such as no tools
 	Remote   bool   `json:"remote,omitempty"` // a cloud model
-	About    string `json:"about,omitempty"`  // what it is, for a model Irie suggests, such as "Qwen3.8-27B, ternary"
+	// Uncapped: it runs on Ollama's MLX engine, whose memory Irie cannot
+	// cap. Irie never picks it on its own, and a task that names it runs
+	// with a warning.
+	Uncapped bool   `json:"uncapped,omitempty"`
+	About    string `json:"about,omitempty"` // what it is, for a model Irie suggests, such as "Qwen3.8-27B, ternary"
 }
 
 // RateArgs rate a session's work, which teaches the router (DESIGN §6.4).
@@ -1977,7 +2082,8 @@ const (
 	FramePing = "ping"
 	// FrameCard asks the Mac app to show a card of Kind beside the session
 	// ID (OpCard), a code card with the file Path open at Line and Col when
-	// it has them. Only the app's subscriptions get it.
+	// it has them, a plugin's card with its web pane Pane at Address. Only
+	// the app's subscriptions get it.
 	FrameCard = "card"
 )
 
@@ -1999,6 +2105,8 @@ type Frame struct {
 	Path     string           `json:"path,omitempty"`     // card: a code card's file
 	Line     int              `json:"line,omitempty"`     // card: a code card's cursor line, from 1
 	Col      int              `json:"col,omitempty"`      // card: a code card's cursor column, from 1
+	Pane     string           `json:"pane,omitempty"`     // card: a plugin card's web pane, PLUGIN.PANE
+	Address  string           `json:"address,omitempty"`  // card: the page a plugin card opens, on its pane's origin
 
 	Conversation *Conversation `json:"conversation,omitempty"` // conversation
 	Screen       *Screen       `json:"screen,omitempty"`       // screen
@@ -2124,13 +2232,15 @@ func (f Frame) MarshalJSON() ([]byte, error) {
 		}{f.T, sc})
 	case FrameCard:
 		return json.Marshal(struct {
-			T    string `json:"t"`
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
-			Path string `json:"path,omitempty"`
-			Line int    `json:"line,omitempty"`
-			Col  int    `json:"col,omitempty"`
-		}{f.T, f.ID, f.Kind, f.Path, f.Line, f.Col})
+			T       string `json:"t"`
+			ID      string `json:"id"`
+			Kind    string `json:"kind"`
+			Path    string `json:"path,omitempty"`
+			Line    int    `json:"line,omitempty"`
+			Col     int    `json:"col,omitempty"`
+			Pane    string `json:"pane,omitempty"`
+			Address string `json:"address,omitempty"`
+		}{f.T, f.ID, f.Kind, f.Path, f.Line, f.Col, f.Pane, f.Address})
 	}
 	return nil, fmt.Errorf("ipc: unknown frame type %q", f.T)
 }

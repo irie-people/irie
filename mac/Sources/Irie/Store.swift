@@ -71,6 +71,9 @@ final class Store {
     /// each runs: what the task bar's menu and the new-task sheet offer.
     private(set) var repoNames: [String] = []
     private(set) var agents: [Agent] = []
+    /// The local models no task can run on, each with why, which the
+    /// new-task sheet lists apart so that every model shows.
+    private(set) var unrunnable: [Agent] = []
     /// Whether the core takes a model for one task.
     private(set) var canPickModel = false
     /// Whether the core sends a task to the top, first in Pinned and
@@ -218,6 +221,10 @@ final class Store {
     private(set) var vpn: VPNMark?
     /// Whether the new-task sheet is open (⌘N).
     var newTaskSheet = false
+    /// Whether the fork sheet is open, and the session it forks from
+    /// (ForkSheet.swift).
+    var forkSheet = false
+    var forkSource: Session?
     var notice: Notice?
     /// Every notice shown, oldest first, the newest 100, kept across
     /// launches: the right sidebar's Notices tab lists them, since the one
@@ -654,8 +661,8 @@ final class Store {
         var touched = false
         // Cards asked for (`irie ctl card`, `irie ctl open`) show once the
         // rows are in.
-        var cards: [(PaneKind, String, CardFile?)] = []
-        defer { for (kind, id, file) in cards { showCard(kind, in: id, file: file) } }
+        var cards: [() -> Void] = []
+        defer { for show in cards { show() } }
         // The session the slot moved to by another hand, if it did: the
         // selection goes to it once the rows are in.
         var follow: String?
@@ -696,8 +703,13 @@ final class Store {
                 let c = f.closed ?? []
                 if c != closed { closed = c }
             case "card":
-                if let id = f.id, let kind = f.kind.flatMap(PaneKind.init(rawValue:)) {
-                    cards.append((kind, id, f.path.map { CardFile(path: $0, line: f.line, column: f.col) }))
+                guard let id = f.id, let kind = f.kind.flatMap(PaneKind.init(rawValue:)) else { continue }
+                if kind == .plugin {
+                    // A plugin's web pane, at a page of it (PluginPanes.swift).
+                    if let pane = f.pane { cards.append { self.showPluginCard(pane, address: f.address, in: id) } }
+                } else {
+                    let file = f.path.map { CardFile(path: $0, line: f.line, column: f.col) }
+                    cards.append { self.showCard(kind, in: id, file: file) }
                 }
             case "history":
                 let undo = f.undo.flatMap { $0.isEmpty ? nil : $0 }
@@ -871,6 +883,7 @@ final class Store {
                     if Self.tutorWords.contains(name) { return nil }
                     return Agent(name: name, note: r.notes.flatMap { i < $0.count ? $0[i] : nil } ?? "")
                 }
+                unrunnable = (r.unrunnable ?? []).map { Agent(name: String($0.item.dropFirst()), note: $0.note) }
             }
         }
     }
@@ -921,6 +934,7 @@ final class Store {
         repoNames = ["bigup", "\(Brand.slug)", "notes"]
         agents = [Agent(name: "auto", note: "routes each task to the cheapest profile that does it well"),
                   Agent(name: "claude", note: "claude-opus-5-5 · max")]
+        unrunnable = [Agent(name: "ollama:embed:latest", note: "is not a chat model · ~0.4 GB")]
         canPickModel = true
         canSendToTop = true
         canTutor = true
@@ -1383,6 +1397,38 @@ final class Store {
     /// tutor words in it win over the menus' repo, agent and tutor mode.
     func input(_ text: String, repo: String?, worktree: Bool, agent: String?, model: String?, tutor: String?, note: String? = nil) async -> Bool {
         await send(inputArgs(text, repo: repo, worktree: worktree, agent: agent, model: model, tutor: tutor, note: note)) != nil
+    }
+
+    /// Opens the fork sheet on a session, from its card's menu (DESIGN
+    /// §4.13). The sheet picks the agent and model the fork runs on.
+    func beginFork(_ session: Session) {
+        forkSource = session
+        forkSheet = true
+    }
+
+    /// Forks a session's conversation into a new session that carries it on
+    /// from its newest turn, to run on another agent and model. agent and
+    /// model empty run it as its source did; task is its first prompt, and
+    /// with none it waits. Shows the fork and gives its terminal the
+    /// keyboard, as reopening does. Returns whether it started.
+    @discardableResult
+    func fork(_ source: Session, agent: String?, model: String?, task: String) async -> Bool {
+        var args = ForkArgs(session: source.id)
+        args.profile = agent
+        args.model = model
+        let what = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !what.isEmpty { args.task = what }
+        do {
+            // It syncs the source's newest turns, writes the fork's
+            // transcript and launches it, like a spawn.
+            let r = try await client.call("fork", args, timeout: 300, as: ForkResult.self)
+            say("Forked \(source.name) as \(r.session.name).", error: false)
+            show(r.session.id, focus: true)
+            return true
+        } catch {
+            say("Couldn’t fork \(source.name): \(error.localizedDescription)", error: true)
+            return false
+        }
     }
 
     /// The input of text, with the menus' repo, agent, model and tutor

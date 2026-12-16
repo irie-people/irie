@@ -218,7 +218,7 @@ func (c *Core) spawn(a ipc.SpawnArgs, named bool) (ipc.Session, error) {
 		}
 		profileName, extra["routed"], extra["route"] = ch.Profile, true, ch.Reason
 	}
-	for k, v := range map[string]string{"parent": a.Parent, "continues": a.Continues, "instead": a.Instead} {
+	for k, v := range map[string]string{"parent": a.Parent, "continues": a.Continues, "instead": a.Instead, "after": a.After} {
 		if v != "" {
 			extra[k] = v
 		}
@@ -579,6 +579,20 @@ func (c *Core) prepareRun(j job, x *session, profile config.Profile, h harness.H
 		Tutor: x.tutor, Visual: x.tutor != "" && c.cfg().Learn.Visual, Tile: c.cfg().Learn.Pictures == config.PicturesTile,
 		Unattended: j.unattended,
 	}
+	// The user's named agents: the one it runs as, and those on call where
+	// it works (named.go).
+	if h.ID() == "claude-code" {
+		s.Named, s.Arch.NamedAs = c.namedFor(profile, x)
+		s.Allow = c.namedAllow(profile)
+	}
+	// A session that runs as one starts as no one else.
+	if profile.Agent != "" && s.Arch.NamedAs == "" {
+		why := "it is not in agents"
+		if a, ok := c.namedNow()[profile.Agent]; ok {
+			why = a.Err
+		}
+		return harness.Spawn{}, nil, nil, "", fmt.Errorf("+%s runs as the named agent %s, whose charge does not read: %s", j.profile, profile.Agent, why)
+	}
 	// Irie's tips go under the agent's spinner, where its harness has one
 	// (docs/proposals/learning.md).
 	if c.cfg().Learn.AgentTips {
@@ -653,6 +667,10 @@ func (c *Core) prepareRun(j job, x *session, profile config.Profile, h harness.H
 		env = map[string]string{}
 	}
 	env[brand.Env("SESSION")], env[brand.Env("SOCKET")], env[brand.Env("BIN")] = id, c.paths.Socket(), c.bin
+	// And the named agent it runs as finds its home (named.go).
+	if a, ok := c.namedAs(profile); ok {
+		env[brand.Env("AGENT")], env[brand.Env("AGENT_HOME")] = a.Name, a.Home
+	}
 	var unset []string
 	if c.cfg().Spawn.HideTmux {
 		unset = []string{"TMUX", "TMUX_PANE"}

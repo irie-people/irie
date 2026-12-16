@@ -14,24 +14,16 @@ import (
 	"github.com/irie-people/irie/internal/testutil"
 )
 
-// freePorts finds a port whose port below is free too: the gateway's
-// HTTPS port and its setup page's.
-func freePorts(t *testing.T) int {
+// freePort finds a free port for the gateway, which serves the app and its
+// setup page on one port.
+func freePort(t *testing.T) int {
 	t.Helper()
-	for range 50 {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := l.Addr().(*net.TCPAddr).Port
-		l.Close()
-		if below, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port-1)); err == nil {
-			below.Close()
-			return port
-		}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("no two free ports in a row")
-	return 0
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
 }
 
 func TestTheCoreKeepsTheGatewayWhileRemoteIsOn(t *testing.T) {
@@ -50,7 +42,7 @@ func TestTheCoreKeepsTheGatewayWhileRemoteIsOn(t *testing.T) {
 	}
 
 	// It listens on 127.0.0.1 alone: setup's remote.listen (agentConfig).
-	port := freePorts(t)
+	port := freePort(t)
 	on := ipc.ConfigArgs{Set: []ipc.ConfigSet{
 		{Key: "remote.port", Value: json.RawMessage(strconv.Itoa(port))},
 		{Key: "remote.name", Value: json.RawMessage(`"Studio"`)},

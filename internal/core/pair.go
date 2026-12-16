@@ -30,7 +30,7 @@ func (c *Core) pair(a ipc.PairArgs) (ipc.PairResult, error) {
 		return ipc.PairResult{}, err
 	}
 	name := c.machineName()
-	setup := strconv.Itoa(cfg.Port - 1)
+	setup := strconv.Itoa(cfg.Port)
 	ca, err := remote.LoadAuthority(c.paths.Remote())
 	if err != nil {
 		return ipc.PairResult{}, err

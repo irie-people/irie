@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -507,23 +508,22 @@ func (c *Core) fork(a ipc.ForkArgs) (ipc.ForkResult, error) {
 		return ipc.ForkResult{}, ipc.Errorf(ipc.CodeInternal, "reading %s: %v", commit, err)
 	}
 	at := turns[0]
-	lines, err := st.Transcript(commit, "")
-	if err != nil {
-		return ipc.ForkResult{}, ipc.Errorf(ipc.CodeInternal, "%v", err)
-	}
 
-	// The fork runs as its source did, unless asked otherwise.
+	// The fork runs as its source did, unless asked otherwise. A profile
+	// of another harness, which cannot carry a Claude Code conversation
+	// on, gets it as text (forkText).
 	profileName := a.Profile
 	if profileName == "" {
 		profileName = src.profile
 	}
-	profileName, profile, err := c.resumeProfile(profileName)
+	profileName, profile, err := c.namedProfile(profileName)
 	if err != nil {
 		return ipc.ForkResult{}, err
 	}
+	resumes := profile.Harness == "claude-code"
 	asked := false
 	switch {
-	case a.Model != "" && profile.Local != nil:
+	case a.Model != "" && (profile.Local != nil || !resumes):
 		return ipc.ForkResult{}, ipc.Errorf(ipc.CodeBadArgs, "+%s takes no model for one fork", profileName)
 	case a.Model != "":
 		profile.Model = a.Model
@@ -569,30 +569,48 @@ func (c *Core) fork(a ipc.ForkArgs) (ipc.ForkResult, error) {
 	if err != nil {
 		return ipc.ForkResult{}, err
 	}
-	// The fork's own conversation, where Claude Code looks for it.
-	vendor := harness.NewUUID()
 	from, to := forkRoot(&src), pl.worktree
 	if to == "" {
 		to = pl.cwd
 	}
-	file := filepath.Join(claudeProjects(profile, pl.cwd), vendor+".jsonl")
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		return ipc.ForkResult{}, err
-	}
-	if err := os.WriteFile(file, ctxgit.ForkLines(lines, vendor, from, to), 0o600); err != nil {
-		return ipc.ForkResult{}, err
-	}
-
 	task := strings.TrimSpace(a.Task)
-	if task != "" {
-		task = forkNote(&src, at, pl) + "\n\n" + task
+	j := job{
+		profile: profileName, run: profile, h: h, probe: probe, anon: comp, asked: asked,
+		data: map[string]any{"kind": "fork", "fork_of": src.id, "fork_at": commit, "fork_turn": at.Turn},
+	}
+	var file string
+	if resumes {
+		lines, err := st.Transcript(commit, "")
+		if err != nil {
+			return ipc.ForkResult{}, ipc.Errorf(ipc.CodeInternal, "%v", err)
+		}
+		// The fork's own conversation, where Claude Code looks for it.
+		vendor := harness.NewUUID()
+		file = filepath.Join(claudeProjects(profile, pl.cwd), vendor+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			return ipc.ForkResult{}, err
+		}
+		if err := os.WriteFile(file, ctxgit.ForkLines(lines, vendor, from, to), 0o600); err != nil {
+			return ipc.ForkResult{}, err
+		}
+		if task != "" {
+			task = forkNote(&src, at, pl, "above") + "\n\n" + task
+		}
+		j.next, j.resume, j.data["resume"] = task, vendor, vendor
+	} else {
+		// The conversation as a person reads it, its paths moved, in the
+		// fork's task (DESIGN §4.13).
+		md, err := st.Readable(commit)
+		if err != nil {
+			return ipc.ForkResult{}, ipc.Errorf(ipc.CodeInternal, "%v", err)
+		}
+		j.task = forkText(&src, at, pl, ctxgit.MovePaths(md, from, to), task)
+		pl.warnings = append(pl.warnings, fmt.Sprintf("+%s runs %s, which cannot carry a Claude Code conversation on, so the fork has it as text in its task: %s, %d KiB", profileName, profile.Harness, plural(at.Turn, "1 turn", "%d turns"), (len(j.task)+1023)>>10))
 	}
 	c.mu.Lock()
 	pl.name, pl.named = unique(name, c.names(nil)), true
-	nx, err := c.launch(job{
-		place: pl, profile: profileName, run: profile, h: h, probe: probe, next: task, resume: vendor, anon: comp, asked: asked,
-		data: map[string]any{"resume": vendor, "kind": "fork", "fork_of": src.id, "fork_at": commit, "fork_turn": at.Turn},
-	})
+	j.place = pl
+	nx, err := c.launch(j)
 	if err == nil {
 		if berr := st.StartBranch(nx.id, commit); berr != nil {
 			c.log.Warn("fork branch", "session", nx.id, "err", berr)
@@ -605,7 +623,9 @@ func (c *Core) fork(a ipc.ForkArgs) (ipc.ForkResult, error) {
 	c.mu.Unlock()
 	c.publish(frames)
 	if err != nil {
-		os.Remove(file)
+		if file != "" {
+			os.Remove(file)
+		}
 		c.log.Warn("fork failed", "session", src.id, "err", err)
 		return ipc.ForkResult{}, err
 	}
@@ -765,7 +785,7 @@ func claudeProjects(p config.Profile, cwd string) string {
 
 // forkNote is what a fork's agent is told before its task: where it came
 // from, and where it works now.
-func forkNote(src *session, at ctxgit.Turn, pl place) string {
+func forkNote(src *session, at ctxgit.Turn, pl place, where string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "["+brand.Name+"] This conversation is a fork of %q, from its turn %d.", src.name, at.Turn)
 	if pl.worktree != "" && pl.worktree != src.worktree {
@@ -773,9 +793,32 @@ func forkNote(src *session, at ctxgit.Turn, pl place) string {
 		if at.Code != "" {
 			fmt.Fprintf(&b, ", started at commit %s", shortID(at.Code))
 		}
-		b.WriteString("; the paths in the conversation above were moved there. Edit only files under it.")
+		fmt.Fprintf(&b, "; the paths in the conversation %s were moved there. Edit only files under it.", where)
 	} else {
 		fmt.Fprintf(&b, " You work in the same folder as %q, so its files are shared with it.", src.name)
+	}
+	return b.String()
+}
+
+// forkText is a fork's task on a harness that cannot carry a Claude Code
+// conversation on: the note, then the conversation as a person reads it
+// (ctxgit's render: each prompt, the replies and a line per tool call,
+// without thinking or tool results), then the task, or, with none, a line
+// asking the agent to carry on.
+func forkText(src *session, at ctxgit.Turn, pl place, conversation []byte, task string) string {
+	var b strings.Builder
+	b.WriteString(forkNote(src, at, pl, "below"))
+	fmt.Fprintf(&b, " The conversation so far, %s on Claude Code, follows: each prompt under \"## You\", then the replies and a line per tool call.", plural(at.Turn, "1 turn", "%d turns"))
+	if task == "" {
+		b.WriteString(" Carry it on from where it left off.")
+	} else {
+		b.WriteString(" Your task comes after it.")
+	}
+	b.WriteString("\n\n---\n\n")
+	b.Write(bytes.TrimSpace(conversation))
+	if task != "" {
+		b.WriteString("\n\n---\n\n")
+		b.WriteString(task)
 	}
 	return b.String()
 }

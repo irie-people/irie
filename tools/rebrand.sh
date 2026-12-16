@@ -3,7 +3,8 @@
 # (DESIGN §2.10, docs/proposals/company-copies.md): internal/brand/brand.go
 # takes NAME's names and a company's defaults, tips in the bar, the
 # personal plugins left out and Cisco Secure Client at vpn.example.com as
-# its VPN, and mac/Sources/Irie/Brand.swift is written from it. It is for a
+# its VPN, and mac/Sources/Irie/Brand.swift and the site's pages
+# (tools/schools, tools/charters) are written from it. It is for a
 # clone of your own, a scratch copy or CI, never Irie itself: it refuses a
 # checkout whose installs push to Irie's own repository (git config
 # irie.push), as tools/live.sh would push the rename there.
@@ -130,4 +131,13 @@ for want in "Name = \"$name\"" "Slug = \"$slug\"" "EnvPrefix = \"$env\"" 'Bar = 
 	fi
 done
 sh tools/brand.sh --swift >mac/Sources/Irie/Brand.swift
+# The site's pages name the product, and their tests compare them with
+# this build's: write the copy's, unless the copy has taken their
+# packages out (tools/prune), as Pesto has.
+if [ -d internal/schools ] && [ -d tools/schools ]; then
+	go run ./tools/schools >/dev/null
+fi
+if [ -d internal/founding ] && [ -d tools/charters ]; then
+	go run ./tools/charters >/dev/null
+fi
 sh tools/brand.sh

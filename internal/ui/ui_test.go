@@ -35,7 +35,8 @@ type fakeBackend struct {
 	completes []string
 	items     map[string][]string // Complete's answers
 	notes     map[string][]string // and its notes
-	moves     []string            // the vendor ids Move was given
+	cannot    map[string][]ipc.Unrunnable
+	moves     []string // the vendor ids Move was given
 	moveErr   error
 	rates     []string // id verdict
 	renames   []string // id name
@@ -156,7 +157,7 @@ func (f *fakeBackend) Show(id string, focus bool) error {
 
 func (f *fakeBackend) Complete(text string) (ipc.CompleteResult, error) {
 	f.completes = append(f.completes, text)
-	return ipc.CompleteResult{Items: f.items[text], Notes: f.notes[text]}, nil
+	return ipc.CompleteResult{Items: f.items[text], Notes: f.notes[text], Unrunnable: f.cannot[text]}, nil
 }
 
 func sessions(n int) []ipc.Session {
@@ -1597,6 +1598,29 @@ func TestTabSaysWhatAProfileCosts(t *testing.T) {
 	m = send(m, keyMsg("tab"))
 	if m.status != "+claude  +local  +sonnet" {
 		t.Errorf("status = %q", m.status)
+	}
+}
+
+// Tab names the local models no task can run on, after the others, but
+// never puts one in the bar: alone, it says why.
+func TestTabNeverCompletesAModelNoTaskCanRunOn(t *testing.T) {
+	m, b := newModel(t, 120, 24, 0)
+	embed := ipc.Unrunnable{Item: "+ollama:embed:latest", Note: "is not a chat model · ~0.4 GB"}
+	b.items = map[string][]string{"+ollama:": {"+ollama:coder:latest", "+ollama:qwen3.5:9b"}}
+	b.cannot = map[string][]ipc.Unrunnable{"+ollama:": {embed}, "+ollama:e": {embed}}
+	m = typeText(m, "+ollama:")
+	m = send(m, keyMsg("tab"))
+	if want := "+ollama:coder:latest  +ollama:qwen3.5:9b  · cannot run: +ollama:embed:latest"; m.status != want {
+		t.Errorf("status = %q, want %q", m.status, want)
+	}
+	m.bar.Reset()
+	m = typeText(m, "+ollama:e")
+	m = send(m, keyMsg("tab"))
+	if v := m.bar.Value(); v != "+ollama:e" {
+		t.Errorf("bar = %q: Tab completed a model no task can run on", v)
+	}
+	if want := "+ollama:embed:latest cannot run a task: is not a chat model · ~0.4 GB"; m.status != want {
+		t.Errorf("status = %q, want %q", m.status, want)
 	}
 }
 

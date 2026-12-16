@@ -4,7 +4,8 @@
 // the new contents are in place, so writers take turns, whether goroutines
 // of one process or processes of their own, and none loses a change that
 // another made meanwhile. The lock is an flock(2) on .<name>.lock beside
-// the file. The kernel lets it go when its holder exits, so a crash never
+// the file (LockFileEx on Windows, lock_windows.go). The kernel lets it go
+// when its holder exits, so a crash never
 // leaves it held. Lock files stay once made: removing one while a writer
 // waits on it would let two writers in at once.
 //
@@ -21,7 +22,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -43,13 +43,13 @@ func Lock(path string, wait time.Duration) (*os.File, error) {
 	}
 	deadline := time.Now().Add(wait)
 	for pause := time.Millisecond; ; pause = min(2*pause, 50*time.Millisecond) {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		busy, err := tryLock(f)
 		if err == nil {
 			return f, nil
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+		if !busy || time.Now().After(deadline) {
 			f.Close()
-			if errors.Is(err, syscall.EWOULDBLOCK) {
+			if busy {
 				return nil, ErrBusy
 			}
 			return nil, err
@@ -154,7 +154,7 @@ func replace(path string, data []byte, perm fs.FileMode) error {
 		err = f.Chmod(mode)
 	}
 	if err == nil {
-		err = syscall.Fsync(int(f.Fd()))
+		err = fsync(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -188,7 +188,7 @@ func Create(path string, data []byte, perm fs.FileMode) error {
 		err = f.Chmod(perm)
 	}
 	if err == nil {
-		err = syscall.Fsync(int(f.Fd()))
+		err = fsync(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

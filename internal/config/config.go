@@ -6,6 +6,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -32,43 +33,45 @@ import (
 )
 
 type Config struct {
-	UI        UI                 `toml:"ui"`
-	Spawn     Spawn              `toml:"spawn"`
-	Profiles  map[string]Profile `toml:"profiles"`
-	Local     Local              `toml:"local"`
-	Route     Route              `toml:"route"`
-	Bench     Bench              `toml:"bench"`
-	Repos     Repos              `toml:"repos"`
-	Worktree  Worktree           `toml:"worktree"`
-	Tmux      Tmux               `toml:"tmux"`
-	Journal   Journal            `toml:"journal"`
-	Context   Context            `toml:"context"`
-	Hold      Hold               `toml:"hold"`
-	Usage     Usage              `toml:"usage"`
-	Lock      Lock               `toml:"lock"`
-	Skills    Skills             `toml:"skills"`
-	Dog       Dog                `toml:"dog"`
-	Trod      Trod               `toml:"trod"`
-	Lid       Lid                `toml:"lid"`
-	Arch      Arch               `toml:"arch"`
-	Remote    Remote             `toml:"remote"`
-	Place     Place              `toml:"place"`
-	Peers     map[string]Peer    `toml:"peers"`
-	Env       Env                `toml:"env"`
-	Learn     Learn              `toml:"learn"`
-	Alerts    Alerts             `toml:"alerts"`
-	VPN       VPN                `toml:"vpn"`
-	Browser   Browser            `toml:"browser"`
-	Anon      Anon               `toml:"anon"`
-	Markets   Markets            `toml:"markets"`
-	Variorum  Variorum           `toml:"variorum"`
-	Mail      Mail               `toml:"mail"`
-	Extension Extension          `toml:"extension"`
-	Yoink     Yoink              `toml:"yoink"`
-	Chat      Chat               `toml:"chat"`
-	Obsidian  Obsidian           `toml:"obsidian"`
-	Jammin    Jammin             `toml:"jammin"`
-	Plugins   Plugins            `toml:"plugins"`
+	UI       UI                 `toml:"ui"`
+	Spawn    Spawn              `toml:"spawn"`
+	Profiles map[string]Profile `toml:"profiles"`
+	// Agents are the user's named agents, by name (DESIGN §4.25).
+	Agents    map[string]Agent `toml:"agents,omitempty"`
+	Local     Local            `toml:"local"`
+	Route     Route            `toml:"route"`
+	Bench     Bench            `toml:"bench"`
+	Repos     Repos            `toml:"repos"`
+	Worktree  Worktree         `toml:"worktree"`
+	Tmux      Tmux             `toml:"tmux"`
+	Journal   Journal          `toml:"journal"`
+	Context   Context          `toml:"context"`
+	Hold      Hold             `toml:"hold"`
+	Usage     Usage            `toml:"usage"`
+	Lock      Lock             `toml:"lock"`
+	Skills    Skills           `toml:"skills"`
+	Dog       Dog              `toml:"dog"`
+	Trod      Trod             `toml:"trod"`
+	Lid       Lid              `toml:"lid"`
+	Arch      Arch             `toml:"arch"`
+	Remote    Remote           `toml:"remote"`
+	Place     Place            `toml:"place"`
+	Peers     map[string]Peer  `toml:"peers"`
+	Env       Env              `toml:"env"`
+	Learn     Learn            `toml:"learn"`
+	Alerts    Alerts           `toml:"alerts"`
+	VPN       VPN              `toml:"vpn"`
+	Browser   Browser          `toml:"browser"`
+	Anon      Anon             `toml:"anon"`
+	Markets   Markets          `toml:"markets"`
+	Variorum  Variorum         `toml:"variorum"`
+	Mail      Mail             `toml:"mail"`
+	Extension Extension        `toml:"extension"`
+	Yoink     Yoink            `toml:"yoink"`
+	Chat      Chat             `toml:"chat"`
+	Obsidian  Obsidian         `toml:"obsidian"`
+	Jammin    Jammin           `toml:"jammin"`
+	Plugins   Plugins          `toml:"plugins"`
 
 	Materialize Materialize `toml:"materialize"`
 }
@@ -369,6 +372,22 @@ type Arch struct {
 	Raguel  Raguel  `toml:"raguel"`
 }
 
+// NightOrder is the night_order of the arch agent name (DESIGN §4.25), 0
+// for none or for a name that is none of theirs.
+func (a Arch) NightOrder(name string) int {
+	switch name {
+	case "mikael":
+		return a.Mikael.NightOrder
+	case "gabriel":
+		return a.Gabriel.NightOrder
+	case "raphael":
+		return a.Raphael.NightOrder
+	case "raguel":
+		return a.Raguel.NightOrder
+	}
+	return 0
+}
+
 // Mikael is the first arch agent: a helper who stands with you against evil
 // and for the good you want to see in the world. With every Claude Code session he puts his word in front
 // of the agent as it starts and is on call as the mikael agent; at the
@@ -378,6 +397,9 @@ type Mikael struct {
 	On   bool     `toml:"on"`   // go with every Claude Code session Irie starts
 	Door bool     `toml:"door"` // weigh each call that could do harm that can't be taken back before it runs
 	Good []string `toml:"good"` // the good you want to see in the world, in your own words; every agent hears it
+	// NightOrder is his night's place in the user's order of the nights
+	// (DESIGN §4.25), for the night job that trains him; 0 is none.
+	NightOrder int `toml:"night_order"`
 }
 
 // Gabriel is the arch agent who carries your focus to the machine. While
@@ -394,7 +416,7 @@ type Gabriel struct {
 	Outside bool          `toml:"outside"` // slow your heavy apps outside Irie too, not only Irie's sessions
 	Away    time.Duration `toml:"away"`    // with no keyboard or mouse for this long you are away, and nothing is held back; 0 = always at the computer
 	Word    time.Duration `toml:"word"`    // a session you message or start stays in your focus this long
-	Heavy   float64       `toml:"heavy"`   // heavy from this share of one CPU, in percent: an app outside Irie, which is slowed, or the tab you are on, for which the rest of your focus steps back
+	Heavy   float64       `toml:"heavy"`   // heavy from this share of one CPU, in percent: an app outside Irie, which is slowed; the tab you are on, for which the rest of your focus steps back; or a boosted session after its turn, for which the others still step back
 	Spare   []string      `toml:"spare"`   // apps never slowed, by name, such as zoom.us or Music
 	Boost   time.Duration `toml:"boost"`   // how long a boost lasts: your focus gets the machine first whether it is busy or not
 	Always  bool          `toml:"always"`  // boost whenever you are at the computer, busy or not: the rest runs slower even when the machine has room to spare
@@ -402,6 +424,10 @@ type Gabriel struct {
 	Busy    float64       `toml:"busy"`    // busy with this many CPUs free or fewer; 0 = his own line, which he tunes (1 to start)
 	Calm    float64       `toml:"calm"`    // calm again once this many CPUs are free for 30s; 0 = his own line, which he tunes (2 to start)
 	Tune    bool          `toml:"tune"`    // each night while you are away, replay the day and move his own lines a small step at most
+	// NightOrder is his tune's place in the user's order of the nights
+	// (DESIGN §4.25); 0 is none, and then his tune, a moment's work, holds
+	// no night back.
+	NightOrder int `toml:"night_order"`
 }
 
 // Raphael is the arch agent who heals. He restarts a part of Irie that
@@ -419,6 +445,14 @@ type Raphael struct {
 	// agents end, and their cards stay, conversation and all, until they
 	// are opened or sent a message (DESIGN §4.3).
 	Rest bool `toml:"rest"`
+	// Lessons is whether he drafts lessons by himself in his sleep: once a
+	// night while you are away, a local model on this computer drafts them
+	// from what agents failed at most, and they wait for your pick (DESIGN
+	// §4.11). It costs no tokens.
+	Lessons bool `toml:"lessons"`
+	// NightOrder is his night's place in the user's order of the nights
+	// (DESIGN §4.25); 0 is none.
+	NightOrder int `toml:"night_order"`
 }
 
 // Raguel is the arch agent who holds the council. He tallies what the
@@ -431,6 +465,14 @@ type Raguel struct {
 	Every  time.Duration `toml:"every"`  // how often he holds a council by himself; 0 = only when asked
 	Plans  int           `toml:"plans"`  // the most plans a council brings, from 1 to MaxRaguelPlans
 	Folder string        `toml:"folder"` // where the council works and the minutes go; "" = ~/Documents/<Irie> Council
+	// Local holds the council with a local model on this computer, in one
+	// call and no session, rather than a +raguel session: it costs no
+	// tokens, but it reads only the tally, and it sits by himself only in
+	// the arch agents' sleep, at night while you are away (DESIGN §4.11).
+	Local bool `toml:"local"`
+	// NightOrder is his night's place in the user's order of the nights
+	// (DESIGN §4.25); 0 is none.
+	NightOrder int `toml:"night_order"`
 }
 
 // MaxRaguelPlans is the most plans a council may bring.
@@ -462,9 +504,13 @@ type Env struct {
 // `irie remote serve` running while it is on.
 type Remote struct {
 	On     bool   `toml:"on"`     // serve the phone app
-	Port   int    `toml:"port"`   // its HTTPS port; the setup page is on the port below, over plain HTTP
+	Port   int    `toml:"port"`   // its one port: the app over HTTPS, and its setup page over plain HTTP
 	Name   string `toml:"name"`   // what the phone calls this machine; "" = its host name
 	Listen string `toml:"listen"` // the address to listen on, such as 192.168.1.20; "" = every address of this machine
+	// Link is a page of the person's own that the phone app's home screen
+	// links to from its header, such as their links page; "" = none.
+	Link      string `toml:"link"`
+	LinkLabel string `toml:"link_label"` // the words on it; "" = Links
 	// Panes are the web panes of the plugins folder that phones reach,
 	// each over HTTPS at a port of its own (docs/PHONE.md §2.2): a pane's
 	// id, its plugin's name, a dot and the pane's, and the port, as
@@ -472,8 +518,8 @@ type Remote struct {
 	Panes map[string]int `toml:"panes"`
 }
 
-// DefaultRemotePort is the phone app's HTTPS port; the setup page is on the
-// port below it.
+// DefaultRemotePort is the phone app's one port: the app over HTTPS, and
+// its setup page over plain HTTP.
 const DefaultRemotePort = 7387
 
 // Auto is the profile name of Irie's router (DESIGN §6.4): a task spawned
@@ -572,8 +618,9 @@ type UI struct {
 	// never (DESIGN §2.4).
 	FreezeDog time.Duration `toml:"freeze_dog"`
 	// NewTabs is where a new session goes in the list (DESIGN §4.1): last,
-	// first (just under Pinned), or next, just after the session that
-	// started it, as a browser opens a tab beside the one it came from.
+	// first (just under Pinned), or next, after the session that started
+	// it and the cards it started before, as a browser opens tabs beside
+	// the one they came from, in the order they opened.
 	NewTabs string `toml:"new_tabs"`
 	// Bar is what the strip under the terminal shows (DESIGN §2.10): cheer,
 	// phrases of encouragement, or tips, tips for those new to it, one at a
@@ -652,6 +699,98 @@ func Preferences() []string {
 // TeammateModes are the values of spawn.teammates.
 var TeammateModes = []string{"panes", "off"}
 
+// Agent is one of the user's named agents (DESIGN §4.25): a lasting
+// specialist of their own, whose charge (agent.md), memory and nights live
+// in its home, a folder of theirs.
+type Agent struct {
+	// Home is the agent's folder, a /… or ~/… path.
+	Home string `toml:"home"`
+	// Night is the command its night runs: in its turn while the arch
+	// agents sleep, after them, once a night (DESIGN §4.11). None: Irie runs
+	// no night for it.
+	Night []string `toml:"night"`
+	// NightOrder puts its night in the user's order (DESIGN §4.25), with
+	// the arch agents' (arch.NAME.night_order): those with one sleep
+	// first, the lowest first, each named agent waiting while the night of
+	// one before it is held back; then the arch agents with none, then the
+	// rest, the agent whose last night is oldest first. 0, the default, is
+	// none.
+	NightOrder int `toml:"night_order"`
+	// Allow are permission rules, as Claude Code writes them, such as
+	// "Bash(irie ctl list:*)", that the sessions which run as the agent
+	// use without asking. They are the user's to give, here, rather than
+	// in its charge, which the agent can write itself.
+	Allow []string `toml:"allow"`
+	// Front makes the agent the orchestrator (DESIGN §4.25): while a
+	// session of its is ready, each plain task typed in a task bar goes to
+	// it first, for it to hand on. One agent at most.
+	Front bool `toml:"front"`
+	// FrontTimeout is how long the front door waits for the orchestrator to
+	// hand a task on before Irie starts the task itself; 0 takes
+	// DefaultFrontTimeout.
+	FrontTimeout time.Duration `toml:"front_timeout"`
+}
+
+// DefaultFrontTimeout is how long the front door waits for the
+// orchestrator when its agent's front_timeout says nothing.
+const DefaultFrontTimeout = time.Minute
+
+// MaxFrontTimeout is the longest an agent's front_timeout may be: a task
+// waits that long at most before it starts.
+const MaxFrontTimeout = 10 * time.Minute
+
+// AgentProfile is the profile that +name starts a session of the named
+// agent name on (DESIGN §4.25), when the config has none of that name: its
+// director's, which its charge names ("" = claude), run as the agent, in
+// its home. Else why there is none.
+func (c Config) AgentProfile(name, director string) (Profile, error) {
+	a, ok := c.Agents[name]
+	if !ok {
+		return Profile{}, fmt.Errorf("no agents.%s", name)
+	}
+	if _, ok := c.Profiles[name]; ok {
+		return Profile{}, fmt.Errorf("profiles.%s is the config's own", name)
+	}
+	director = cmp.Or(director, "claude")
+	p, ok := c.Profiles[director]
+	switch {
+	case !ok:
+		return Profile{}, fmt.Errorf("its director, %s, is no profile", director)
+	case p.Harness != "claude-code":
+		return Profile{}, fmt.Errorf("its director, %s, does not run Claude Code", director)
+	case p.Arch != "" || p.Agent != "":
+		return Profile{}, fmt.Errorf("its director, %s, runs as another agent", director)
+	}
+	p.Args, p.Env = slices.Clone(p.Args), maps.Clone(p.Env)
+	p.Agent, p.Folder = name, a.Home
+	return p, nil
+}
+
+// WithAgents is c with the profile AgentProfile gives each named agent
+// that has one; directors names each one's director, from its charge. An
+// agent missing from it, such as one whose charge does not read, gets none.
+func (c Config) WithAgents(directors map[string]string) Config {
+	var ps map[string]Profile
+	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
+		d, ok := directors[name]
+		if !ok {
+			continue
+		}
+		p, err := c.AgentProfile(name, d)
+		if err != nil {
+			continue
+		}
+		if ps == nil {
+			ps = maps.Clone(c.Profiles)
+		}
+		ps[name] = p
+	}
+	if ps != nil {
+		c.Profiles = ps
+	}
+	return c
+}
+
 // Profile is a named launch recipe.
 type Profile struct {
 	Harness        string            `toml:"harness"`
@@ -666,6 +805,7 @@ type Profile struct {
 	Cost           string            `toml:"cost"`   // what the + list says it costs, such as "free, 50 requests a day"; "" = Irie's own reading
 	Skills         *bool             `toml:"skills"` // false leaves Irie's skills out of this profile's sessions; unset = they go in
 	Arch           string            `toml:"arch"`   // the arch agent the session runs as, such as mikael (DESIGN §4.11); "" = none
+	Agent          string            `toml:"agent"`  // the named agent of the user's the session runs as, one of agents (DESIGN §4.25); "" = none
 	Skill          string            `toml:"skill"`  // the skill of Irie's its sessions start on, such as chaos: the task goes to /irie:<skill> (DESIGN §4.19); "" = none
 	// Folder is where the profile's sessions run, in place, when a task
 	// names no place of its own: an agent of your own, whose CLAUDE.md,
@@ -1153,7 +1293,7 @@ func Default() Config {
 		Arch: Arch{
 			Mikael:  Mikael{On: true, Door: true, Good: []string{}},
 			Gabriel: Gabriel{On: true, Outside: true, Away: 5 * time.Minute, Word: 10 * time.Minute, Heavy: 50, Spare: GabrielSpare(), Boost: time.Hour, Guard: true, Tune: true},
-			Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true},
+			Raphael: Raphael{On: true, Core: 2 * time.Minute, Every: 6 * time.Hour, Known: []string{}, Rest: true, Lessons: true},
 			Raguel:  Raguel{On: true, Plans: 5},
 		},
 		Remote:   Remote{Port: DefaultRemotePort},
@@ -1283,6 +1423,7 @@ func Parse(data []byte, path string) (Config, error) {
 		Remote    *Remote                   `toml:"remote"`
 		Place     *Place                    `toml:"place"`
 		Peers     map[string]Peer           `toml:"peers"`
+		Agents    map[string]Agent          `toml:"agents"`
 		Env       *Env                      `toml:"env"`
 		Learn     *Learn                    `toml:"learn"`
 		Alerts    *Alerts                   `toml:"alerts"`
@@ -1307,6 +1448,9 @@ func Parse(data []byte, path string) (Config, error) {
 	}
 	if file.Peers != nil {
 		c.Peers = file.Peers
+	}
+	if file.Agents != nil {
+		c.Agents = file.Agents
 	}
 	// The VPN was the privacy plugin's until 2026-11-14 (DESIGN §4.18): a
 	// file that turned that plugin off, and says nothing of the VPN's own,
@@ -1398,6 +1542,22 @@ func Parse(data []byte, path string) (Config, error) {
 		return c, fmt.Errorf("config %s: %w", path, err)
 	}
 	return c, nil
+}
+
+// agentName is the shape of a named agent's name: a Claude Code agent's
+// name, a profile's and a night job's (internal/sleep) at once.
+var agentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+
+// plusWords are the + words that are not profiles (DESIGN §4.2), which no
+// named agent may take.
+var plusWords = []string{"auto", TutorExplain, TutorTeach, "anon", "tor"}
+
+// passesAgent says whether args pass Claude Code's --agent or --agents,
+// which a profile that runs as an agent leaves to Irie.
+func passesAgent(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "--agent" || a == "--agents" || strings.HasPrefix(a, "--agent=") || strings.HasPrefix(a, "--agents=")
+	})
 }
 
 var (
@@ -1497,8 +1657,13 @@ func (c Config) Validate() error {
 	if c.UI.FreezeDog != 0 && c.UI.FreezeDog < MinFreezeDog {
 		bad("ui.freeze_dog = %v: must be 0s, for never, or at least %v", c.UI.FreezeDog, MinFreezeDog)
 	}
+	// A named agent's profile is made of its director's at run time
+	// (§4.25), so the file has no [profiles.NAME] for it; its name among
+	// agents is as good as a profile of the config's.
 	if _, ok := c.Profiles[c.Spawn.DefaultProfile]; !ok && c.Spawn.DefaultProfile != Auto {
-		bad("spawn.default_profile = %q: no such profile, and not auto", c.Spawn.DefaultProfile)
+		if _, isAgent := c.Agents[c.Spawn.DefaultProfile]; !isAgent {
+			bad("spawn.default_profile = %q: no such profile or named agent, and not auto", c.Spawn.DefaultProfile)
+		}
 	}
 	if _, ok := c.Profiles[Auto]; ok {
 		bad("profiles.%s: auto is "+brand.Name+"'s router; give the profile another name", Auto)
@@ -1526,6 +1691,50 @@ func (c Config) Validate() error {
 		if _, ok := c.Profiles[m]; ok {
 			bad("profiles.%s: +%s is anonymous research's word (§4.16); give the profile another name", m, m)
 		}
+	}
+	var fronts []string
+	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
+		a := c.Agents[name]
+		switch {
+		case !agentName.MatchString(name):
+			bad("agents.%s: a named agent's name is lower case letters, digits and hyphens, starting with a letter, at most 40", name)
+		case slices.Contains(plusWords, name):
+			bad("agents.%s: +%s is a word of %s's own; give the agent another name", name, name, brand.Name)
+		}
+		// An arch agent may also be a named agent with a night of its own
+		// (the owner, 2026-12-11: sleep-train the arch agents with LoRA, as
+		// of the other named agents). Two of them, Mikael and Raguel, are
+		// profiles of Irie's own too — the arch session's; the named agent
+		// does not take that profile (config.AgentProfile leaves it be), and
+		// the night here is the agent's own mind, apart from the arch agent's
+		// built-in sleep. So an arch agent's name is no bar to a night.
+		if _, ok := Default().Profiles[name]; ok && !slices.Contains(arch.Names(), name) {
+			bad("agents.%s: is one of %s's own profiles; give the agent another name", name, brand.Name)
+		}
+		if f := a.Home; strings.ContainsAny(f, "\n\r") || !filepath.IsAbs(f) && f != "~" && !strings.HasPrefix(f, "~/") {
+			bad("agents.%s.home = %q: must be a /… or ~/… path", name, f)
+		}
+		if len(a.Night) > 0 && strings.TrimSpace(a.Night[0]) == "" {
+			bad("agents.%s.night: its first word is the program to run", name)
+		}
+		if a.NightOrder < 0 {
+			bad("agents.%s.night_order = %d: must be 1 or more, 1 sleeping first, or 0 for none", name, a.NightOrder)
+		}
+		for _, r := range a.Allow {
+			if strings.TrimSpace(r) == "" || strings.ContainsAny(r, "\n\r") {
+				bad("agents.%s.allow: each rule is one line, such as \"Bash(git log:*)\"", name)
+				break
+			}
+		}
+		if a.FrontTimeout < 0 || a.FrontTimeout > MaxFrontTimeout {
+			bad("agents.%s.front_timeout = %s: must be between 0 and %s", name, a.FrontTimeout, MaxFrontTimeout)
+		}
+		if a.Front {
+			fronts = append(fronts, name)
+		}
+	}
+	if len(fronts) > 1 {
+		bad("agents: front is set on %s; one agent at most takes the front door", strings.Join(fronts, " and "))
 	}
 	for _, title := range slices.Sorted(maps.Keys(c.Learn.Links)) {
 		if u := c.Learn.Links[title]; strings.TrimSpace(title) == "" || !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
@@ -1647,10 +1856,19 @@ func (c Config) Validate() error {
 				bad("profiles.%s.arch = %q: the arch agents a session can run as are %s", name, p.Arch, strings.Join(arch.Callable(), ", "))
 			} else if p.Harness != "claude-code" {
 				bad("profiles.%s.arch: only the claude-code harness runs as an arch agent yet", name)
-			} else if slices.ContainsFunc(p.Args, func(a string) bool {
-				return a == "--agent" || a == "--agents" || strings.HasPrefix(a, "--agent=") || strings.HasPrefix(a, "--agents=")
-			}) {
+			} else if passesAgent(p.Args) {
 				bad("profiles.%s.args: a profile that runs as an arch agent passes no --agent or --agents of its own", name)
+			}
+		}
+		if p.Agent != "" {
+			if _, ok := c.Agents[p.Agent]; !ok {
+				bad("profiles.%s.agent = %q: is not one of agents", name, p.Agent)
+			} else if p.Harness != "claude-code" {
+				bad("profiles.%s.agent: only the claude-code harness runs as a named agent yet", name)
+			} else if p.Arch != "" {
+				bad("profiles.%s: runs as an arch agent and a named agent at once", name)
+			} else if passesAgent(p.Args) {
+				bad("profiles.%s.args: a profile that runs as a named agent passes no --agent or --agents of its own", name)
 			}
 		}
 		// Whether the skill is one of Irie's, and on, the spawn checks, and
@@ -1856,6 +2074,11 @@ func (c Config) Validate() error {
 	checkLines(bad, "trod.guidelines", n.Guidelines, maxTrodLines, "every message the trod bot sends")
 	checkLines(bad, "spawn.preferences", c.Spawn.Preferences, maxPreferences, "what every session is told as it starts")
 	checkLines(bad, "arch.mikael.good", c.Arch.Mikael.Good, maxGoodLines, "what every session "+brand.Mikael+" is with hears")
+	for _, n := range []string{"mikael", "gabriel", "raphael", "raguel"} {
+		if o := c.Arch.NightOrder(n); o < 0 {
+			bad("arch.%s.night_order = %d: must be 1 or more, or 0 for none", n, o)
+		}
+	}
 	g := c.Arch.Gabriel
 	if g.Away < 0 || g.Word < 0 {
 		bad("arch.gabriel.away and arch.gabriel.word must not be negative")
@@ -1909,8 +2132,16 @@ func (c Config) Validate() error {
 		}
 	}
 	rm := c.Remote
-	if rm.Port < 2 || rm.Port > 65535 {
-		bad("remote.port = %d: must be a port from 2 to 65535, since the setup page takes the one below", rm.Port)
+	if rm.Port < 1 || rm.Port > 65535 {
+		bad("remote.port = %d: must be a port from 1 to 65535", rm.Port)
+	}
+	if rm.Link != "" {
+		if u, err := url.Parse(rm.Link); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			bad("remote.link = %q: must be an http or https address, such as https://example.com/links/", rm.Link)
+		}
+	}
+	if strings.ContainsFunc(rm.LinkLabel, unicode.IsControl) || utf8.RuneCountInString(rm.LinkLabel) > 20 {
+		bad("remote.link_label = %q: must be one line of at most 20 characters", rm.LinkLabel)
 	}
 	if rm.Listen != "" && net.ParseIP(rm.Listen) == nil {
 		bad("remote.listen = %q: must be an IP address of this machine, or empty for all of them", rm.Listen)
@@ -1926,8 +2157,8 @@ func (c Config) Validate() error {
 			bad("remote.panes: %q isn't a pane's id: its plugin's name, a dot and the pane's, as \"invoices.invoices\" = 7390", id)
 		case port < 1024 || port > 65535:
 			bad("remote.panes.%q = %d: must be a port from 1024 to 65535", id, port)
-		case port == rm.Port || port == rm.Port-1:
-			bad("remote.panes.%q = %d: the phone app has that port (remote.port and the one below it)", id, port)
+		case port == rm.Port:
+			bad("remote.panes.%q = %d: the phone app has that port (remote.port)", id, port)
 		case paneAt[port] != "":
 			bad("remote.panes.%q = %d: %s has that port too", id, port, paneAt[port])
 		}

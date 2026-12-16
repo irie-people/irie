@@ -50,6 +50,33 @@ func TestWaitRunningContinuesAStoppedChild(t *testing.T) {
 	}
 }
 
+// TestTheServerAboveIsFoundByEitherName: on Linux a tmux server names
+// itself "tmux: server", and the freeze dog must find it there as it does
+// "tmux" on macOS, or a stopped server stays stopped.
+func TestTheServerAboveIsFoundByEitherName(t *testing.T) {
+	for _, server := range []string{"tmux", "tmux: server"} {
+		tree := map[int]proc.Proc{
+			30: {PID: 30, PPID: 20, Name: "irie"},
+			20: {PID: 20, PPID: 1, Name: server},
+		}
+		one := func(pid int) (proc.Proc, error) {
+			if p, ok := tree[pid]; ok {
+				return p, nil
+			}
+			return proc.Proc{}, os.ErrNotExist
+		}
+		if got := serverAbove(30, "tmux", one); got != 20 {
+			t.Errorf("a server named %q: serverAbove = %d, want 20", server, got)
+		}
+		if got := serverAbove(30, "screen", one); got != -1 {
+			t.Errorf("no screen above: serverAbove = %d, want -1", got)
+		}
+		if got := serverAbove(40, "tmux", one); got != 0 {
+			t.Errorf("a process gone: serverAbove = %d, want 0", got)
+		}
+	}
+}
+
 // ownProcs are the pids of Irie's own processes in c's server: the tmux
 // server, the core's supervisor and the core, the sidebar's supervisor and
 // the sidebar.
@@ -94,6 +121,27 @@ func steadyBound(t *testing.T) time.Duration {
 	return 3 * time.Second
 }
 
+// stopLanded stops pid and waits until the stop has landed, saying
+// whether it showed. A stop lands when the process next runs, not when
+// kill returns, and Linux shows the process running until then: a stop
+// that had not landed was taken for one undone, and the next one then
+// stopped the core while the supervisor that continues it was stopped too,
+// each waiting on the other. So it waits until pid shows as stopped, or
+// for twice steadyEvery at most, long enough for Irie to have undone a
+// stop that never showed, as the core's supervisor does at once.
+func stopLanded(t *testing.T, name string, pid int) bool {
+	t.Helper()
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatalf("stop the %s: %v", name, err)
+	}
+	for end := time.Now().Add(2 * steadyEvery); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if p, err := proc.One(pid); err == nil && p.Stopped {
+			return true
+		}
+	}
+	return false
+}
+
 // TestIrieKeepsItsOwnProcessesRunning plays a chaos monkey: it stops each
 // of Irie's own processes in turn, the tmux server first, and kills the
 // core. Each runs again within moments, and the core answers.
@@ -103,15 +151,16 @@ func TestIrieKeepsItsOwnProcessesRunning(t *testing.T) {
 	bound := steadyBound(t)
 	for _, name := range []string{"server", "core's supervisor", "core", "sidebar supervisor", "sidebar"} {
 		pid := own[name]
-		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
-			t.Fatalf("stop the %s: %v", name, err)
+		if !stopLanded(t, name, pid) {
+			t.Logf("the %s ran again before its stop showed", name)
+		} else {
+			start := time.Now()
+			testutil.Eventually(t, bound, "the "+name+" stayed stopped", func() bool {
+				p, err := proc.One(pid)
+				return err == nil && !p.Stopped
+			})
+			t.Logf("the %s ran again after %s", name, time.Since(start).Round(time.Millisecond))
 		}
-		start := time.Now()
-		testutil.Eventually(t, bound, "the "+name+" stayed stopped", func() bool {
-			p, err := proc.One(pid)
-			return err == nil && !p.Stopped
-		})
-		t.Logf("the %s ran again after %s", name, time.Since(start).Round(time.Millisecond))
 		var r ipc.ListResult
 		testutil.Eventually(t, bound, "the core did not answer after the "+name+" was stopped", func() bool {
 			return c.call("list", nil, &r) == nil

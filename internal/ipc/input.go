@@ -15,6 +15,7 @@ const (
 	InputAnswered = "answered" // it answered a question and changed nothing
 	InputRan      = "ran"      // it ran a : command
 	InputAsked    = "asked"    // nothing changed yet: Choice asks what to do
+	InputSent     = "sent"     // the task went to the orchestrator, to hand on (DESIGN §4.25): Session is the orchestrator's
 )
 
 // InputArgs is what a person typed, and what their client had selected.

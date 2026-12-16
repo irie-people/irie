@@ -14,6 +14,7 @@ import (
 	"github.com/irie-people/irie/internal/brand"
 	"github.com/irie-people/irie/internal/config"
 	"github.com/irie-people/irie/internal/ctxgit"
+	"github.com/irie-people/irie/internal/harness"
 	"github.com/irie-people/irie/internal/ipc"
 	"github.com/irie-people/irie/internal/testutil"
 )
@@ -246,5 +247,102 @@ func TestASyncWaitsForTheTranscriptToSettle(t *testing.T) {
 	}
 	if waited := time.Since(start); waited < ctxSettle || waited >= 20*time.Second {
 		t.Fatalf("waited %v", waited)
+	}
+}
+
+func TestAForkOntoAnotherHarnessCarriesTheConversationAsText(t *testing.T) {
+	testutil.IsolateGit(t)
+	repo := website(t, filepath.Join(t.TempDir(), "website"))
+	claudeDir := t.TempDir()
+	// A generic agent that keeps the task it was given.
+	dir := t.TempDir()
+	got := filepath.Join(dir, "got")
+	testutil.WriteFiles(t, dir, map[string]string{"agent.sh": "#!/bin/sh\nprintf '%s' \"$1\" > " + got + "\nexec sleep 60\n"})
+	script := filepath.Join(dir, "agent.sh")
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := setupWith(t, agentConfig{
+		env:   map[string]string{"CLAUDE_CONFIG_DIR": claudeDir},
+		extra: "[repos.aliases]\nweb = " + strconv.Quote(repo) + "\n[profiles.other]\nharness = \"generic\"\ncommand = " + strconv.Quote(script) + "\n",
+	})
+	s := c.spawnArgs(ipc.SpawnArgs{Task: "prompt,stop", Repo: repo})
+	row := c.waitState(s.ID, ipc.StateDone)
+	tx := &transcriptLines{
+		path:    filepath.Join(c.paths.Session(s.ID), "transcripts", row.VendorID+".jsonl"),
+		session: row.VendorID, cwd: s.Worktree, at: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC),
+	}
+	os.MkdirAll(filepath.Dir(tx.path), 0o700)
+	tx.turn(t, "write the about page", "Wrote it.")
+	tx.turn(t, "now the contact page", "Wrote that too.")
+
+	// A generic agent picks its model in its own args, so a fork onto one
+	// takes none.
+	var f ipc.ForkResult
+	err := c.call(ipc.OpFork, ipc.ForkArgs{Session: s.ID, Profile: "other", Model: "sonnet"}, &f)
+	if err == nil || !strings.Contains(err.Error(), "takes no model") {
+		t.Fatalf("a model for a generic profile: %v", err)
+	}
+	if err := c.call(ipc.OpFork, ipc.ForkArgs{Session: s.ID, Profile: "other", Task: "try a gallery instead"}, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Turn != 2 || f.Session.Profile != "other" || f.Session.Worktree == "" || f.Session.Worktree == s.Worktree || !strings.HasSuffix(f.Session.Name, "· fork") {
+		t.Fatalf("fork: %+v", f)
+	}
+	warned := false
+	for _, w := range f.Session.Warnings {
+		warned = warned || strings.Contains(w, "as text in its task: 2 turns")
+	}
+	if !warned {
+		t.Errorf("warnings %q say nothing of the text", f.Session.Warnings)
+	}
+	// Not a transcript where Claude Code looks, since its agent is not
+	// Claude Code, but the conversation as a person reads it, its paths
+	// moved, in the fork's task, with the task after it.
+	if files, _ := filepath.Glob(filepath.Join(claudeDir, "projects", "*", "*.jsonl")); len(files) != 0 {
+		t.Errorf("a transcript was written for Claude Code: %q", files)
+	}
+	b, err := os.ReadFile(filepath.Join(c.paths.Session(f.Session.ID), harness.TaskFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	if !strings.HasPrefix(text, "["+brand.Name+"] This conversation is a fork of") || !strings.Contains(text, "the paths in the conversation below were moved there") ||
+		!strings.Contains(text, "\n\n---\n\n## You\n\nwrite the about page\n\nWrote it. See "+f.Session.Worktree+"/README.md.\n\n## You\n\nnow the contact page\n\n") ||
+		!strings.HasSuffix(text, "\n\n---\n\ntry a gallery instead") || strings.Contains(text, s.Worktree+"/") {
+		t.Fatalf("the fork's task:\n%s", text)
+	}
+	// The agent got it whole, as its argument.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if b, err := os.ReadFile(got); err == nil && string(b) == text {
+			break
+		}
+		if time.Now().After(deadline) {
+			b, _ := os.ReadFile(got)
+			t.Fatalf("the agent got:\n%s", b)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// Its branch parts from its source at the turn it carries.
+	log := c.context(ipc.ContextArgs{Action: ipc.ContextLog, Session: s.ID})
+	if base := storeGit(t, log.Repo, "merge-base", ctxgit.Branch(s.ID), ctxgit.Branch(f.Session.ID)); base != f.From || f.From != log.Turns[0].Commit {
+		t.Fatalf("merge-base %s, want %s (the newest turn %s)", base, f.From, log.Turns[0].Commit)
+	}
+	// With no task, the fork is asked to carry the conversation on; and a
+	// generic session's conversation is Irie's to read only as text, so
+	// it does not fork.
+	var g ipc.ForkResult
+	if err := c.call(ipc.OpFork, ipc.ForkArgs{Session: s.ID, Profile: "other", At: "1", Here: true}, &g); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(filepath.Join(c.paths.Session(g.Session.ID), harness.TaskFile))
+	if text := string(b); !strings.Contains(text, "1 turn on Claude Code") || !strings.Contains(text, "Carry it on from where it left off.") ||
+		!strings.HasSuffix(text, "Wrote it. See "+s.Worktree+"/README.md.") || strings.Contains(text, "contact page") || g.Session.Cwd != s.Worktree {
+		t.Fatalf("the fork's task from turn one, in place:\n%s (cwd %s)", text, g.Session.Cwd)
+	}
+	err = c.call(ipc.OpFork, ipc.ForkArgs{Session: f.Session.ID, Task: "and again"}, &g)
+	if err == nil || !strings.Contains(err.Error(), "only a Claude Code conversation can be forked") {
+		t.Fatalf("forking a generic session: %v", err)
 	}
 }

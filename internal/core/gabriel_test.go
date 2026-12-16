@@ -108,6 +108,11 @@ func TestAShowComesIntoTheFocusAtOnce(t *testing.T) {
 	if want := map[string]bool{"s-before": true}; !reflect.DeepEqual(c.gab.focus, want) || c.gab.top != nil {
 		t.Errorf(brand.Gabriel+" off: focus %v, top %v", c.gab.focus, c.gab.top)
 	}
+	if !proc.CanBackground {
+		// No background state here, so he is never on (gabrielOn), and
+		// what follows is his work where there is one.
+		return
+	}
 	// Holding back: the session now on show is in the focus, and the one
 	// before steps back with the rest, before the show returns rather than
 	// at the next sweep. An install stays in it. The session on show is
@@ -142,6 +147,9 @@ func TestAShowComesIntoTheFocusAtOnce(t *testing.T) {
 }
 
 func TestShowingAPeerRowTakesTheTopAway(t *testing.T) {
+	if !proc.CanBackground {
+		t.Skip("no background state here")
+	}
 	t.Setenv(brand.Env("GABRIEL"), "")
 	c := &Core{sessions: map[string]*session{"s-shown": {id: "s-shown"}}, selected: "s-shown",
 		log: slog.New(slog.NewTextHandler(io.Discard, nil))}

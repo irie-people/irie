@@ -118,6 +118,14 @@ func ctlCouncil(args []string) error {
 	case ipc.CouncilTally:
 		fmt.Print(r.Markdown)
 	case ipc.CouncilConvene:
+		if r.Session == nil {
+			by := "a local model"
+			if r.Latest != nil && r.Latest.By != "" {
+				by = r.Latest.By + ", a local model on this computer"
+			}
+			fmt.Printf(brand.Ragu+" holds a council with %s, in one call: "+brand.His+" plans show in `%s ctl council` and the Arch Agents tab in a minute or two.\n", by, brand.Slug)
+			break
+		}
 		fmt.Printf(brand.Ragu+" holds a council in %s (%s), in %s: "+brand.His+" plans show in `%s ctl council` and the Arch Agents tab as "+brand.He+" puts them in.\n", r.Session.Name, r.Session.ID, repo.Tilde(r.Session.Cwd, homeDir()), brand.Slug)
 	case ipc.CouncilPropose:
 		fmt.Printf("Plan %d is in.\n", r.Plan)

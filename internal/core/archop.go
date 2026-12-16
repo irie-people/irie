@@ -69,6 +69,7 @@ var archTable = map[string]archEntry{
 			{Key: "arch.raphael.every", Kind: ipc.ArchDuration, Label: "Look over your Mac every", Help: "0s for only when you ask. " + brand.Raffi + " looks in the background, so your work comes first."},
 			{Key: "arch.raphael.known", Kind: ipc.ArchLines, Label: "Startup items you know", Help: "By label, plist or program: " + brand.Raffi + " no longer flags them. It's mine adds one."},
 			{Key: "arch.raphael.rest", Kind: ipc.ArchBool, Label: "Rest idle cards while memory is short", Help: "Their agents end and the cards stay, conversation and all. Opening one, or a message to it, starts its agent again."},
+			{Key: "arch.raphael.lessons", Kind: ipc.ArchBool, Label: "Draft lessons in " + brand.His + " sleep", Help: "Once a night while you’re away, a local model on this computer drafts lessons from what agents failed at most, for you to keep or turn down. It costs no tokens, and waits while lessons of " + brand.His + " wait for your word."},
 		},
 		now: (*Core).raphaelNow,
 	},
@@ -89,6 +90,9 @@ func (c *Core) archList() ipc.ArchResult {
 			}
 		}
 		r.Agents = append(r.Agents, ag)
+	}
+	if c.paths.State != "" {
+		r.Sleep = c.sleepReport(time.Now())
 	}
 	return r
 }
@@ -135,6 +139,7 @@ func (c *Core) gabrielNow() archNow {
 	c.mu.Lock()
 	st := c.gab
 	note := c.tune.Note
+	pushing := c.push.on
 	held := 0
 	for id, x := range c.sessions {
 		if st.holding && x.demoted && x.track.priority == 0 && !st.focus[id] {
@@ -144,11 +149,18 @@ func (c *Core) gabrielNow() archNow {
 	c.mu.Unlock()
 	n := archNow{on: on}
 	boosting := time.Now().Before(st.boostUntil)
+	// The user's own boosts hold the rest back while they work, away or
+	// not, and whether he is on (priority.go): then "nothing is held back"
+	// is true of him alone, and the row says why the rest runs slow.
+	none := "nothing is held back"
+	if pushing {
+		none = brand.He + " holds nothing back"
+	}
 	switch {
 	case !on:
-		n.status = "Off: nothing is held back for your focus."
+		n.status = "Off: " + none + " for your focus."
 	case !st.present && !st.idleRead.IsZero():
-		n.status = "You’re away, so nothing is held back."
+		n.status = "You’re away, so " + none + "."
 	case st.holding:
 		var what []string
 		if held > 0 {
@@ -173,7 +185,10 @@ func (c *Core) gabrielNow() archNow {
 		// Just switched on: the next sweep, seconds away, holds back.
 		n.status = "Giving your focus the machine first."
 	default:
-		n.status = "Room to spare, so nothing is held back."
+		n.status = "Room to spare, so " + none + "."
+	}
+	if pushing {
+		n.status += " A boosted session is at work, so the others step back for it."
 	}
 	switch {
 	case on && g.Always:

@@ -70,7 +70,22 @@ type Book struct {
 	Problem  string    `json:"problem,omitempty"` // why the latest draft brought none
 	Drafts   []Lesson  `json:"drafts,omitempty"`
 	Kept     []Lesson  `json:"kept,omitempty"`
+	// Turned are the words of the lessons the user said no to, the latest
+	// last, at most MostTurned: a draft never brings one again.
+	Turned []string `json:"turned,omitempty"`
+	// Night is the night Raffi last drafted by himself, in his sleep, to an
+	// end: lessons, or nothing to learn from. He does once a night.
+	Night time.Time `json:"night,omitzero"`
+	// Tried is when he last began a draft in his sleep, and Tries how many
+	// he began in its night: one that comes to nothing for a fault, such as
+	// a local model that is not there or a restart that cuts it off, leaves
+	// the night unspent, so he tries again later that night.
+	Tried time.Time `json:"tried,omitzero"`
+	Tries int       `json:"tries,omitempty"`
 }
+
+// MostTurned is the most turned-down lessons a book keeps the words of.
+const MostTurned = 30
 
 // Waiting are the drafts the user has said nothing to.
 func (b Book) Waiting() []Lesson {
@@ -165,6 +180,12 @@ func (b *Book) No(ns []int, of, now time.Time) error {
 	}
 	for _, n := range ix {
 		b.Drafts[n-1].Said, b.Drafts[n-1].At = No, now
+		if t := b.Drafts[n-1].Text; !slices.Contains(b.Turned, t) {
+			b.Turned = append(b.Turned, t)
+		}
+	}
+	if n := len(b.Turned); n > MostTurned {
+		b.Turned = slices.Delete(b.Turned, 0, n-MostTurned)
 	}
 	return nil
 }

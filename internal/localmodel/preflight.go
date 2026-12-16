@@ -19,6 +19,10 @@ type Want struct {
 	Budget     int64  // the most local models may take
 	Machine    Machine
 	Force      bool // load the model even when it does not fit the memory now
+	// Named says the user named the model for this task. One on an engine
+	// whose memory Irie cannot cap, Ollama's MLX engine, then runs with a
+	// warning; Irie never picks one itself.
+	Named bool
 	// Waits is why no model may be loaded now whatever its size, as the
 	// disk under the floor that leaves the swap room to grow
 	// (sysload.Room.HeavyWaits); "" when one may. Force does not override
@@ -79,7 +83,10 @@ func Preflight(ctx context.Context, o Ollama, model string, w Want) Check {
 		problem("Ollama cannot describe %s: %v", model, err)
 		return c
 	}
-	if !info.Tools() {
+	switch {
+	case !info.Chats():
+		problem("%s is not a chat model (its capabilities are %s), and Claude Code needs one that calls tools", model, strings.Join(info.Capabilities, ", "))
+	case !info.Tools():
 		problem("%s cannot call tools, which Claude Code needs; pick a model whose capabilities include tools", model)
 	}
 	if info.Context > 0 && info.Context < w.MinContext {
@@ -88,8 +95,13 @@ func Preflight(ctx context.Context, o Ollama, model string, w Want) Check {
 	if info.Runner == RunnerMLX {
 		// The caps on llama-server's prompt cache and checkpoints do not
 		// reach Ollama's MLX engine: a Qwen3.5 4B there grew to 16 GB in two
-		// Claude Code tasks on an 18 GiB Mac (DESIGN §6.3).
-		problem("%s runs on Ollama's MLX engine, whose memory "+brand.Name+" cannot cap; use a GGUF build of it, such as a q4_K_M tag", model)
+		// Claude Code tasks on an 18 GiB Mac (DESIGN §6.3). A model the user
+		// named runs anyway, with that said on its card.
+		if w.Named {
+			warn("%s runs on Ollama's MLX engine, whose memory "+brand.Name+" cannot cap: it can grow past what it took at first, so watch it, or use a GGUF build of it", model)
+		} else {
+			problem("%s runs on Ollama's MLX engine, whose memory "+brand.Name+" cannot cap; use a GGUF build of it, such as a q4_K_M tag", model)
+		}
 	}
 	if m.Remote {
 		warn("%s runs on Ollama's cloud, not on this machine", model)

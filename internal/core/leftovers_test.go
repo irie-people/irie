@@ -110,6 +110,16 @@ func TestLeftoversTakeSideServersAlong(t *testing.T) {
 	}
 }
 
+// TestATmuxServerIsKnownByEitherName: a tmux server on Linux names itself
+// "tmux: server", and the look must find it as it does "tmux" on macOS.
+func TestATmuxServerIsKnownByEitherName(t *testing.T) {
+	for name, want := range map[string]bool{"tmux": true, "tmux: server": true, "tmux: client": true, "tmuxinator": false, "sh": false} {
+		if got := isTmux(proc.Proc{Name: name}); got != want {
+			t.Errorf("isTmux(%q) = %v", name, got)
+		}
+	}
+}
+
 func TestALeftoverTestServerStopsWithWhatItRuns(t *testing.T) {
 	bin := testutil.NeedTmux(t)
 	dir := testutil.ShortDir(t)

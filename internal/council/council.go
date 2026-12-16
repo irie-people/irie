@@ -57,25 +57,35 @@ type Plan struct {
 	Then string    `json:"then,omitempty"`   // its watch line in its council's tally, as Line found it
 }
 
-// A Council is one sitting: the session that ran as Raguel, the tally it
-// read, the plans it brought and the minutes it left.
+// A Council is one sitting: the session that ran as Raguel, or the local
+// model that held it, the tally it read, the plans it brought and the
+// minutes it left.
 type Council struct {
-	Date    string    `json:"date"`    // the day it sat, 2006-01-02
-	Started time.Time `json:"started"` // when it was convened
-	Days    int       `json:"days"`    // the stretch its tally counts
-	Session string    `json:"session"` // the session that runs as Raguel
-	Name    string    `json:"name"`    // that session's name
-	Folder  string    `json:"folder"`  // where it worked and the minutes go
-	Most    int       `json:"most"`    // the most plans it may bring
+	Date    string    `json:"date"`         // the day it sat, 2006-01-02
+	Started time.Time `json:"started"`      // when it was convened
+	Days    int       `json:"days"`         // the stretch its tally counts
+	Session string    `json:"session"`      // the session that runs as Raguel; "" when a local model held it
+	Name    string    `json:"name"`         // that session's name, or the council's
+	By      string    `json:"by,omitempty"` // the local model that held it, in one call and no session (arch.raguel.local)
+	Folder  string    `json:"folder"`       // where it worked and the minutes go
+	Most    int       `json:"most"`         // the most plans it may bring
 	Plans   []Plan    `json:"plans"`
 	Done    time.Time `json:"done,omitzero"`     // when it said it was done
 	Summary string    `json:"summary,omitempty"` // its word on the stretch, at done
-	CostUSD *float64  `json:"cost_usd,omitempty"`
-	Minutes []string  `json:"minutes,omitempty"` // the files of its minutes
+	// Fault says a local model's council brought nothing for a fault, such
+	// as a model that was not there or an answer it could not use (Failed).
+	Fault   bool     `json:"fault,omitempty"`
+	CostUSD *float64 `json:"cost_usd,omitempty"`
+	Minutes []string `json:"minutes,omitempty"` // the files of its minutes
 	// Tally is what it read, kept for its minutes and for the watch lines
 	// of the plans it brings; only the latest council keeps it.
 	Tally *Tally `json:"tally,omitempty"`
 }
+
+// Failed says whether a local model held the council and it brought
+// nothing for a fault, or a restart cut it off before it was done: it
+// counts as not held, and sits again. Not for one that sits now.
+func (c Council) Failed() bool { return c.By != "" && (c.Fault || c.Done.IsZero()) }
 
 // Waiting are the plans no one has answered yet.
 func (c Council) Waiting() []Plan {

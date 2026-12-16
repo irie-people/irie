@@ -19,7 +19,7 @@ import (
 
 // Commands are what a task bar takes after a colon (DESIGN §4.2), as the
 // error for an unknown one lists them.
-const Commands = ":rename NAME, :move [NAME], :close, :reopen, :undo, :redo, :setup [local|switch|anon|browser|privacy|vpn], :plugins, :models, :vpn [on|off|use VPN|lockdown on|off|time|PLACE], :rate good|bad, :route TASK, :bench [^HOST] [+PROFILE] [@REPO] TASK, :freeze [all], :thaw [all], :prio [REASON], :park, :unpark, :pin, :unpin, :group [NAME], :ungroup, :nest [NAME], :lead NAME, :unlead, :close others|below|finished, :fork [@TURN] [TASK], :write [TASK], :markets [TASK], :mail, :chat, :yoink [audio|720p] LINK, :jammin [spotify|music|files] [play|pause|next|previous], :open FILE[:LINE]"
+const Commands = ":rename NAME, :move [NAME], :close, :reopen, :undo, :redo, :setup [local|switch|anon|browser|privacy|vpn], :plugins, :models, :vpn [on|off|use VPN|lockdown on|off|time|PLACE], :rate good|bad, :route TASK, :bench [^HOST] [+PROFILE] [@REPO] TASK, :freeze [all], :thaw [all], :prio [REASON], :park, :unpark, :pin, :unpin, :group [NAME], :ungroup, :nest [NAME], :lead NAME, :unlead, :reroute NAME|new, :close others|below|finished, :fork [@TURN] [TASK], :write [TASK], :markets [TASK], :mail, :chat, :yoink [audio|720p] LINK, :jammin [spotify|music|files] [play|pause|next|previous], :open FILE[:LINE]"
 
 // builtCommands are Commands without the commands and :setup guides of
 // the plugins this build leaves out (DESIGN §4.17), as the error for an
@@ -235,7 +235,8 @@ func command(name, arg string, in InputArgs, v View) (Step, error) {
 	case name == "open" && arg != "":
 		// :open FILE[:LINE[:COL]] shows a file in a code card beside the
 		// selected session (docs/MAC.md, Code cards), as `irie ctl open`
-		// does for its agent: a relative FILE is the session's folder's.
+		// does for its agent: a relative FILE is the session's folder's. A
+		// file a plugin's web pane opens shows on that pane's card instead.
 		s, err := selected()
 		if err != nil {
 			return Step{}, err
@@ -248,7 +249,7 @@ func command(name, arg string, in InputArgs, v View) (Step, error) {
 			exists = func(string) bool { return false }
 		}
 		file, line, col := SplitFilePos(OpenPath(arg, cmp.Or(s.Worktree, s.Cwd), v.Home), exists)
-		return step(OpCard, CardArgs{Session: s.ID, Kind: "code", Path: file, Line: line, Col: col}, s)
+		return step(OpCard, CardArgs{Session: s.ID, Kind: "code", Path: file, Line: line, Col: col, Pick: true}, s)
 	case name == "mail" && arg == "":
 		// :mail says how the mail accounts stand; the Mac app also opens
 		// its Mail (docs/proposals/mail.md).
@@ -410,6 +411,22 @@ func command(name, arg string, in InputArgs, v View) (Step, error) {
 		st, _ := step(OpLead, LeadArgs{Sessions: []string{sel.ID}, Lead: l.ID}, sel)
 		st.Lead = l
 		return st, nil
+	case name == OpReroute && arg != "":
+		// :reroute NAME moves the request the selected session holds,
+		// one that came through the front door, to the session of that
+		// id or name, or to a new one (DESIGN §4.25, "The front door").
+		if sel == nil || sel.Host != "" {
+			return Step{}, Errorf(CodeBadArgs, ":reroute takes the selected session, one of this machine's that holds a request that came through the front door.")
+		}
+		to := ForwardTo
+		if arg != ForwardTo {
+			s := leadNamed(v.Sessions, arg, sel.ID)
+			if s == nil {
+				return Step{}, Errorf(CodeNotFound, "No other session of this machine's is %q, to move the request to.", arg)
+			}
+			to = s.ID
+		}
+		return step(OpReroute, RerouteArgs{Session: sel.ID, To: to}, sel)
 	case name == "unlead" && arg == "":
 		// :unlead takes the selected session out from under its lead.
 		if sel == nil || sel.Lead == "" {
@@ -780,6 +797,12 @@ func Said(st Step, result any, err error) (InputResult, error) {
 			r.Did, r.Text = InputAnswered, name+" is under "+st.Lead.Name+" already."
 		default:
 			r.Text = "Put " + name + " under " + st.Lead.Name + ", which it now goes along with. :unlead takes it out."
+		}
+	case OpReroute:
+		rr := as[RerouteResult](result)
+		r.Text = "Moved “" + rr.Title + "” to " + rr.Session.Name + "."
+		if rr.Untold != "" {
+			r.Text += " " + rr.Left + " wasn’t told: " + rr.Untold + "."
 		}
 	default:
 		r.Text = "Done."

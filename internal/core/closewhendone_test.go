@@ -106,6 +106,22 @@ func TestTheHeaderCarriesCloseWhenDone(t *testing.T) {
 	}
 }
 
+func TestTheHeaderCarriesThePhonesLink(t *testing.T) {
+	c := &Core{version: "test"}
+	c.useConfig(config.Default())
+	if l := c.headerNow().Link; l != nil {
+		t.Errorf("a link by default: %+v", l)
+	}
+	c.cfg().Remote.Link = "https://example.com/links/"
+	if l := c.headerNow().Link; l == nil || *l != (ipc.Link{Label: "Links", URL: "https://example.com/links/"}) {
+		t.Errorf("header link = %+v, want Links at https://example.com/links/", l)
+	}
+	c.cfg().Remote.LinkLabel = "Alice"
+	if l := c.headerNow().Link; l == nil || l.Label != "Alice" {
+		t.Errorf("header link = %+v, want the label Alice", l)
+	}
+}
+
 func TestCloseWhenDoneLeavesWorkInTheBackground(t *testing.T) {
 	c := setupWith(t, agentConfig{spawn: "close_when_done = true\nclose_delay = \"1s\"\n"})
 	// Its turn ended on an install it runs in the background, which will

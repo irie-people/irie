@@ -522,14 +522,14 @@ func (k *keeper) toolClean(ctx context.Context, dir string, cmd []string) (int64
 	if len(cmd) == 0 {
 		return 0, errNoTool
 	}
-	before := treeSize(dir)
+	before := heldIn(dir)
 	if k.in.DryRun || before == 0 {
 		return before, nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	_, errb, err := k.r.Run(cctx, cmd[0], cmd[1:]...)
-	freed := max(0, before-treeSize(dir))
+	freed := max(0, before-heldIn(dir))
 	if err != nil {
 		return freed, fmt.Errorf("%s: %v: %s", command(cmd...), err, cut(strings.TrimSpace(string(errb)), 200))
 	}
@@ -725,6 +725,17 @@ func (k *keeper) remove(path string) (int64, error) {
 		return size - treeSize(path), err
 	}
 	return size, nil
+}
+
+// heldIn is what dir holds takes on the disk, without the folder's own
+// blocks: an empty folder takes a block on Linux's file systems, though it
+// holds nothing to clear.
+func heldIn(dir string) int64 {
+	n := treeSize(dir)
+	if fi, err := os.Lstat(dir); err == nil {
+		n -= allocated(fi)
+	}
+	return max(0, n)
 }
 
 // treeSize is what path takes on the disk, a folder with all it holds,

@@ -82,6 +82,9 @@ func saidOf(p Plan) string {
 
 // costOf is what the council cost, in a sentence.
 func costOf(c Council) string {
+	if c.By != "" {
+		return "Nothing: " + c.By + ", a local model on this computer, held it in one call, with no session and no tokens."
+	}
 	if c.CostUSD == nil {
 		return "Not known: its session's status line said nothing of its cost."
 	}

@@ -267,8 +267,8 @@ func (c *Core) addRecent(r string) {
 
 // complete returns the tokens that Tab offers for a command-bar token: the
 // profiles for +, the repo names or directories for @.
-func (c *Core) complete(text string) (items, notes []string) {
-	items = []string{}
+func (c *Core) complete(text string) ipc.CompleteResult {
+	items := []string{}
 	switch {
 	case strings.HasPrefix(text, "+"):
 		return c.completeProfiles(text)
@@ -277,5 +277,5 @@ func (c *Core) complete(text string) (items, notes []string) {
 			items = append(items, "@"+v)
 		}
 	}
-	return items, nil
+	return ipc.CompleteResult{Items: items}
 }

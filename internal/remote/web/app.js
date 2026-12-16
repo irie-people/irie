@@ -3,10 +3,10 @@
 // frames. Like every Irie client it draws what the core says, sends what is
 // typed to `input`, and shows the core's words as they are (docs/CORE.md).
 
-import { h, $, ICON, sheet, actions, ask, toast, closeSheet, openSheet } from './js/ui.js';
+import { h, $, ICON, sheet, actions, ask, toast, closeSheet, openSheet, tabList } from './js/ui.js';
 import * as L from './js/look.js';
 import { esc } from './js/md.js';
-import { loadMachines, saveMachines, call, pair, info, forget, normalize, host, Stream } from './js/net.js';
+import { loadMachines, saveMachines, call, pair, info, forget, normalize, host, headerLink, Stream } from './js/net.js';
 import { SessionView, grow, looseWords } from './js/conv.js';
 import * as List from './js/list.js';
 import * as Push from './js/push.js';
@@ -582,12 +582,14 @@ function buildPair(target) {
 function buildHome() {
   refs.needsPill = h('button', { class: 'needs-pill', hidden: true, onclick: () => setFilter(!S.filter) });
   refs.chips = h('div', { class: 'machine-chips', role: 'list' });
+  // The page remote.link names, such as the person's links page.
+  refs.link = h('a', { class: 'bar-link', hidden: true, target: '_blank', rel: 'noopener noreferrer' });
   const header = h('header', { class: 'bar home-bar on-dark' },
     h('div', { class: 'title-row' },
       h('h1', { class: 'large-title' }, h('span', { class: 'title-mark', html: L.sun('sun') }),
         // A long name (up to 30 characters) shrinks, then trails off.
         h('span', { class: 'title-name' + (BRAND.length > 12 ? ' long' : ''), title: BRAND }, BRAND)),
-      refs.needsPill),
+      refs.needsPill, refs.link),
     refs.chips);
   refs.filterNote = h('div', { class: 'filter-note', hidden: true });
   refs.sections = h('div', { class: 'sections' });
@@ -624,6 +626,10 @@ function renderHome() {
   for (const c of all) for (const s of c.sessions.values()) if (L.loud(L.look(s))) loudN++;
   if (S.filter && loudN === 0) S.filter = false;
   refs.needsPill.hidden = loudN === 0;
+  const link = headerLink(all.map((c) => c.header));
+  refs.link.hidden = !link;
+  if (link && refs.link.getAttribute('href') !== link.url) refs.link.setAttribute('href', link.url);
+  if (link && refs.link.textContent !== link.label) refs.link.textContent = link.label;
   const pillText = S.filter ? 'Show all' : `${loudN} need${loudN === 1 ? 's' : ''} you`;
   if (refs.needsPill.textContent !== pillText) {
     refs.needsPill.replaceChildren(S.filter ? '' : h('span', { class: 'pill-dot', html: L.glyph('needs') }), pillText);
@@ -677,7 +683,7 @@ function buildSection(c) {
   sec._conn = c;
   sec._head = h('h2', { class: 'msec-head' });
   sec._note = h('div', { class: 'msec-note', hidden: true });
-  sec._spaces = h('div', { class: 'space-chips', role: 'tablist', 'aria-label': 'Spaces', hidden: true });
+  sec._spaces = tabList(h('div', { class: 'space-chips', role: 'tablist', 'aria-label': 'Spaces', hidden: true }));
   sec._spaceNote = h('div', { class: 'space-note', hidden: true });
   sec._live = h('div', { class: 'cards' });
   sec._parkedHead = h('button', { class: 'divider', 'aria-expanded': 'false', onclick: () => {
@@ -1412,7 +1418,7 @@ function addMachineForm() {
     h('h3', { class: 'group-title', text: 'Add a machine' }),
     addr,
     h('div', { class: 'add-row' }, code, go),
-    h('p', { class: 'hint' }, 'On that machine, run ', h('code', { text: 'irie remote pair' }), '. A machine new to this phone needs its setup page first: port 7386, over http.'),
+    h('p', { class: 'hint' }, 'On that machine, run ', h('code', { text: 'irie remote pair' }), '. A machine new to this phone needs its setup page first: the same address, over http.'),
     problem);
   code.addEventListener('input', () => {
     code.value = code.value.replace(/\D/g, '').slice(0, 6);
@@ -1435,7 +1441,7 @@ function addMachineForm() {
     } catch (err) {
       problem.replaceChildren(err.message);
       if (err.code === 'offline' && url !== location.origin) {
-        const setup = url.replace(/^https:/, 'http:').replace(/:\d+$/, '') + ':7386/';
+        const setup = url.replace(/^https:/, 'http:') + '/';
         problem.append(' If it is, set it up for this phone first: ', h('a', { href: setup, target: '_blank', rel: 'noopener', text: setup }));
       }
     } finally {
