@@ -36,6 +36,7 @@
             delve
             tmux
             cargo
+            rustc
           ];
         };
       })

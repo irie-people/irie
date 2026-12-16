@@ -10,6 +10,10 @@ on:
     paths: [go.mod, go.sum, "flake.*", "nix/**", .github/workflows/nix.yml]
   pull_request:
     paths: [go.mod, go.sum, "flake.*", "nix/**", .github/workflows/nix.yml]
+  # nix/gc-test.sh runs Irie's own code too (cmd/irie, internal/core, the hooks), which the paths
+  # above leave out: once a week it runs against main as it stands.
+  schedule:
+    - cron: "17 5 * * 1"
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +24,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

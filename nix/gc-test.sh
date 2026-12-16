@@ -32,7 +32,7 @@ repo=$(cd "$here/.." && pwd)
 die() { echo "gc-test.sh: $*" >&2; exit 1; }
 say() { echo "gc-test.sh: $*"; }
 
-for t in nix go tmux; do
+for t in nix go tmux git; do
 	command -v "$t" >/dev/null || die "$t is not installed (run it in nix develop)"
 done
 
@@ -41,7 +41,7 @@ root=$(cd "$root" && pwd -P) # macOS: /tmp is /private/tmp
 home=$root/home/alice
 profile=$root/profile
 socket=irie-nixgc-${root##*.}
-a='' b=''
+a='' b='' watch=''
 
 # in_sandbox runs a command with the sandbox's environment and nothing of
 # the caller's: an IRIE_BIN, say, would point at the caller's own Irie.
@@ -50,11 +50,20 @@ in_sandbox() {
 	env -i /bin/sh -c '. "$0/env.sh" && exec "$@"' "$root" "$@"
 }
 
+# collect deletes P and what refers to it, such as the store paths of the
+# profile's dropped generations, as a full nix-collect-garbage would, and
+# no more: nix store delete refuses a path that something keeps alive.
+collect() {
+	# shellcheck disable=SC2046 # one store path a line, no spaces
+	nix store delete $(nix-store --query --referrers "$1") "$1"
+}
+
 cleanup() {
 	set +e
 	if [ -n "${IRIE_GC_KEEP:-}" ]; then say "kept $root"; return; fi
 	if [ -f "$root/env.sh" ]; then
 		in_sandbox tmux -L "$socket" kill-server >/dev/null 2>&1
+		if [ -n "$watch" ]; then kill "$watch" 2>/dev/null; fi
 	fi
 	rm -f "$profile"* # the profile's links, so the builds can go
 	for p in "$a" "$b"; do
@@ -69,8 +78,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The two builds. Neither gets a result link: once the profile lets go of
-# one, only a running process can keep it alive.
+# The two builds, with build ids of this run's own, so store paths that no
+# other run, nor anything else, refers to. Neither gets a result link: once
+# the profile lets go of one, only a running process can keep it alive.
+run=${root##*.}
 flake=git+file://$repo
 build() {
 	nix build --no-link --print-out-paths --impure --expr "
@@ -78,15 +89,17 @@ build() {
 		in $1"
 }
 say "building A"
-a=$(build 'p.overrideAttrs (o: { ldflags = o.ldflags ++ [ "-buildid=gc-test-A" ]; })')
+a=$(build "p.overrideAttrs (o: { ldflags = o.ldflags ++ [ \"-buildid=gc-test-A-$run\" ]; })")
 say "building B"
-b=$(build 'p.overrideAttrs (o: { ldflags = o.ldflags ++ [ "-buildid=gc-test-B" ]; })')
+b=$(build "p.overrideAttrs (o: { ldflags = o.ldflags ++ [ \"-buildid=gc-test-B-$run\" ]; })")
 [ "$a" != "$b" ] || die "A and B are the same store path: $a"
 
 mkdir -p "$root/bin" "$root/run" "$root/tmp" "$home"
 chmod 700 "$root/run"
 (cd "$repo" && go build -trimpath -o "$root/bin/fakeagent" ./internal/testutil/fakeagent)
-ln -s "$(command -v git)" "$root/bin/git"
+# The sandbox's PATH names no directory of the caller's: the tools it needs
+# join it as links. Irie finds tmux through its wrapper; cleanup needs it.
+for t in git tmux; do ln -s "$(command -v "$t")" "$root/bin/$t"; done
 
 # A UTF-8 locale this machine has: macOS has no C.UTF-8. grep reads to the
 # end: with -q, pipefail would take locale's SIGPIPE for a miss.
@@ -95,7 +108,7 @@ if locale -a 2>/dev/null | grep -ix 'c\.utf-\{0,1\}8' >/dev/null; then lang=C.UT
 # Irie comes from the profile, first on PATH, as after nix profile install.
 cat >"$root/env.sh" <<EOF
 export HOME='$home' USER=alice LOGNAME=alice SHELL=/bin/sh
-export PATH='$profile/bin:$root/bin:/run/current-system/sw/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+export PATH='$profile/bin:$root/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 export XDG_CONFIG_HOME='$home/.config' XDG_STATE_HOME='$home/.local/state'
 export XDG_DATA_HOME='$home/.local/share' XDG_CACHE_HOME='$home/.cache'
 export XDG_RUNTIME_DIR='$root/run' TMUX_TMPDIR='$root/run' TMPDIR='$root/tmp'
@@ -111,14 +124,6 @@ command = "$root/bin/fakeagent"
 socket = "$socket"
 EOF
 
-# collect deletes P and what refers to it, such as the store paths of the
-# profile's dropped generations, as a full nix-collect-garbage would, and
-# no more: nix store delete refuses a path that something keeps alive.
-collect() {
-	# shellcheck disable=SC2046 # one store path a line, no spaces
-	nix store delete $(nix-store --query --referrers "$1") "$1"
-}
-
 profile_add() {
 	nix profile add --profile "$profile" "$1" 2>/dev/null ||
 		nix profile install --profile "$profile" "$1"
@@ -132,7 +137,7 @@ say "agent $id started under A"
 
 settings=$(find "$root" -name claude-settings.json -path "*/$id/*" | head -n 1)
 [ -n "$settings" ] || die "no claude-settings.json for $id"
-hook=$(grep -o '"command": *"[^"]* hook"' "$settings" | head -n 1)
+hook=$(grep -o '"command": *"[^"]* hook"' "$settings" | head -n 1 || true)
 say "the agent's hooks run: ${hook:-nothing}"
 case $hook in
 *"$profile/bin/irie"*) ;;
@@ -140,8 +145,7 @@ case $hook in
 esac
 
 # 2. Upgrade to B, and Irie's own parts restart with it.
-nix profile remove --profile "$profile" irie >/dev/null 2>&1 ||
-	nix profile remove --profile "$profile" 0 >/dev/null
+nix profile remove --profile "$profile" --all >/dev/null
 profile_add "$b"
 nix profile wipe-history --profile "$profile" >/dev/null
 in_sandbox irie up >"$root/up-b.log" 2>&1 || { cat "$root/up-b.log"; die "irie up failed under B"; }
@@ -159,18 +163,30 @@ else
 fi
 
 # 4. A turn: UserPromptSubmit and Stop, through the hooks it started with.
+# A hook that cannot reach Irie still exits 0, so the turn must also reach
+# the core: as events whose source is the hook.
+in_sandbox irie ctl watch --session "$id" >"$root/watch.ndjson" 2>&1 &
+watch=$!
+sleep 1
 before=$(wc -l <"$root/agent.ndjson")
 in_sandbox irie ctl send "$id" "after the upgrade" >/dev/null || die "irie ctl send failed"
-turn=
+turn='' seen=''
 for _ in $(seq 1 30); do
 	turn=$(tail -n +"$((before + 1))" "$root/agent.ndjson")
-	if echo "$turn" | grep -q '"Stop"'; then break; fi
+	seen=$(grep '"hook"' "$root/watch.ndjson" | grep '"turn.ended"' || true)
+	if grep -q '"Stop"' <<<"$turn" && [ -n "$seen" ]; then break; fi
 	sleep 1
 done
-echo "$turn" | grep -q '"Stop"' || { echo "$turn" >&2; die "the agent's turn did not finish"; }
-if echo "$turn" | grep -Eq '"(exit|code)": *[1-9]|not found|No such file'; then
+kill "$watch" 2>/dev/null || true
+watch=''
+grep -q '"Stop"' <<<"$turn" || { echo "$turn" >&2; die "the agent's turn did not finish"; }
+if grep -Eq '"(exit|code)": *[1-9]|not found|No such file' <<<"$turn"; then
 	echo "$turn" >&2
 	die "a hook failed after the upgrade"
+fi
+if [ -z "$seen" ]; then
+	cat "$root/watch.ndjson" >&2
+	die "the agent's hooks ran but Irie heard no turn.ended from them"
 fi
 say "the agent's hooks still report after the upgrade and the garbage collection"
 

@@ -8,13 +8,14 @@
 
 let
   stableBin = ''
-    if [ -z "''${IRIE_BIN-}" ]; then
-      case $0 in
-        ${builtins.storeDir}/*) ;;
-        /*) export IRIE_BIN="$0" ;;
-        */*) export IRIE_BIN="$PWD/$0" ;;
-      esac
-    fi'';
+    case "''${IRIE_BIN-}" in
+      "" | ${builtins.storeDir}/*)
+        case $0 in
+          ${builtins.storeDir}/*) ;;
+          /*) export IRIE_BIN="$0" ;;
+          */*) export IRIE_BIN="$PWD/$0" ;;
+        esac ;;
+    esac'';
 in
 (buildGoModule.override { go = go_1_26; }) {
   pname = "irie";
@@ -43,8 +44,9 @@ in
   # path outside the store, such as ~/.nix-profile/bin/irie, the wrapper
   # names that path instead: agents then report through the profile's
   # irie, which follows upgrades as the installer's ~/.local/bin/irie does,
-  # and `irie setup` finds itself on PATH. Run from the store (nix run), it
-  # leaves IRIE_BIN alone. nix/gc-test.sh checks it through an upgrade and
+  # and `irie setup` finds itself on PATH. It replaces an IRIE_BIN that
+  # names a store path, as in the panes of agents started before, and keeps
+  # any other. Run from the store (nix run), it leaves IRIE_BIN alone. nix/gc-test.sh checks it through an upgrade and
   # a garbage collection.
   postFixup = ''
     wrapProgram $out/bin/irie \
