@@ -153,8 +153,10 @@
 
   <h2 id="nix">Install it with Nix</h2>
   <p>On NixOS, or anywhere <a href="https://nixos.org/download/">Nix</a> runs with flakes turned on, the repository is a <dfn>flake</dfn>, Nix’s way to package a program. It needs no installer script:</p>
+<pre><code>nix profile add github:irie-people/irie</code></pre>
+  <p>That puts <code>irie</code> in your Nix profile, as <code>~/.nix-profile/bin/irie</code>, where it stays put across updates; before Nix 2.30 the command is <code>nix profile install</code>. Update it with <code>nix profile upgrade irie</code>, then run <code>irie</code>: it restarts Irie’s own parts with the new build, and your agents keep running and keep reporting through the profile’s <code>irie</code>. A garbage collection leaves the old build in place while an agent started under it still runs.</p>
+  <p>To try Irie once without installing it, or to work on it:</p>
 <pre><code>nix run github:irie-people/irie     # run Irie once
-nix build github:irie-people/irie   # build it, with a result/bin/irie link
 nix develop github:irie-people/irie # a shell for working on Irie</code></pre>
   <p>The package puts tmux on Irie’s path. It leaves out your coding agent, such as Claude Code, which you install yourself. Then run <code>irie setup</code> to check the rest. The flake’s <code>overlays.default</code> adds <code>irie</code> to your own flake’s packages.</p>
 

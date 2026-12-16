@@ -6,6 +6,16 @@
 , tmux
 }:
 
+let
+  stableBin = ''
+    if [ -z "''${IRIE_BIN-}" ]; then
+      case $0 in
+        ${builtins.storeDir}/*) ;;
+        /*) export IRIE_BIN="$0" ;;
+        */*) export IRIE_BIN="$PWD/$0" ;;
+      esac
+    fi'';
+in
 (buildGoModule.override { go = go_1_26; }) {
   pname = "irie";
   version = "1.15.0"; # x-release-please-version
@@ -26,9 +36,20 @@
   # tmux is the one runtime dep irie always shells out to; wrap it onto
   # PATH so `irie setup` doesn't try (and fail on NixOS) to install it.
   # The agent CLI (claude, codex, …) is user-chosen and user-installed.
+  #
+  # IRIE_BIN: Irie writes its own path into every agent's hooks, and
+  # without IRIE_BIN that is the store path of .irie-wrapped, a build that
+  # a garbage collection removes once nothing running uses it. Run by a
+  # path outside the store, such as ~/.nix-profile/bin/irie, the wrapper
+  # names that path instead: agents then report through the profile's
+  # irie, which follows upgrades as the installer's ~/.local/bin/irie does,
+  # and `irie setup` finds itself on PATH. Run from the store (nix run), it
+  # leaves IRIE_BIN alone. nix/gc-test.sh checks it through an upgrade and
+  # a garbage collection.
   postFixup = ''
     wrapProgram $out/bin/irie \
-      --prefix PATH : ${lib.makeBinPath [ tmux ]}
+      --prefix PATH : ${lib.makeBinPath [ tmux ]} \
+      --run ${lib.escapeShellArg stableBin}
   '';
 
   doCheck = false;
