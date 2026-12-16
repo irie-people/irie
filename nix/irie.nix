@@ -8,7 +8,7 @@
 
 (buildGoModule.override { go = go_1_26; }) {
   pname = "irie";
-  version = "1.13.0"; # x-release-please-version
+  version = "1.15.0"; # x-release-please-version
 
   inherit src;
 
@@ -16,6 +16,8 @@
 
   subPackages = [ "cmd/irie" ];
 
+  # As tools/release.sh builds the downloads.
+  env.CGO_ENABLED = 0;
   env.GOFLAGS = "-trimpath";
   ldflags = [ "-s" "-w" ];
 
@@ -36,6 +38,6 @@
     homepage = "https://github.com/irie-people/irie";
     license = lib.licenses.asl20;
     mainProgram = "irie";
-    platforms = lib.platforms.unix;
+    platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };
 }

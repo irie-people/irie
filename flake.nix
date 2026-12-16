@@ -35,6 +35,7 @@
             gotools
             delve
             tmux
+            cargo
           ];
         };
       })
