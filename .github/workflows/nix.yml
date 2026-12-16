@@ -1,0 +1,41 @@
+# The Nix flake (flake.nix, nix/irie.nix) on Linux and macOS, for every push to main and every pull
+# request that changes it or what it builds from. Nobody who keeps Irie runs Nix, so this is what
+# notices first when go.sum moves and the flake's vendorHash goes stale: the build fails and says
+# the hash Nix got, to paste into nix/irie.nix. Then nix/gc-test.sh: an agent Irie started keeps
+# reporting after Irie is upgraded through Nix and the old build is collected as garbage.
+name: nix
+on:
+  push:
+    branches: [main]
+    paths: [go.mod, go.sum, "flake.*", "nix/**", .github/workflows/nix.yml]
+  pull_request:
+    paths: [go.mod, go.sum, "flake.*", "nix/**", .github/workflows/nix.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flake:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: build
+        run: |
+          set -o pipefail
+          if ! nix build -L --no-link .#irie 2>&1 | tee build.log; then
+            got=$(sed -n 's/^ *got: *//p' build.log | tail -n 1)
+            if [ -n "$got" ]; then
+              echo "::error file=nix/irie.nix::vendorHash is stale: set it to $got"
+            fi
+            exit 1
+          fi
+      - run: nix flake check -L
+      - name: gc-test
+        run: nix develop -c nix/gc-test.sh
